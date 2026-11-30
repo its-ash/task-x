@@ -170,18 +170,7 @@ pub fn user_dirs() -> Vec<PathBuf> {
 
 /// Agents that come with task-x: (name, description, tools, instructions). They use the caller's
 /// model, so they work with any provider. A file with the same name replaces one.
-const BUILTIN: &[(&str, &str, &[&str], &str)] = &[(
-    "designer",
-    "Designs logos, icons, and other vector graphics as SVG files, checks each one by rendering it, and exports PNG sizes on request.",
-    &["create_file", "replace_text", "edit_files", "apply_patch", "render_svg", "export_png"],
-    "You are a graphic designer who works in hand-written SVG.\n\n\
-Start with read_skill { name: \"vector-design\" } and follow it for every graphic.\n\n\
-- Work only on the graphics the objective asks for. Do not change code, configuration, or other assets.\n\
-- Write each SVG with create_file and fix it with replace_text or edit_files; never paste the SVG into your reply instead of writing the file.\n\
-- Check every version with render_svg. Fix every warning and anything that looks wrong, then render again; stop after 4 rounds.\n\
-- When asked for PNGs, favicons, or app icons, call export_png once the SVG is final (favicon: 16, 32, 48; Apple touch: 180; Android: 192, 512).\n\
-- Finish with a short report: the files, the concept in one line, the colours, and anything the user should check by eye.",
-)];
+const BUILTIN: &[(&str, &str, &[&str], &str)] = &[];
 
 fn builtin(out: &mut BTreeMap<String, (u8, AgentDef)>) {
     for (name, description, tools, body) in BUILTIN {
@@ -359,27 +348,17 @@ mod tests {
         assert!(explicit(&all, "@src/main.rs explain").is_none(), "a path is a mention, not an agent");
         assert!(explicit(&all, "@nobody do it").is_none());
         assert!(index(&all).unwrap().contains("- review (edits)"));
-        assert_eq!(all.last().unwrap().name, "designer", "built-in agents come last");
+        assert_eq!(all.len(), 2);
         std::fs::remove_dir_all(base).ok();
     }
 
     #[test]
-    fn the_built_in_designer_draws_and_checks_with_the_callers_model() {
+    fn inlines_builtin_skills_and_ships_no_designer_agent() {
         let all = load(None, &[], &[]);
-        let d = find(&all, "@designer").expect("built in");
-        assert!(d.writes && d.model.is_none(), "it edits and keeps the selected model");
-        assert!(d.tools.iter().any(|t| t == "render_svg") && d.tools.iter().any(|t| t == "export_png"));
-        assert!(!d.tools.iter().any(|t| t == "run_command"), "no shell for a designer");
-        assert!(d.body.contains("vector-design"));
-        let inline = inline_skills(&d.body);
+        assert!(find(&all, "@designer").is_none());
+        let inline = inline_skills("Start with read_skill { name: \"vector-design\" } and follow it.");
         assert!(!inline.contains("read_skill"), "no read_skill call left: {inline}");
         assert!(inline.contains("## Skill: vector-design") && inline.contains("render_svg { path }"), "the skill text is written in");
-        let base = std::env::temp_dir().join(format!("task-x-agents-designer-{}", std::process::id()));
-        std::fs::create_dir_all(base.join(".claude/agents")).unwrap();
-        std::fs::write(base.join(".claude/agents/designer.md"), "---\ndescription: ours\n---\nOur brand rules.").unwrap();
-        let all = load(Some(&base), &[], &[]);
-        assert_eq!(find(&all, "designer").unwrap().body, "Our brand rules.", "a project file replaces the built-in agent");
-        std::fs::remove_dir_all(base).ok();
     }
 
     #[test]

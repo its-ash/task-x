@@ -459,7 +459,7 @@ pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, 
 /// Tools every built-in agent gets in Claude Code besides its own list, so it can look around.
 const AGENT_READ_TOOLS: &[&str] = &["read_file", "read_range", "find_files", "list_files"];
 
-/// `--agents` with the task-x built-in agents (such as `designer`), so Claude Code's Agent tool can
+/// `--agents` with the task-x built-in agents, so Claude Code's Agent tool can
 /// start them. They work through the task-x tools, so they are added only with `use_task_tools`.
 /// An agent file of the same name replaces a built-in one, in task-x and here.
 fn agent_args(p: &Params, agents: &[crate::agent::agents::AgentDef]) -> Vec<String> {
@@ -1889,18 +1889,28 @@ mod tests {
         assert!(only_imported.iter().any(|x| x.contains("3845")), "imported servers are passed without task-x tools too");
         with.mcp_servers.insert("task-x".into(), json!({}));
         assert!(validate(&with).is_err(), "the task-x server name is reserved");
-        let builtins = crate::agent::agents::load(None, &[], &[]);
+        assert!(agent_args(&p, &crate::agent::agents::load(None, &[], &[])).is_empty(), "no built-in agents by default");
+        let builtins = vec![crate::agent::agents::AgentDef {
+            name: "helper".into(),
+            description: "SVG helper".into(),
+            tools: vec!["render_svg".into()],
+            writes: true,
+            model: None,
+            max_iterations: None,
+            source: "built-in".into(),
+            body: "Start with read_skill { name: \"vector-design\" }.".into(),
+        }];
         let ag = agent_args(&p, &builtins);
         assert_eq!(ag[0], "--agents");
         let defs: Value = serde_json::from_str(&ag[1]).unwrap();
-        let d = &defs["designer"];
-        assert!(d["description"].as_str().unwrap().contains("SVG"), "the built-in designer is offered to Claude Code");
+        let d = &defs["helper"];
+        assert!(d["description"].as_str().unwrap().contains("SVG"), "built-in agents are offered to Claude Code");
         assert!(!d["prompt"].as_str().unwrap().contains("read_skill"), "Claude Code has no read_skill: the skill is written in");
         let tools: Vec<&str> = d["tools"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
         assert!(tools.contains(&"mcp__task-x__render_svg") && tools.contains(&"mcp__task-x__read_file") && !tools.iter().any(|t| t.contains("run_command")));
-        assert!(agent_args(&Params { use_task_tools: false, ..p.clone() }, &builtins).is_empty(), "no task-x tools, no designer");
+        assert!(agent_args(&Params { use_task_tools: false, ..p.clone() }, &builtins).is_empty(), "no task-x tools, no built-in agents");
         let mut replaced = builtins.clone();
-        replaced[0].source = ".claude/agents/designer.md".into();
+        replaced[0].source = ".claude/agents/helper.md".into();
         assert!(agent_args(&p, &replaced).is_empty(), "Claude Code reads the user's file itself");
         let plain = args(&p, None, "", None);
         let only = &plain[plain.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
