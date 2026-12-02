@@ -286,6 +286,7 @@ type Inbound =
   | { type: 'openTask'; id: string }
   | { type: 'deleteTask'; id: string }
   | { type: 'clearHistory' }
+  | { type: 'compactChat' }
   | { type: 'answerQuestions'; callId: string; answers: unknown; other?: unknown }
   | { type: 'svgPreview'; id: string; path: string }
   | { type: 'exportSvg'; path: string }
@@ -1502,6 +1503,40 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (item.kind === 'lane') this.lanesChanged.fire();
   }
 
+  /** Removes earlier chat items from the view after compaction, keeping the active turn if mid-run. */
+  private pruneViewForCompact(summary: Item, keepCurrentTurn: boolean): void {
+    if (keepCurrentTurn) {
+      let lastUser = -1;
+      for (let i = this.items.length - 1; i >= 0; i--) {
+        if (this.items[i].kind === 'user') { lastUser = i; break; }
+      }
+      this.items = lastUser > 0 ? [...this.items.slice(lastUser), summary] : [...this.items, summary];
+    } else {
+      this.items = [summary];
+    }
+    this.renderChat();
+    this.lanesChanged.fire();
+  }
+
+  /** Compacts the saved conversation (when idle) and clears earlier messages from the chat view. */
+  private async compactAndClearChat(): Promise<void> {
+    const busy = this.runs.has(this.chat.id);
+    if (!busy && this.taskId) {
+      try {
+        const client = await this.getClient();
+        const r = await client.request<{ beforeTokens: number; afterTokens: number }>('agent/compact', { taskId: this.taskId });
+        this.pruneViewForCompact(
+          { kind: 'compressed', before: r.beforeTokens, after: r.afterTokens, window: this.chat.usage?.window ?? 0, pruned: 0, folded: 0, dropped: false },
+          false,
+        );
+        return;
+      } catch {
+        // Fall back to clearing earlier items from the view when no saved task record exists.
+      }
+    }
+    this.pruneViewForCompact({ kind: 'context', text: 'Earlier messages cleared from chat view.' }, busy);
+  }
+
   /** After a tab's task starts or ends: the busy context, the status bar, and the tab strip. */
   private runsChanged(): void {
     this.lanesChanged.fire();
@@ -1670,6 +1705,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       case 'clearHistory':
         await this.clearHistory();
+        break;
+      case 'compactChat':
+        await this.compactAndClearChat();
         break;
       case 'answerQuestions': {
         const pending = typeof m.callId === 'string' ? this.pendingIn((r) => r.questions.get(m.callId as string)) : undefined;
@@ -2550,7 +2588,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       }
       if (cmd === 'compact') {
         const r = await client.request<{ beforeTokens: number; afterTokens: number }>('agent/compact', { taskId });
-        this.add({ kind: 'context', text: `Compressed the conversation: about ${fmtTokens(r.beforeTokens)} tokens before, ${fmtTokens(r.afterTokens)} after.` });
+        this.pruneViewForCompact({ kind: 'compressed', before: r.beforeTokens, after: r.afterTokens, window: this.chat.usage?.window ?? 0, pruned: 0, folded: 0, dropped: false }, false);
         return true;
       }
       const points = await client.request<{ index: number; prompt: string }[]>('agent/checkpoints', { taskId });
@@ -2921,7 +2959,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.add({ kind: 'context', text: `Using ${e.model} (${e.reason})` });
         break;
       case 'compacted':
-        this.add({ kind: 'compressed', before: e.beforeTokens ?? 0, after: e.afterTokens ?? 0, window: e.windowTokens ?? 0, pruned: e.pruned ?? 0, folded: e.folded, dropped: !!e.droppedRetrieval });
+        state.assistant = undefined;
+        this.pruneViewForCompact(
+          { kind: 'compressed', before: e.beforeTokens ?? 0, after: e.afterTokens ?? 0, window: e.windowTokens ?? 0, pruned: e.pruned ?? 0, folded: e.folded, dropped: !!e.droppedRetrieval },
+          true,
+        );
         break;
       case 'context':
         this.chat.usage = { used: e.usedTokens, window: e.windowTokens };

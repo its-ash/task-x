@@ -32,7 +32,9 @@
   let replaying = false; // true while the saved history is drawn: no enter animations
   const enter = (e, cls = 'enter') => { if (!replaying) e.classList.add(cls); return e; };
   let state = { busy: false, autoCommit: false, modelGroups: [], active: null };
-  let turn = null; // { response: Element|null }
+  let turn = null; // { el, response: Element|null, items: Item[] }
+  let visibleTurns = []; // rendered turns in #log, earliest first
+  let drawnTurns = null; // temp list while drawing an earlier page
   let current = null; // streaming assistant body
   // Where new turns go: the log, or a fragment while earlier turns of a long chat are drawn.
   let sink = log;
@@ -1474,7 +1476,11 @@
     log.append(w);
   }
   function response() {
-    if (!turn) { turn = { el: el('div', 'turn'), response: null }; sink.append(turn.el); }
+    if (!turn) {
+      turn = { el: el('div', 'turn'), response: null, items: [] };
+      (drawnTurns || visibleTurns).push(turn);
+      sink.append(turn.el);
+    }
     if (!turn.response) {
       turn.response = el('div', 'response');
       turn.el.append(turn.response);
@@ -1584,7 +1590,8 @@
     log.querySelector('.welcome')?.remove();
     switch (it.kind) {
       case 'user': {
-        turn = { el: el('div', 'turn'), response: null };
+        turn = { el: el('div', 'turn'), response: null, items: [it] };
+        (drawnTurns || visibleTurns).push(turn);
         turnFiles = null;
         const req = enter(el('div', 'request'));
         // Your message keeps its line breaks and shows `code`, ``` blocks, and tables like a reply.
@@ -1633,7 +1640,7 @@
         msg.append(body, button('action copy-msg', icon('copy'), () => copyText(current?.body === body ? current.text : body.innerText), 'Copy response'));
         response().append(msg);
         renderMarkdown(body, it.text);
-        current = { body, text: it.text };
+        current = { body, text: it.text, item: it };
         break;
       }
       case 'tool': {
@@ -1758,6 +1765,7 @@
         break;
       }
     }
+    if (it.kind !== 'user' && turn) turn.items.push(it);
   }
   // What the agent works with: the task kind, the context files it was given, instructions, skills.
   const KIND_ICONS = { question: 'question', bugInvestigation: 'bug', codeModification: 'code', newFeature: 'sparkle', refactoring: 'wand', testing: 'beaker', documentation: 'book', repositoryWide: 'repo', architecture: 'type-hierarchy' };
@@ -3442,19 +3450,18 @@
     insert('``', 1);
   });
 
-  // ---------- Long chats: the newest rows first, earlier ones as the user scrolls up ----------
-  // A saved chat can hold thousands of rows; drawing them all at once (markdown, diffs, cards)
-  // stalls the view. About PAGE_ITEMS of the newest rows are drawn, from the start of a turn when
-  // one is near, and earlier pages are drawn when the top of the log comes close.
-  const PAGE_ITEMS = 150;
+  // ---------- Long chats: hide earlier turns, click to load more or compact & clear ----------
+  const PAGE_ITEMS = 80;
+  const MAX_VISIBLE_ITEMS = 120;
+  const MIN_VISIBLE_TURNS = 2;
   const olderBar = el('div', 'load-older');
-  const olderBtn = button('link', 'Show earlier messages', () => drawOlder(), 'Show earlier messages');
-  olderBar.append(olderBtn);
-  const olderObserver = new IntersectionObserver((entries) => {
-    if (entries.some((e) => e.isIntersecting)) drawOlder();
-  }, { root: log, rootMargin: '600px 0px 0px 0px' });
-  // Scrolling near the top draws the next page too (an observer can be held back, for example in a hidden view).
-  log.addEventListener('scroll', () => { if (older.length && log.scrollTop < 600) drawOlder(); }, { passive: true });
+  const olderLabel = el('span', 'older-label', 'Load more chat');
+  const olderBtn = button('older-btn load', [icon('history'), olderLabel], () => drawOlder(), 'Load earlier chat messages');
+  const compactBtn = button('older-btn compact', [icon('fold'), el('span', null, 'Compact & clear')], () => {
+    compactBtn.disabled = true;
+    vscode.postMessage({ type: 'compactChat' });
+  }, 'Compact the conversation and remove earlier messages from the chat view');
+  olderBar.append(olderBtn, compactBtn);
   /** Where the last page of `items` starts: a turn's first row within twice PAGE_ITEMS rows, else mid-turn. */
   function pageStart(items) {
     if (items.length <= PAGE_ITEMS) return 0;
@@ -3462,16 +3469,33 @@
     for (let i = floor; i >= Math.max(0, items.length - 2 * PAGE_ITEMS); i--) if (items[i].kind === 'user') return i;
     return floor;
   }
-  /** Puts the bar at the top while earlier rows wait; observing it again draws the next page if it is still near. */
+  /** Shows the Load more / Compact bar at the top while earlier rows are hidden. */
   function showOlderBar() {
-    olderObserver.unobserve(olderBar);
     if (!older.length) return void olderBar.remove();
+    compactBtn.disabled = false;
     const turns = older.filter((it) => it.kind === 'user').length;
-    olderBtn.textContent = `Show earlier messages (${turns ? `${turns} more turn${turns > 1 ? 's' : ''}` : `${older.length} more rows`})`;
+    olderLabel.textContent = `Load more chat (${turns ? `${turns} earlier turn${turns > 1 ? 's' : ''}` : `${older.length} earlier rows`})`;
     if (log.firstChild !== olderBar) log.prepend(olderBar);
-    olderObserver.observe(olderBar);
   }
-  /** Draws the next page of earlier rows above the ones on screen, keeping the view where it is. */
+  /** Hides oldest rendered turns into `older` once a live chat grows past MAX_VISIBLE_ITEMS. */
+  function trimOlder() {
+    if (!stick || drawingOlder || replaying || visibleTurns.length <= MIN_VISIBLE_TURNS) return;
+    let count = visibleTurns.reduce((n, t) => n + t.items.length, 0);
+    if (count <= MAX_VISIBLE_ITEMS) return;
+    let removed = false;
+    while (visibleTurns.length > MIN_VISIBLE_TURNS && count > MAX_VISIBLE_ITEMS) {
+      const old = visibleTurns.shift();
+      old.el.remove();
+      older.push(...old.items);
+      count -= old.items.length;
+      removed = true;
+    }
+    if (removed) {
+      showOlderBar();
+      scroll(true);
+    }
+  }
+  /** Draws the next page of earlier rows above the ones on screen when clicked, keeping the view anchored. */
   function drawOlder() {
     if (!older.length) return;
     const start = pageStart(older);
@@ -3480,16 +3504,20 @@
     const saved = { turn, current, turnFiles };
     const frag = document.createDocumentFragment();
     turn = null; current = null; turnFiles = null;
+    drawnTurns = [];
     sink = frag; replaying = true; drawingOlder = true;
     try {
       page.forEach(renderItem);
     } finally {
+      const added = drawnTurns;
+      drawnTurns = null;
       sink = log; replaying = false; drawingOlder = false;
       ({ turn, current, turnFiles } = saved);
+      if (added.length) visibleTurns.unshift(...added);
     }
     const height = log.scrollHeight, top = log.scrollTop;
     olderBar.after(frag);
-    if (!stick) log.scrollTop = top + (log.scrollHeight - height);
+    log.scrollTop = top + (log.scrollHeight - height);
     showOlderBar();
   }
 
@@ -3505,6 +3533,7 @@
       case 'history': {
         log.replaceChildren();
         turn = null; current = null; turnFiles = null;
+        visibleTurns = [];
         tokLiveChars = 0;
         tokShown = { input: 0, output: 0, cached: 0, total: 0 };
         lanes.clear();
@@ -3557,10 +3586,17 @@
         fillModels();
         break;
       case 'changes': renderChanges(m.files); break;
-      case 'item': renderItem(m.item); scroll(); break;
+      case 'item': renderItem(m.item); trimOlder(); scroll(); break;
       // A delta with no reply on screen (a row came in between) starts one, so no text is lost.
-      case 'delta': if (!current) renderItem({ kind: 'assistant', text: '' }); current.text += m.text; liveTokens(m.text); scheduleRender(); break;
+      case 'delta': if (!current) renderItem({ kind: 'assistant', text: '' }); current.text += m.text; if (current.item) current.item.text = current.text; liveTokens(m.text); scheduleRender(); break;
       case 'toolDone': {
+        for (let i = visibleTurns.length - 1; i >= 0; i--) {
+          const it = visibleTurns[i].items.find((x) => x.kind === 'tool' && x.id === m.id);
+          if (it) {
+            Object.assign(it, { ok: m.ok, output: m.output, outputCut: m.outputCut, tokens: m.tokens, svg: m.svg, image: m.image, ...(m.browser ? { browser: m.browser } : {}) });
+            break;
+          }
+        }
         const row = log.querySelector(`.row.tool[data-id="${CSS.escape(m.id)}"]`);
         if (row) {
           row.dataset.state = m.ok ? 'ok' : 'fail';
@@ -3656,6 +3692,10 @@
         fillTools();
         break;
       case 'restorable': {
+        for (let i = visibleTurns.length - 1; i >= 0; i--) {
+          const it = visibleTurns[i].items.find((x) => x.kind === 'user' && x.id === m.id);
+          if (it) { it.operations = it.operations?.length ? it.operations : [1]; break; }
+        }
         const b = log.querySelector(`.request[data-id="${CSS.escape(m.id)}"] .restore-msg`);
         if (b) b.hidden = false;
         break;

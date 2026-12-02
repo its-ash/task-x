@@ -345,7 +345,11 @@ body[data-view="history"] #log, body[data-view="history"] #changes, body[data-vi
 .dl.del { color: var(--del); background: color-mix(in srgb, var(--del) 12%, transparent); }
 .edit-note { padding: 3px 8px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--border); }
 .files-many { padding: 6px 10px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--border); }
-.load-older { display: flex; justify-content: center; padding: 8px 0 4px; font-size: 12px; }
+.load-older { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 8px 0 6px; font-size: 12px; }
+.older-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-high); color: var(--on-surface); font: inherit; font-size: 11px; cursor: pointer; }
+.older-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.older-btn:disabled { opacity: .55; cursor: default; }
+.older-btn .codicon { font-size: 12px; }
 
 /* Summary card */
 .summary { margin: 10px 0 4px; font-size: 12px; color: var(--on-surface); display: flex; flex-direction: column; gap: 6px; }
