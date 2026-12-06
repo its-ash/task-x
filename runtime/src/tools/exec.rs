@@ -320,15 +320,78 @@ fn capture(mut r: impl Read + Send + 'static, tee: Option<Arc<crate::procs::Proc
 }
 
 #[cfg(unix)]
+pub fn kill_pid_tree(pid: u32) {
+    if pid <= 1 {
+        return;
+    }
+    // Collect recursive PPID descendants first so detached children (e.g. Node `detached: true`
+    // telemetry watchdogs with their own PGID) are caught alongside the `-pid` process group.
+    let mut descendants = Vec::new();
+    if let Ok(out) = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+        let all: Vec<(u32, u32)> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| {
+                let mut it = l.split_whitespace();
+                Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+            })
+            .collect();
+        descendants.push(pid);
+        let mut i = 0;
+        while i < descendants.len() {
+            let parent = descendants[i];
+            for &(p, pp) in &all {
+                if pp == parent && p > 1 && !descendants.contains(&p) {
+                    descendants.push(p);
+                }
+            }
+            i += 1;
+        }
+    }
+    let _ = Command::new("kill").args(["-KILL", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if !descendants.is_empty() {
+        let _ = Command::new("kill")
+            .arg("-KILL")
+            .args(descendants.iter().map(u32::to_string))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+#[cfg(not(unix))]
+pub fn kill_pid_tree(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// RAII guard that reaps an external CLI or MCP server's entire process group and descendant tree on drop.
+pub struct ProcessTreeGuard(pub Option<u32>);
+
+impl Drop for ProcessTreeGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            kill_pid_tree(pid);
+        }
+    }
+}
+
+#[cfg(unix)]
 fn kill_tree(child: &mut std::process::Child) {
-    let _ = Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).stderr(Stdio::null()).status();
+    kill_pid_tree(child.id());
     let _ = child.kill();
 }
 
 #[cfg(not(unix))]
 fn kill_tree(child: &mut std::process::Child) {
-    let _ =
-        Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    kill_pid_tree(child.id());
     let _ = child.kill();
 }
 

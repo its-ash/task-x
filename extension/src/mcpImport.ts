@@ -162,12 +162,72 @@ const readText = (p: string): string | undefined => {
   }
 };
 
+const PKG_RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
+const SUB_RUNNERS: Record<string, Set<string>> = {
+  npm: new Set(['exec', 'dlx']),
+  pnpm: new Set(['exec', 'dlx']),
+  yarn: new Set(['dlx']),
+  bun: new Set(['x']),
+};
+const RUNNER_FLAGS = new Set(['-y', '--yes', '-q', '--quiet', '--no-install']);
+
+function stripPkgVersion(spec: string): string {
+  const py = spec.search(/==|>=|~=/);
+  if (py > 0) return spec.slice(0, py);
+  const at = spec.indexOf('@', spec.startsWith('@') ? 1 : 0);
+  return at > 0 ? spec.slice(0, at) : spec;
+}
+
+/**
+ * Canonical identity of an MCP server so identical servers registered under different names
+ * across configs (for example `chrome-devtools` `@0.23.0` vs `google-chrome-devtools` `@latest`)
+ * are not spawned twice.
+ */
+export function serverFingerprint(s: McpServer): string | undefined {
+  const cmd = s.command?.trim() ?? '';
+  if (!cmd) {
+    const u = s.url?.trim().replace(/\/+$/, '').toLowerCase();
+    return u ? `url:${u}` : undefined;
+  }
+  const base = cmd.split(/[\\/]/).pop()!.replace(/\.(?:cmd|exe|bat)$/i, '').toLowerCase();
+  const args = s.args ?? [];
+  const cwd = s.cwd?.trim() ? ` cwd=${s.cwd.trim()}` : '';
+  let tokens: string[] | undefined;
+  if (PKG_RUNNERS.has(base)) tokens = args;
+  else if (args[0] && SUB_RUNNERS[base]?.has(args[0])) tokens = args.slice(1);
+  if (tokens) {
+    let i = 0;
+    while (i < tokens.length) {
+      if (RUNNER_FLAGS.has(tokens[i])) {
+        i++;
+        continue;
+      }
+      if ((tokens[i] === '-p' || tokens[i] === '--package') && i + 1 < tokens.length) {
+        i++;
+        break;
+      }
+      if (tokens[i] === '--') {
+        i++;
+        break;
+      }
+      break;
+    }
+    if (i < tokens.length && !tokens[i].startsWith('-')) {
+      const pkg = stripPkgVersion(tokens[i]);
+      const rest = tokens.slice(i + 1).filter((a, idx) => !(idx === 0 && a === '--'));
+      return `pkg:${[pkg, ...rest].join(' ')}${cwd}`;
+    }
+  }
+  return `cmd:${[base, ...args].join(' ')}${cwd}`;
+}
+
 /** Reads every enabled source. Missing files are skipped quietly; broken ones are noted. */
 export function importServers(o: ImportOptions): Imported {
   const read = o.read ?? readText;
   const servers: Record<string, McpServer> = {};
   const nonClaude: Record<string, McpServer> = {};
   const origins: Record<string, string> = {};
+  const byFingerprint = new Map<string, string>();
   const notes: string[] = [];
   const take = (label: string, source: ImportSource, map: unknown) => {
     const entries = Object.entries(obj(map) ?? {});
@@ -182,12 +242,31 @@ export function importServers(o: ImportOptions): Imported {
         notes.push(`${label}: skipped "${name}": ${s}`);
         continue;
       }
-      if (!(name in servers) && Object.keys(servers).length >= MAX_SERVERS) {
+      const fp = serverFingerprint(s);
+      if (!(name in servers) && fp) {
+        const existing = byFingerprint.get(fp);
+        if (existing && existing !== name) {
+          if (!servers[existing]?.disabled || s.disabled) {
+            if (source === 'claude') delete nonClaude[existing];
+            notes.push(`${label}: skipped "${name}" (duplicate of "${existing}")`);
+            continue;
+          }
+          delete servers[existing];
+          delete nonClaude[existing];
+          delete origins[existing];
+          byFingerprint.delete(fp);
+        }
+      }
+      if (name in servers) {
+        const prevFp = serverFingerprint(servers[name]);
+        if (prevFp && byFingerprint.get(prevFp) === name) byFingerprint.delete(prevFp);
+      } else if (Object.keys(servers).length >= MAX_SERVERS) {
         notes.push(`${label}: skipped "${name}": more than ${MAX_SERVERS} servers`);
         continue;
       }
       servers[name] = s;
       origins[name] = label;
+      if (fp) byFingerprint.set(fp, name);
       if (source === 'claude') delete nonClaude[name];
       else nonClaude[name] = s;
       n++;

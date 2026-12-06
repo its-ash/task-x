@@ -3056,6 +3056,11 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     } else {
         Vec::new()
     };
+    if host.mcp.read().await.needs_start() {
+        host.mcp.write().await.ensure_started().await;
+    } else {
+        host.mcp.read().await.touch();
+    }
     let mut mcp_map = HashMap::new();
     for t in host.mcp.read().await.tools() {
         if policy.decide(&t.qualified, Permission::Network) == Decision::Deny

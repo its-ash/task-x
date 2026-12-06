@@ -568,6 +568,8 @@ pub async fn complete_cli(fb: &CliFallback, system: Option<&str>, prompt: &str, 
     let model_name = fb.model.clone().unwrap_or_else(|| fb.engine.clone());
     let mut cmd = Command::new(&fb.cli_path);
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     let stdin_payload = match fb.engine.as_str() {
         "claudeCode" => {
             cmd.args(["-p", "--output-format", "json", "--tools", "", "--no-session-persistence"]);
@@ -595,6 +597,7 @@ pub async fn complete_cli(fb: &CliFallback, system: Option<&str>, prompt: &str, 
         other => return Err(format!("unsupported CLI fallback engine '{other}'")),
     };
     let mut child = cmd.spawn().map_err(|e| format!("could not start CLI fallback: {e}"))?;
+    let _tree_guard = crate::tools::exec::ProcessTreeGuard(child.id());
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(stdin_payload.as_bytes()).await;
         let _ = stdin.flush().await;

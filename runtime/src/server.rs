@@ -294,6 +294,9 @@ struct McpParams {
     /// Server names not to start, whatever file has them.
     #[serde(default)]
     disabled: Vec<String>,
+    /// Keep stdio MCP servers in standby until an `agent/run`, `tools/approvals`, or `mcp/start` call needs them.
+    #[serde(default)]
+    lazy: bool,
 }
 
 /// The home folder, for reading other tools' MCP settings.
@@ -851,6 +854,7 @@ impl Server {
                 "edits/undo" => this.undo(p).await,
                 "edits/keep" | "edits/revert" => this.settle(method == "edits/keep", p).await,
                 "mcp/configure" => this.configure_mcp(p).await,
+                "mcp/start" => this.start_mcp(p).await,
                 "chrome/status" => Ok(crate::chrome::status().await),
                 "ports/list" | "ports/stop" => this.ports(&method, p).await,
                 "claude/run" => this.run_claude(p, &token).await,
@@ -1267,6 +1271,9 @@ impl Server {
     /// what that policy and this session's approvals decide → `{ tools, servers }`.
     async fn approvals(&self, p: Value) -> Result<Value, RpcError> {
         let p: ApprovalParams = params(p)?;
+        if self.mcp.read().await.needs_start() {
+            self.mcp.write().await.ensure_started().await;
+        }
         let mcp = self.mcp.read().await.tools();
         let grants = self.grants.lock().expect("grants lock").clone();
         Ok(json!(agent::approvals::list(&p.policy, &grants, &mcp)))
@@ -1459,7 +1466,10 @@ impl Server {
         if let (true, Some(i)) = (fill, imported.as_mut()) {
             // Only what the client lacks: a name it does not have, and not the same command or URL
             // under another name.
-            let same = |a: &mcp::ServerConfig, b: &mcp::ServerConfig| (a.command.trim(), &a.args, &a.url) == (b.command.trim(), &b.args, &b.url);
+            let same = |a: &mcp::ServerConfig, b: &mcp::ServerConfig| match (crate::mcp_import::server_fingerprint(a), crate::mcp_import::server_fingerprint(b)) {
+                (Some(fa), Some(fb)) => fa == fb,
+                _ => (a.command.trim(), &a.args, &a.url) == (b.command.trim(), &b.args, &b.url),
+            };
             let added: Vec<String> = i.servers.keys().filter(|n| !servers.contains_key(*n) && !servers.values().any(|s| same(s, &i.servers[*n]))).cloned().collect();
             for n in &added {
                 servers.insert(n.clone(), i.servers[n].clone());
@@ -1479,12 +1489,56 @@ impl Server {
         let p: McpParams = params(p)?;
         let (servers, imported) = self.mcp_servers(&p)?;
         let mut m = self.mcp.write().await;
-        m.configure(servers, self.root()).await;
+        m.configure_with(servers, self.root(), p.lazy).await;
         let mut status = m.status();
         if let Some(i) = imported {
             status["imported"] = json!({ "origins": i.origins, "notes": i.notes });
         }
+        drop(m);
+        self.ensure_mcp_reaper();
         Ok(status)
+    }
+
+    async fn start_mcp(&self, p: Value) -> Result<Value, RpcError> {
+        let p: ServerNameParams = params(p)?;
+        let mut m = self.mcp.write().await;
+        m.start_server(&p.server).await.map_err(|e| RpcError::new(rpc::TOOL_ERROR, e))?;
+        let status = m.status();
+        drop(m);
+        self.ensure_mcp_reaper();
+        Ok(status)
+    }
+
+    fn ensure_mcp_reaper(&self) {
+        // One idle reaper task per Server instance; weak refs let test servers drop cleanly.
+        if Arc::weak_count(&self.mcp) > 0 {
+            return;
+        }
+        let mcp = Arc::downgrade(&self.mcp);
+        let inflight = Arc::downgrade(&self.inflight);
+        let shutting_down = Arc::downgrade(&self.shutting_down);
+        tokio::spawn(async move {
+            const IDLE_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
+            const MAX_MCP_IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+            loop {
+                tokio::time::sleep(IDLE_CHECK).await;
+                let (Some(mcp), Some(inflight), Some(shutting_down)) = (mcp.upgrade(), inflight.upgrade(), shutting_down.upgrade()) else {
+                    return;
+                };
+                if shutting_down.load(Ordering::SeqCst) {
+                    return;
+                }
+                let busy = !inflight.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty();
+                if busy {
+                    mcp.read().await.touch();
+                    continue;
+                }
+                let n = mcp.write().await.reap_idle(MAX_MCP_IDLE);
+                if n > 0 {
+                    log(format_args!("reaped {n} idle stdio MCP server(s) back to standby"));
+                }
+            }
+        });
     }
 
     /// `mcp/discover`: what `mcp/configure` with the same params would start, without starting it.
@@ -1528,6 +1582,11 @@ impl Server {
     /// `mcp/getPrompt`: a server's prompt template, filled in, as text for the chat input.
     async fn mcp_prompt(&self, p: Value, cancel: &CancellationToken) -> Result<Value, RpcError> {
         let p: McpPromptParams = params(p)?;
+        if self.mcp.read().await.client(&p.server).is_none() {
+            let _ = self.mcp.write().await.start_server(&p.server).await;
+        } else {
+            self.mcp.read().await.touch();
+        }
         let c = self.mcp.read().await.client(&p.server).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, format!("MCP server '{}' is not running", p.server)))?;
         let text = c.get_prompt(&p.name, &p.arguments, cancel).await.map_err(|e| RpcError::new(rpc::TOOL_ERROR, e))?;
         Ok(json!({ "text": text }))
@@ -1536,6 +1595,11 @@ impl Server {
     /// `mcp/readResource`: the text of a server's resource, for a message's context.
     async fn mcp_resource(&self, p: Value, cancel: &CancellationToken) -> Result<Value, RpcError> {
         let p: McpResourceParams = params(p)?;
+        if self.mcp.read().await.client(&p.server).is_none() {
+            let _ = self.mcp.write().await.start_server(&p.server).await;
+        } else {
+            self.mcp.read().await.touch();
+        }
         let c = self.mcp.read().await.client(&p.server).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, format!("MCP server '{}' is not running", p.server)))?;
         let text = c.read_resource(&p.uri, cancel).await.map_err(|e| RpcError::new(rpc::TOOL_ERROR, e))?;
         Ok(json!({ "text": text }))
@@ -1749,6 +1813,7 @@ impl Server {
         self.stop_for_exit();
         self.tasks.close();
         self.tasks.wait().await;
+        self.mcp.write().await.shutdown();
         let ids = std::mem::take(&mut *self.interrupted.lock().expect("interrupted lock"));
         let n = self.store.read().expect("store lock").interrupt(&ids);
         if n > 0 {

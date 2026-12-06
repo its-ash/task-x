@@ -13,6 +13,7 @@ export interface McpServerStatus {
   name: string;
   command: string;
   running: boolean;
+  onDemand?: boolean;
   tools: string[];
   error?: string | null;
   authRequired?: boolean;

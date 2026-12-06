@@ -3651,7 +3651,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private async postMcp(): Promise<void> {
     const origins = mcpOrigins(this.ctx);
     const off = new Set(disabledMcp());
-    let status: { name: string; running: boolean; tools: string[]; error?: string; authRequired?: boolean; signedIn?: boolean }[] = [];
+    let status: { name: string; running: boolean; onDemand?: boolean; tools: string[]; error?: string; authRequired?: boolean; signedIn?: boolean }[] = [];
     try {
       status = (await (await this.getClient()).request<{ servers: typeof status }>('mcp/status')).servers;
     } catch (e) {
@@ -3662,7 +3662,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       type: 'mcp',
       servers: names.map((name) => {
         const s = status.find((x) => x.name === name);
-        return { name, origin: origins[name] ?? 'task-x', enabled: !off.has(name), running: !!s?.running, tools: s?.tools.length ?? 0, error: s?.error ?? null, authRequired: !!s?.authRequired, signedIn: !!s?.signedIn };
+        return { name, origin: origins[name] ?? 'task-x', enabled: !off.has(name), running: !!s?.running, onDemand: !!s?.onDemand, tools: s?.tools.length ?? 0, error: s?.error ?? null, authRequired: !!s?.authRequired, signedIn: !!s?.signedIn };
       }),
     });
   }
@@ -3675,12 +3675,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'disconnect': {
         if (!name) return this.postMcp();
         try {
-          const s = (await (await this.getClient()).request<{ servers: { name: string; authRequired?: boolean; signedIn?: boolean }[] }>('mcp/status')).servers.find((x) => x.name === name);
+          const client = await this.getClient();
+          const s = (await client.request<{ servers: { name: string; running?: boolean; onDemand?: boolean; authRequired?: boolean; signedIn?: boolean }[] }>('mcp/status')).servers.find((x) => x.name === name);
           const off = disabledMcp().includes(name);
           if (m.action === 'connect') {
-            // Off: turn it on (the settings change starts it). Needs sign-in: the browser flow. Else: start the servers again.
-            if (off) await setMcpDisabled(name, false);
-            else if (s?.authRequired) await vscode.commands.executeCommand('task-x.mcpSignIn', name);
+            // Off: turn it on and start it. Needs sign-in: the browser flow. Standby/failed: start just this server.
+            if (off) {
+              await setMcpDisabled(name, false);
+              await client.request('mcp/start', { server: name }).catch(() => undefined);
+            } else if (s?.authRequired) await vscode.commands.executeCommand('task-x.mcpSignIn', name);
+            else if (s) await client.request('mcp/start', { server: name });
             else await vscode.commands.executeCommand('task-x.reloadMcp');
           } else if (s?.signedIn) await vscode.commands.executeCommand('task-x.mcpSignOut', name);
           else await setMcpDisabled(name, true);

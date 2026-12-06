@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 /// The sources, as named in `mcp/configure { import }`.
-pub const SOURCES: [&str; 4] = ["claude", "vscode", "copilotCli", "cursor"];
+pub const SOURCES: [&str; 5] = ["claude", "vscode", "copilotCli", "cursor", "gemini"];
 const MAX_SERVERS: usize = 50;
 
 /// Where to look, and the values `${…}` variables expand to.
@@ -146,6 +146,8 @@ fn files(env: &Env, sources: &[String]) -> Vec<(&'static str, String, PathBuf, P
     add("claude", "Claude Code", env.home.join(".claude.json"), claude_code, false);
     add("copilotCli", "Copilot CLI", env.home.join(".copilot").join("mcp-config.json"), mcp_servers, false);
     add("cursor", "Cursor", env.home.join(".cursor").join("mcp.json"), mcp_servers, false);
+    add("gemini", "Gemini CLI", env.home.join(".gemini").join("config").join("mcp_config.json"), mcp_servers, false);
+    add("gemini", "Gemini CLI", env.home.join(".gemini").join("settings.json"), mcp_servers, false);
     for (app_name, label) in [("Code", "VS Code"), ("Code - Insiders", "VS Code Insiders")] {
         let user = app.join(app_name).join("User");
         for dir in (env.list)(&user.join("mcp")) {
@@ -156,6 +158,7 @@ fn files(env: &Env, sources: &[String]) -> Vec<(&'static str, String, PathBuf, P
     }
     if let Some(root) = &env.root {
         add("claude", "Claude Code project", root.join(".mcp.json"), mcp_servers, true);
+        add("gemini", "Gemini CLI workspace", root.join(".gemini").join("settings.json"), mcp_servers, true);
         add("vscode", "VS Code workspace", root.join(".vscode").join("mcp.json"), servers, true);
         add("cursor", "Cursor workspace", root.join(".cursor").join("mcp.json"), mcp_servers, true);
     }
@@ -302,9 +305,97 @@ fn short_name(n: &str) -> Option<String> {
     valid_name(&clean).then_some(clean)
 }
 
+fn strip_pkg_version(spec: &str) -> &str {
+    for sep in ["==", ">=", "~="] {
+        if let Some(i) = spec.find(sep).filter(|&i| i > 0) {
+            return &spec[..i];
+        }
+    }
+    let start = usize::from(spec.starts_with('@'));
+    match spec[start..].find('@') {
+        Some(rel) if start + rel > 0 => &spec[..start + rel],
+        _ => spec,
+    }
+}
+
+/// Canonical identity of an MCP server so identical servers registered under different names
+/// across configs (such as `chrome-devtools` `@0.23.0` vs `google-chrome-devtools` `@latest`)
+/// do not start twice.
+pub fn server_fingerprint(s: &ServerConfig) -> Option<String> {
+    let cmd = s.command.trim();
+    if cmd.is_empty() {
+        let u = s.url.as_deref()?.trim().trim_end_matches('/').to_ascii_lowercase();
+        return (!u.is_empty()).then(|| format!("url:{u}"));
+    }
+    let base = cmd
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(cmd)
+        .trim_end_matches(".cmd")
+        .trim_end_matches(".CMD")
+        .trim_end_matches(".exe")
+        .trim_end_matches(".EXE")
+        .trim_end_matches(".bat")
+        .trim_end_matches(".BAT")
+        .to_ascii_lowercase();
+    let cwd = s
+        .cwd
+        .as_ref()
+        .map(|c| c.to_string_lossy().trim().to_owned())
+        .filter(|c| !c.is_empty())
+        .map(|c| format!(" cwd={c}"))
+        .unwrap_or_default();
+    let tokens: Option<&[String]> = match base.as_str() {
+        "npx" | "pnpx" | "bunx" | "uvx" => Some(&s.args),
+        "npm" | "pnpm" if s.args.first().is_some_and(|a| matches!(a.as_str(), "exec" | "dlx")) => Some(&s.args[1..]),
+        "yarn" if s.args.first().is_some_and(|a| a == "dlx") => Some(&s.args[1..]),
+        "bun" if s.args.first().is_some_and(|a| a == "x") => Some(&s.args[1..]),
+        _ => None,
+    };
+    if let Some(tokens) = tokens {
+        let mut i = 0;
+        while i < tokens.len() {
+            match tokens[i].as_str() {
+                "-y" | "--yes" | "-q" | "--quiet" | "--no-install" => i += 1,
+                "-p" | "--package" if i + 1 < tokens.len() => {
+                    i += 1;
+                    break;
+                }
+                "--" => {
+                    i += 1;
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if i < tokens.len() && !tokens[i].starts_with('-') {
+            let pkg = strip_pkg_version(&tokens[i]);
+            let rest: Vec<&str> = tokens[i + 1..]
+                .iter()
+                .enumerate()
+                .filter(|(idx, a)| !(*idx == 0 && a.as_str() == "--"))
+                .map(|(_, a)| a.as_str())
+                .collect();
+            let mut joined = pkg.to_owned();
+            for r in rest {
+                joined.push(' ');
+                joined.push_str(r);
+            }
+            return Some(format!("pkg:{joined}{cwd}"));
+        }
+    }
+    let mut joined = base;
+    for a in &s.args {
+        joined.push(' ');
+        joined.push_str(a);
+    }
+    Some(format!("cmd:{joined}{cwd}"))
+}
+
 /// Reads every enabled source with `read` (a file's text, `None` when it is missing).
 pub fn import(sources: &[String], env: &Env, read: &dyn Fn(&Path) -> Option<String>) -> Imported {
     let mut out = Imported::default();
+    let mut by_fingerprint: HashMap<String, String> = HashMap::new();
     for (_, label, path, pick) in files(env, sources) {
         let Some(text) = read(&path) else { continue };
         let shown = path.strip_prefix(&env.home).map_or_else(|_| path.display().to_string(), |p| format!("~/{}", p.display()));
@@ -325,10 +416,36 @@ pub fn import(sources: &[String], env: &Env, read: &dyn Fn(&Path) -> Option<Stri
             }
             match normalize(raw, env) {
                 Err(why) => out.notes.push(format!("{label}: skipped \"{raw_name}\": {why}")),
-                Ok(_) if !out.servers.contains_key(&name) && out.servers.len() >= MAX_SERVERS => {
-                    out.notes.push(format!("{label}: skipped \"{raw_name}\": more than {MAX_SERVERS} servers"))
-                }
                 Ok(cfg) => {
+                    let fp = server_fingerprint(&cfg);
+                    if !out.servers.contains_key(&name) {
+                        if let Some(existing) = fp.as_ref().and_then(|f| by_fingerprint.get(f)).cloned() {
+                            if existing != name {
+                                if !out.servers.get(&existing).is_some_and(|s| s.disabled) || cfg.disabled {
+                                    out.notes.push(format!("{label}: skipped \"{name}\" (duplicate of \"{existing}\")"));
+                                    continue;
+                                }
+                                out.servers.remove(&existing);
+                                out.origins.remove(&existing);
+                                if let Some(f) = &fp {
+                                    by_fingerprint.remove(f);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(prev) = out.servers.get(&name) {
+                        if let Some(prev_fp) = server_fingerprint(prev) {
+                            if by_fingerprint.get(&prev_fp) == Some(&name) {
+                                by_fingerprint.remove(&prev_fp);
+                            }
+                        }
+                    } else if out.servers.len() >= MAX_SERVERS {
+                        out.notes.push(format!("{label}: skipped \"{raw_name}\": more than {MAX_SERVERS} servers"));
+                        continue;
+                    }
+                    if let Some(f) = fp {
+                        by_fingerprint.insert(f, name.clone());
+                    }
                     out.servers.insert(name.clone(), cfg);
                     out.origins.insert(name, format!("{label} ({shown})"));
                     n += 1;
@@ -449,5 +566,38 @@ mod tests {
         assert_eq!(short_name("acme/tool").as_deref(), Some("tool"));
         assert_eq!(parse_jsonc("{\"a\": \"// not a comment\", /* x */ \"b\": [1,],}"), Some(json!({ "a": "// not a comment", "b": [1] })));
         assert_eq!(expand("https://x/?k=${env:TASK_X_VSCODE_BROWSER_TOKEN}&t=${TOKEN}", &env(true)).as_deref(), Some("https://x/?k=&t=t0k"), "task-x's own secrets stay out");
+    }
+
+    #[test]
+    fn deduplicates_vendor_aliases_across_sources_while_keeping_same_name_overrides() {
+        let read = fake(vec![
+            (
+                "/h/.claude.json",
+                json!({
+                    "mcpServers": {
+                        "chrome-devtools": { "command": "npx", "args": ["-y", "chrome-devtools-mcp@0.23.0"] },
+                        "firebase": { "command": "npx", "args": ["-y", "firebase-tools@latest", "mcp"] },
+                        "fs-a": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/a"] }
+                    }
+                })
+                .to_string(),
+            ),
+            (
+                "/h/.gemini/config/mcp_config.json",
+                json!({
+                    "mcpServers": {
+                        "google-chrome-devtools": { "command": "/opt/homebrew/bin/npx", "args": ["--yes", "chrome-devtools-mcp@latest"] },
+                        "google-firebase": { "command": "npm", "args": ["exec", "--yes", "firebase-tools@latest", "--", "mcp"] },
+                        "fs-b": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/b"] }
+                    }
+                })
+                .to_string(),
+            ),
+        ]);
+        let got = import(&all(), &env(false), &read);
+        let names: Vec<&str> = got.servers.keys().map(String::as_str).collect();
+        assert_eq!(names, ["chrome-devtools", "firebase", "fs-a", "fs-b"], "{:?}", got.notes);
+        assert!(got.notes.iter().any(|n| n.contains("skipped \"google-chrome-devtools\" (duplicate of \"chrome-devtools\")")), "{:?}", got.notes);
+        assert!(got.notes.iter().any(|n| n.contains("skipped \"google-firebase\" (duplicate of \"firebase\")")), "{:?}", got.notes);
     }
 }

@@ -713,6 +713,8 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     for (k, v) in crate::tools::browser::bridge_env() {
         cmd.env(k, v);
     }
@@ -733,6 +735,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         cmd.env(crate::mcp_server::DISABLED_TOOLS_ENV, p.disabled_tools.join(","));
     }
     let mut child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
+    let _tree_guard = crate::tools::exec::ProcessTreeGuard(child.id());
     let mut stdin = child.stdin.take();
     if !write_user(&mut stdin, &prompt).await {
         if let Some(b) = bridge {
@@ -918,13 +921,17 @@ async fn query(cli: &Path, args: &[&str], cwd: Option<&Path>) -> Result<String, 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     if let Some(d) = cwd {
         cmd.current_dir(d);
     }
-    let out = tokio::time::timeout(QUERY_TIMEOUT, cmd.output())
+    let child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
+    let _tree_guard = crate::tools::exec::ProcessTreeGuard(child.id());
+    let out = tokio::time::timeout(QUERY_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| "Antigravity did not answer in time".to_owned())?
-        .map_err(|e| format!("could not start Antigravity: {e}"))?;
+        .map_err(|e| format!("could not read Antigravity output: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     if !out.status.success() && stdout.trim().is_empty() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -979,12 +986,11 @@ pub fn credits_from(data: &Value) -> Value {
 }
 
 /// The quota: shared 5-hour and weekly limits per model group, and the AI credits left.
+/// Runs sequentially so two `agy` instances never boot duplicate MCP server trees at once.
 pub async fn usage(p: QueryParams, _cwd: Option<PathBuf>) -> Result<Value, String> {
-    let (u, c) = tokio::join!(
-        query(&p.cli_path, &["usage", "--json"], None),
-        query(&p.cli_path, &["--output-format", "json", "-p=/credits"], None),
-    );
-    let mut out = usage_from(&command_data(&u?)?);
+    let u = query(&p.cli_path, &["usage", "--json"], None).await?;
+    let mut out = usage_from(&command_data(&u)?);
+    let c = query(&p.cli_path, &["--output-format", "json", "-p=/credits"], None).await;
     // Credits are extra: the quota still shows when they cannot be read.
     out["credits"] = c.and_then(|c| command_data(&c)).map(|d| credits_from(&d)).unwrap_or(Value::Null);
     Ok(out)

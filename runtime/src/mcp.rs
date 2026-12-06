@@ -334,10 +334,24 @@ impl HttpConn {
     }
 }
 
+struct StdioGuard {
+    child: Child,
+    pid: Option<u32>,
+}
+
+impl Drop for StdioGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            crate::tools::exec::kill_pid_tree(pid);
+        }
+        let _ = self.child.start_kill();
+    }
+}
+
 enum Transport {
     Stdio {
         stdin: Arc<tokio::sync::Mutex<ChildStdin>>,
-        _child: Child,
+        _child: StdioGuard,
     },
     Http(HttpConn),
     /// The older transport: one long GET event stream for answers, POSTs to the endpoint it names.
@@ -487,10 +501,13 @@ impl Client {
             }
         }
         cmd.args(&cfg.args).envs(&cfg.env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
         if let Some(d) = cfg.cwd.as_deref().or(root) {
             cmd.current_dir(d);
         }
         let mut child = cmd.spawn().map_err(|e| format!("could not start '{}': {e}", cfg.command))?;
+        let pid = child.id();
         let stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let mut stderr_pipe = child.stderr.take().ok_or("no stderr")?;
@@ -538,7 +555,7 @@ impl Client {
             alive.store(false, Ordering::SeqCst);
             fail_all(&pending);
         });
-        Ok(Transport::Stdio { stdin, _child: child })
+        Ok(Transport::Stdio { stdin, _child: StdioGuard { child, pid } })
     }
 
     async fn open_sse(name: &str, url: url::Url, headers: HeaderMap, pending: &Pending, alive: &Arc<AtomicBool>) -> Result<Transport, String> {
@@ -785,16 +802,26 @@ impl Client {
     pub fn alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
     }
+
+    pub fn is_stdio(&self) -> bool {
+        matches!(self.transport, Transport::Stdio { .. })
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 #[derive(Default)]
 pub struct Manager {
     clients: HashMap<String, Arc<Client>>,
+    cached_tools: HashMap<String, Vec<McpTool>>,
     errors: BTreeMap<String, String>,
     configs: BTreeMap<String, ServerConfig>,
     /// Servers that answered 401 or 403, with their `WWW-Authenticate` header (maybe empty).
     auth_required: BTreeMap<String, String>,
     root: Option<PathBuf>,
+    last_used_ms: std::sync::atomic::AtomicU64,
 }
 
 /// Starts one server: refreshes an expired OAuth token first, and once more after a 401. Returns the
@@ -845,13 +872,76 @@ pub fn load_workspace(root: &Path) -> Result<BTreeMap<String, ServerConfig>, Str
 }
 
 impl Manager {
-    /// Starts the configured servers (in parallel), replacing any running ones.
-    pub async fn configure(&mut self, mut configs: BTreeMap<String, ServerConfig>, root: Option<PathBuf>) {
-        self.clients.clear();
-        self.errors.clear();
-        self.auth_required.clear();
-        let starts = configs.iter().filter(|(_, c)| !c.disabled).map(|(name, cfg)| {
-            let (name, cfg, root) = (name.clone(), cfg.clone(), root.clone());
+    pub fn touch(&self) {
+        self.last_used_ms.store(now_ms(), Ordering::Relaxed);
+    }
+
+    /// Starts the configured servers (in parallel), keeping unchanged running ones alive.
+    pub async fn configure(&mut self, configs: BTreeMap<String, ServerConfig>, root: Option<PathBuf>) {
+        self.configure_with(configs, root, false).await;
+    }
+
+    /// Updates the server configs. With `lazy: true`, stdio servers stay in standby (`onDemand`)
+    /// until an `agent/run`, `tools/approvals`, or `mcp/start` call actually needs them.
+    pub async fn configure_with(&mut self, mut configs: BTreeMap<String, ServerConfig>, root: Option<PathBuf>, lazy: bool) {
+        let same_root = self.root == root;
+        let unchanged = |name: &str, prev: &BTreeMap<String, ServerConfig>| {
+            same_root && configs.get(name).is_some_and(|cfg| !cfg.disabled && prev.get(name) == Some(cfg))
+        };
+        let prev = self.configs.clone();
+        self.clients.retain(|name, c| c.alive() && unchanged(name, &prev));
+        self.cached_tools.retain(|name, _| unchanged(name, &prev));
+        self.errors.retain(|name, _| unchanged(name, &prev));
+        self.auth_required.retain(|name, _| unchanged(name, &prev));
+        self.configs = configs.clone();
+        self.root = root.clone();
+        if !lazy {
+            let starts = configs
+                .iter()
+                .filter(|(name, c)| !c.disabled && !self.clients.contains_key(*name))
+                .map(|(name, cfg)| {
+                    let (name, cfg, root) = (name.clone(), cfg.clone(), root.clone());
+                    async move {
+                        let (r, fresh) = start_one(&name, &cfg, root.as_deref()).await;
+                        (name, r, fresh)
+                    }
+                });
+            for (name, r, fresh) in futures_util::future::join_all(starts).await {
+                if let Some(t) = fresh {
+                    tokens_changed(&name, &t);
+                    if let Some(c) = configs.get_mut(&name) {
+                        c.oauth = Some(t);
+                    }
+                }
+                self.record(name, r);
+            }
+            self.configs = configs;
+            self.touch();
+        }
+    }
+
+    /// True when at least one enabled server is still in standby (`onDemand`) without a start error.
+    pub fn needs_start(&self) -> bool {
+        self.configs
+            .iter()
+            .any(|(name, cfg)| !cfg.disabled && !self.errors.contains_key(name) && !self.clients.get(name).is_some_and(|c| c.alive()))
+    }
+
+    /// Starts all enabled standby servers now (called when a built-in `agent/run` or `tools/approvals` needs them).
+    pub async fn ensure_started(&mut self) {
+        self.touch();
+        let root = self.root.clone();
+        let pending: Vec<(String, ServerConfig)> = self
+            .configs
+            .iter()
+            .filter(|(name, cfg)| !cfg.disabled && !self.errors.contains_key(*name) && !self.clients.get(*name).is_some_and(|c| c.alive()))
+            .map(|(n, c)| (n.clone(), c.clone()))
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let starts = pending.into_iter().map(|(name, cfg)| {
+            let root = root.clone();
             async move {
                 let (r, fresh) = start_one(&name, &cfg, root.as_deref()).await;
                 (name, r, fresh)
@@ -860,14 +950,54 @@ impl Manager {
         for (name, r, fresh) in futures_util::future::join_all(starts).await {
             if let Some(t) = fresh {
                 tokens_changed(&name, &t);
-                if let Some(c) = configs.get_mut(&name) {
+                if let Some(c) = self.configs.get_mut(&name) {
                     c.oauth = Some(t);
                 }
             }
             self.record(name, r);
         }
-        self.configs = configs;
-        self.root = root;
+    }
+
+    /// Starts one named server on demand (e.g. from `mcp/start`, `mcp/getPrompt`, or `mcp/readResource`).
+    pub async fn start_server(&mut self, name: &str) -> Result<(), String> {
+        let mut cfg = self.configs.get(name).cloned().ok_or_else(|| format!("no MCP server named '{name}'"))?;
+        if cfg.disabled {
+            cfg.disabled = false;
+            self.configs.insert(name.to_owned(), cfg.clone());
+        }
+        self.touch();
+        if self.clients.get(name).is_some_and(|c| c.alive()) {
+            return Ok(());
+        }
+        let (r, fresh) = start_one(name, &cfg, self.root.as_deref()).await;
+        if let Some(t) = fresh {
+            tokens_changed(name, &t);
+            cfg.oauth = Some(t);
+            self.configs.insert(name.to_owned(), cfg);
+        }
+        let err = r.as_ref().err().cloned();
+        self.record(name.to_owned(), r);
+        err.map_or(Ok(()), Err)
+    }
+
+    /// Stops stdio MCP child processes that have been idle for at least `max_idle`, keeping their
+    /// cached tool lists and configs so the next built-in agent task seamlessly restarts them.
+    pub fn reap_idle(&mut self, max_idle: Duration) -> usize {
+        if self.clients.is_empty() {
+            return 0;
+        }
+        let last = self.last_used_ms.load(Ordering::Relaxed);
+        if last == 0 || now_ms().saturating_sub(last) < max_idle.as_millis() as u64 {
+            return 0;
+        }
+        let before = self.clients.len();
+        self.clients.retain(|_, c| !c.is_stdio());
+        before - self.clients.len()
+    }
+
+    /// Stops all running MCP servers and reaps their child process groups.
+    pub fn shutdown(&mut self) {
+        self.clients.clear();
     }
 
     fn record(&mut self, name: String, r: Result<Client, String>) {
@@ -875,6 +1005,7 @@ impl Manager {
             Ok(c) => {
                 self.errors.remove(&name);
                 self.auth_required.remove(&name);
+                self.cached_tools.insert(name.clone(), c.tools.clone());
                 self.clients.insert(name, Arc::new(c));
             }
             Err(e) => {
@@ -942,13 +1073,19 @@ impl Manager {
             .configs
             .iter()
             .map(|(name, cfg)| {
-                let c = self.clients.get(name);
+                let c = self.clients.get(name).filter(|c| c.alive());
+                let tools: Vec<String> = c
+                    .map(|c| c.tools.iter().map(|t| t.qualified.clone()).collect())
+                    .or_else(|| self.cached_tools.get(name).map(|ts| ts.iter().map(|t| t.qualified.clone()).collect()))
+                    .unwrap_or_default();
+                let on_demand = !cfg.disabled && c.is_none() && !self.errors.contains_key(name);
                 json!({
                     "name": name,
                     "command": cfg.target(),
                     "disabled": cfg.disabled,
-                    "running": c.is_some_and(|c| c.alive()),
-                    "tools": c.map(|c| c.tools.iter().map(|t| t.qualified.clone()).collect::<Vec<_>>()).unwrap_or_default(),
+                    "running": c.is_some(),
+                    "onDemand": on_demand,
+                    "tools": tools,
                     "error": self.errors.get(name),
                     "authRequired": self.auth_required.contains_key(name),
                     "signedIn": cfg.oauth.is_some(),
@@ -1213,5 +1350,59 @@ done
         assert!(check_input(&schema, &json!({ "n": "x" })).is_err());
         assert!(check_input(&schema, &json!({ "m": 1 })).is_err());
         assert!(check_input(&schema, &json!([])).is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn lazy_standby_starts_on_demand_and_reaps_detached_grandchildren() {
+        let pidfile = std::env::temp_dir().join(format!("task-x-mcp-detached-{}-{}.pid", std::process::id(), now_ms()));
+        let _ = std::fs::remove_file(&pidfile);
+        let script = format!(
+            "python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(60)' '{}' >/dev/null 2>&1 &\n{SERVER}",
+            pidfile.display()
+        );
+        let mut m = Manager::default();
+        let cfgs = BTreeMap::from([(
+            "demo".to_string(),
+            ServerConfig { command: "sh".into(), args: vec!["-c".into(), script], timeout_ms: Some(5_000), ..Default::default() },
+        )]);
+        m.configure_with(cfgs, None, true).await;
+        let s0 = &m.status()["servers"][0];
+        assert_eq!((s0["running"].clone(), s0["onDemand"].clone()), (json!(false), json!(true)), "lazy configure spawns nothing");
+        assert!(!pidfile.exists(), "no process spawned while in standby");
+
+        m.start_server("demo").await.unwrap();
+        let s1 = &m.status()["servers"][0];
+        assert_eq!((s1["running"].clone(), s1["onDemand"].clone(), s1["tools"].clone()), (json!(true), json!(false), json!(["mcp__demo__echo"])));
+
+        let mut detached_pid: Option<u32> = None;
+        for _ in 0..40 {
+            if let Ok(t) = std::fs::read_to_string(&pidfile) {
+                if let Ok(p) = t.trim().parse::<u32>() {
+                    detached_pid = Some(p);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let pid = detached_pid.expect("detached grandchild wrote its PID");
+        assert!(std::process::Command::new("kill").args(["-0", &pid.to_string()]).status().unwrap().success());
+
+        assert_eq!(m.reap_idle(Duration::ZERO), 1);
+        let s2 = &m.status()["servers"][0];
+        assert_eq!(
+            (s2["running"].clone(), s2["onDemand"].clone(), s2["tools"].clone()),
+            (json!(false), json!(true), json!(["mcp__demo__echo"])),
+            "reaped server returns to standby and keeps cached tool names"
+        );
+        for _ in 0..40 {
+            if !std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success() {
+                let _ = std::fs::remove_file(&pidfile);
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let _ = std::fs::remove_file(&pidfile);
+        panic!("detached grandchild {pid} survived StdioGuard drop");
     }
 }

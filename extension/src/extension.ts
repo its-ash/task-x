@@ -58,7 +58,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const sync = new WorkspaceSync(out);
   // Extensions (hooks, MCP) load after the workspace so `.anvil/*.json` can be read when trusted.
   let lmHost: LmToolsHost | undefined;
-  const configureExtensions = async (rt: RuntimeProcess) => {
+  const configureExtensions = async (rt: RuntimeProcess, eagerMcp = false) => {
     const c = vscode.workspace.getConfiguration(SECTION);
     const workspaceTrusted = vscode.workspace.isTrusted;
     try {
@@ -98,8 +98,12 @@ export function activate(ctx: vscode.ExtensionContext): void {
       // Remote servers get the tokens of earlier OAuth sign-ins (kept in SecretStorage).
       wireMcpAuth(rt.client, ctx.secrets, (m) => out.info(m));
       const servers = await withTokens(found as Record<string, { url?: string }>, ctx.secrets);
-      const m = await rt.client.request<{ servers: McpServerStatus[] }>('mcp/configure', { servers, workspaceTrusted });
-      for (const sv of m.servers) sv.error ? out.warn(`MCP ${sv.name}: ${sv.error}`) : out.info(`MCP ${sv.name}: ${sv.tools.length} tools`);
+      const m = await rt.client.request<{ servers: McpServerStatus[] }>('mcp/configure', { servers, workspaceTrusted, lazy: !eagerMcp });
+      for (const sv of m.servers) {
+        if (sv.error) out.warn(`MCP ${sv.name}: ${sv.error}`);
+        else if (sv.onDemand && !sv.running) out.info(`MCP ${sv.name}: standby (starts on demand)`);
+        else out.info(`MCP ${sv.name}: ${sv.tools.length} tools`);
+      }
       const locked = m.servers.filter((s) => s.authRequired).map((s) => s.name);
       // No pop-up: the tools chip shows "Needs sign-in", and the user signs in from there.
       if (locked.length) out.info(`MCP ${locked.join(', ')}: ${locked.length > 1 ? 'need' : 'needs'} sign-in`);
@@ -469,15 +473,19 @@ export function activate(ctx: vscode.ExtensionContext): void {
       w.onDidDelete(again);
       return w;
     })(),
-    // Reads every MCP source again (Claude, its plugins, VS Code, Copilot CLI) and restarts the servers.
-    vscode.commands.registerCommand('task-x.reloadMcp', async () => configureExtensions(await ensureRuntime())),
+    // Reads every MCP source again (Claude, its plugins, VS Code, Copilot CLI) and starts the servers.
+    vscode.commands.registerCommand('task-x.reloadMcp', async () => configureExtensions(await ensureRuntime(), true)),
     vscode.commands.registerCommand('task-x.mcpStatus', async () => {
       try {
         const rt = await ensureRuntime();
-        const st = await rt.client.request<{ servers: { name: string; running: boolean; tools: string[]; error?: string; command: string }[] }>('mcp/status');
+        const st = await rt.client.request<{ servers: { name: string; running: boolean; onDemand?: boolean; tools: string[]; error?: string; command: string }[] }>('mcp/status');
         if (!st.servers.length) return void vscode.window.showInformationMessage('task-x: no MCP servers found. Add them in Claude, VS Code (mcp.json), the setting task-x.mcpServers, or .task-x/mcp.json.');
         await vscode.window.showQuickPick(
-          st.servers.map((sv) => ({ label: `${sv.running ? '$(pass-filled)' : '$(error)'} ${sv.name}`, description: sv.command, detail: sv.error ?? (sv.tools.join(', ') || 'no tools') })),
+          st.servers.map((sv) => ({
+            label: `${sv.running ? '$(pass-filled)' : sv.onDemand ? '$(circle-outline)' : '$(error)'} ${sv.name}`,
+            description: sv.command,
+            detail: sv.error ?? (sv.running || sv.tools.length ? sv.tools.join(', ') || 'no tools' : sv.onDemand ? 'standby (starts on demand)' : 'no tools'),
+          })),
           { title: 'task-x: MCP Servers' },
         );
       } catch (e) {

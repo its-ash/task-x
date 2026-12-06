@@ -481,11 +481,11 @@
   const capsNone = (pane) => pane.append(el('div', 'menu-empty', `Nothing matches “${capsQuery.trim()}”.`));
   // The server's connect button: what it does follows the server's state.
   function mcpConnect(s) {
-    const busy = s.enabled && !s.running && !s.error;
+    const busy = s.enabled && !s.running && !s.error && !s.onDemand;
     const on = s.enabled && s.running;
     const [label, ic, title] = busy ? ['Connecting…', 'loading', 'The server is starting']
       : on ? ['Disconnect', 'debug-disconnect', s.signedIn ? `Sign out of ${s.name} and stop it` : `Stop ${s.name} and turn it off`]
-      : ['Connect', 'plug', !s.enabled ? `Turn ${s.name} on and start it` : s.authRequired ? `Sign in to ${s.name} in the browser` : `Start ${s.name} again`];
+      : ['Connect', 'plug', !s.enabled ? `Turn ${s.name} on and start it` : s.authRequired ? `Sign in to ${s.name} in the browser` : s.onDemand ? `Start ${s.name} now (otherwise starts on demand)` : `Start ${s.name} again`];
     const b = button(`mcp-connect${on ? ' off' : ''}`, [icon(ic, busy ? 'codicon-modifier-spin' : ''), el('span', null, label)], () => {
       b.disabled = true;
       vscode.postMessage({ type: 'mcpAction', action: on ? 'disconnect' : 'connect', name: s.name });
@@ -528,7 +528,7 @@
     for (const [origin, list] of groups) {
       menuHeader(pane, origin);
       for (const s of list) {
-        const st = !s.enabled ? 'Off' : s.authRequired ? 'Needs sign-in' : s.error ? 'Failed' : s.running ? `${s.tools} tool${s.tools === 1 ? '' : 's'}` : 'Starting…';
+        const st = !s.enabled ? 'Off' : s.authRequired ? 'Needs sign-in' : s.error ? 'Failed' : s.running ? `${s.tools} tool${s.tools === 1 ? '' : 's'}` : s.onDemand ? (s.tools ? `${s.tools} tool${s.tools === 1 ? '' : 's'} · standby` : 'Standby (on demand)') : 'Starting…';
         const line = el('div', 'mcp-line');
         pane.append(line);
         toggleRow(line, {

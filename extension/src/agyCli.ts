@@ -14,7 +14,7 @@ export const AGY_LABEL = 'Antigravity CLI';
 /** workspaceState: agy conversation id per task-x task, so follow-ups continue the conversation. */
 export const AGY_CONVERSATIONS_KEY = 'task-x.agyConversations';
 /** Limits are asked again after this long, or after every run. */
-const USAGE_TTL_MS = 60_000;
+const USAGE_TTL_MS = 300_000;
 const QUERY_TIMEOUT_MS = 90_000;
 
 const isExec = (p: string) => {
