@@ -47,7 +47,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function answer(msg: { id?: unknown; method?: unknown; params?: unknown }): Promise<unknown> {
+async function answer(msg: { id?: unknown; method?: unknown; params?: unknown }, signal?: AbortSignal): Promise<unknown> {
   const p = (msg.params ?? {}) as { name?: unknown; arguments?: unknown };
   switch (msg.method) {
     case 'initialize':
@@ -57,12 +57,18 @@ async function answer(msg: { id?: unknown; method?: unknown; params?: unknown })
     case 'tools/call': {
       const t = tools().find((x) => mcpName(x.name) === p.name);
       if (!t) return { isError: true, content: [{ type: 'text', text: `unknown tool ${String(p.name)}` }] };
+      const cts = new vscode.CancellationTokenSource();
+      const onAbort = () => cts.cancel();
+      if (signal?.aborted) cts.cancel();
+      else signal?.addEventListener('abort', onAbort, { once: true });
       try {
-        const cts = new vscode.CancellationTokenSource();
         const r = await vscode.lm.invokeTool(t.name, { input: (p.arguments ?? {}) as object, toolInvocationToken: undefined }, cts.token);
         return { content: [{ type: 'text', text: text(r.content) || '(no output)' }] };
       } catch (e) {
         return { isError: true, content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }] };
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+        cts.dispose();
       }
     }
     case 'ping':
@@ -86,15 +92,21 @@ export async function startLmToolsHost(log: (line: string) => void): Promise<LmT
     if (req.url !== '/mcp') return send(res, 404, { error: 'not found' });
     if (req.method === 'DELETE') return send(res, 200);
     if (req.method !== 'POST') return send(res, 405);
+    const abort = new AbortController();
+    const onClose = () => abort.abort();
+    req.once('close', onClose);
+    res.once('close', onClose);
     try {
       const msg = JSON.parse(await readBody(req)) as { id?: unknown; method?: unknown; params?: unknown };
       // A notification gets no body.
       if (msg.id === undefined) return send(res, 202);
-      const result = await answer(msg);
-      send(res, 200, result === undefined ? { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unknown method ${String(msg.method)}` } } : { jsonrpc: '2.0', id: msg.id, result });
+      const result = await answer(msg, abort.signal);
+      if (!res.writableEnded) {
+        send(res, 200, result === undefined ? { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unknown method ${String(msg.method)}` } } : { jsonrpc: '2.0', id: msg.id, result });
+      }
     } catch (e) {
       log(`vscode tools: ${e instanceof Error ? e.message : String(e)}`);
-      send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'bad request' } });
+      if (!res.writableEnded) send(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'bad request' } });
     }
   });
   await new Promise<void>((resolve, reject) => {

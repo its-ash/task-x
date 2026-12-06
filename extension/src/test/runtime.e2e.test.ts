@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import type { ChatEventParams, ChatOutcome, ContextResult, PortList, ProviderConfig, TestReport, WorkspaceSummary } from '../protocol.js';
 import { RpcError } from '../rpc.js';
-import { RuntimeProcess, findRuntime } from '../runtime.js';
+import { ENV_ALLOWLIST, RuntimeProcess, findRuntime } from '../runtime.js';
 
 const extRoot = path.resolve(__dirname, '..', '..');
 let binary: string | undefined;
@@ -130,4 +130,32 @@ test('ports/list leaves out the client, and ports/stop refuses a process it does
   assert.ok(!list.ports.some((p) => p.port === mockPort || p.pid === process.pid), JSON.stringify(list.ports));
   await assert.rejects(rt.client.request('ports/stop', { pid: process.pid }), (e: unknown) => e instanceof RpcError && e.code === -32602);
   await assert.rejects(rt.client.request('ports/stop', {}), (e: unknown) => e instanceof RpcError && e.code === -32602);
+});
+
+test('ENV_ALLOWLIST forwards cross-platform, SSH, Vertex/Bedrock, and Chrome socket variables', () => {
+  for (const key of ['TASKX_LOG', 'TASK_X_CHROME_SOCKET', 'SSH_AUTH_SOCK', 'APPDATA', 'LOCALAPPDATA', 'CLAUDE_CODE_USE_VERTEX', 'GOOGLE_CLOUD_PROJECT']) {
+    assert.ok(ENV_ALLOWLIST.includes(key), `missing ${key} in ENV_ALLOWLIST`);
+  }
+});
+
+test('provider/complete and prompt/refine accept cliFallback without an API provider', { skip: (!binary || process.platform === 'win32') && 'runtime not built or Windows' }, async () => {
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(path.join(tmpdir(), 'taskx-cli-fb-e2e-'));
+  try {
+    const cliPath = path.join(dir, 'mock-agy.sh');
+    writeFileSync(
+      cliPath,
+      '#!/bin/sh\ncat >/dev/null\nprintf \'%s\\n\' \'{"event":"init","init":{"model":"gemini-4-neon"}}\' \'{"event":"result","result":{"status":"SUCCESS","response":"chore: refine via agy fallback"}}\'\n',
+    );
+    chmodSync(cliPath, 0o755);
+    const cliFallback = { engine: 'antigravity' as const, cliPath, model: 'gemini-4-neon' };
+    const comp = await rt.client.request<{ text: string }>('provider/complete', { cliFallback, prompt: 'diff --git a/a b/a' });
+    assert.equal(comp.text, 'chore: refine via agy fallback');
+    const ref = await rt.client.request<{ text: string; model: string }>('prompt/refine', { prompt: 'fix tests', cliFallback });
+    assert.equal(ref.text, 'chore: refine via agy fallback');
+    assert.equal(ref.model, 'gemini-4-neon');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

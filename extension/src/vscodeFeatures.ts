@@ -9,6 +9,7 @@ import type { ChatViewProvider } from './chatView.js';
 import { describeError } from './chatView.js';
 import { providerConfig } from './config.js';
 import type { Finding } from './findings.js';
+import { type ProviderConfig, requiresApiKey } from './protocol.js';
 import type { JsonRpcClient } from './rpc.js';
 import { helperProvider } from './runParams.js';
 import { runtimeEnv } from './runtime.js';
@@ -97,9 +98,20 @@ export function registerVscodeFeatures(ctx: vscode.ExtensionContext, chat: ChatV
       try {
         const diff = (await repo.diff(true)) || (await repo.diff(false));
         if (!diff.trim()) return void vscode.window.showInformationMessage('task-x: there are no changes to describe.');
-        const provider = (await helperProvider(ctx.secrets)) ?? (await providerConfig(ctx.secrets));
+        const usable = (p: ProviderConfig | undefined) => (p && (!requiresApiKey(p.kind) || !!p.apiKey) ? p : undefined);
+        const helper = usable(await helperProvider(ctx.secrets));
+        const active = chat.activeEngine === 'anvil' ? usable(await providerConfig(ctx.secrets).catch(() => undefined)) : undefined;
+        const provider = helper ?? active ?? usable(await providerConfig(ctx.secrets).catch(() => undefined));
+        const cliFallback = provider ? undefined : chat.cliFallback();
+        if (!provider && !cliFallback) throw new Error('No model configured. Select a model or install Claude Code / Antigravity CLI.');
         const cut = diff.length > MAX_DIFF_CHARS ? `${diff.slice(0, MAX_DIFF_CHARS)}\n[diff cut at ${MAX_DIFF_CHARS} characters]` : diff;
-        const r = await (await getClient()).request<{ text: string }>('provider/complete', { provider, system: COMMIT_SYSTEM, prompt: `Write the commit message for this diff:\n\n${cut}`, maxTokens: 400 });
+        const r = await (await getClient()).request<{ text: string }>('provider/complete', {
+          ...(provider ? { provider } : {}),
+          ...(cliFallback ? { cliFallback } : {}),
+          system: COMMIT_SYSTEM,
+          prompt: `Write the commit message for this diff:\n\n${cut}`,
+          maxTokens: 400,
+        });
         repo.inputBox.value = r.text.replace(/^```\w*\n?|\n?```$/g, '').trim();
       } catch (e) {
         vscode.window.showErrorMessage(`task-x: could not write a commit message: ${describeError(e)}`);

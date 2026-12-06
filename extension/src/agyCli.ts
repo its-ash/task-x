@@ -84,20 +84,22 @@ export class AgyCli implements vscode.Disposable {
     return this.usage ? usageBars(this.usage) : undefined;
   }
 
-  /** Loads the model list once (and again after an hour); fires onDidChange when it arrives. */
-  loadModels(): void {
+  /** Loads the model list once (and again after an hour, or when `force` is true); retries after 15s on failure. */
+  loadModels(force = false): void {
     const cliPath = findAgy();
-    if (!cliPath || this.modelsLoad || Date.now() - this.modelsAt < 3_600_000) return;
+    if (!cliPath || this.modelsLoad || (!force && Date.now() - this.modelsAt < 3_600_000)) return;
+    let ok = false;
     this.modelsLoad = (async () => {
       try {
         const client = await this.getClient();
         const r = await client.request<AgyModels>('agy/models', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS });
         this.models = Array.isArray(r.models) ? r.models : [];
+        ok = true;
         this.changedEmitter.fire();
       } catch {
-        // The picker keeps agy's default model.
+        // The picker keeps agy's default model and retries after 15s.
       } finally {
-        this.modelsAt = Date.now();
+        this.modelsAt = ok ? Date.now() : Date.now() - 3_600_000 + 15_000;
         this.modelsLoad = undefined;
       }
     })();

@@ -189,8 +189,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     return rt.client;
   };
 
+  const peekClient = () => (runtime?.running ? runtime.client : undefined);
   const originals = new OriginalContent();
-  const chat = new ChatViewProvider(ctx, client, () => ProviderDialog.show(ctx, client), originals, (level, msg) => logs.add(level, 'agent', msg));
+  const chat = new ChatViewProvider(ctx, client, () => ProviderDialog.show(ctx, client), originals, (level, msg) => logs.add(level, 'agent', msg), peekClient);
   chatRef = chat;
   if (runtime?.running) chat.wireClient(runtime.client);
   const bg = new BackgroundTasks(ctx.secrets, client, chat, (level, msg) => logs.add(level, 'agent', msg));

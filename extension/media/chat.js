@@ -167,8 +167,8 @@
   const TARGET_MODEL = { planner: 'nightPlanner', worker: 'nightWorker', refine: 'refineModel', helper: 'helperModel' };
   const targetModel = (t) => (TARGET_MODEL[t] ? state[TARGET_MODEL[t]] : state.active);
   const providerOnly = (t) => t === 'worker' || t === 'refine' || t === 'helper';
-  // Claude Code can also plan for Loop Mode; the Antigravity CLI only runs the chat.
-  const groupAllowed = (t, kind) => !((providerOnly(t) && kind === 'claudeCode') || (t !== 'main' && kind === 'antigravity'));
+  // Claude Code and Antigravity can also plan for Loop Mode; worker, refine, and helper pick provider models.
+  const groupAllowed = (t, kind) => !(providerOnly(t) && (kind === 'claudeCode' || kind === 'antigravity'));
   const menuGroups = () => state.modelGroups.filter((g) => groupAllowed(menuTarget(), g.kind));
   // The same model: an Ollama name without a tag means `:latest`.
   const sameModel = (a, b) => !!a && !!b && (a === b || a === `${b}:latest` || b === `${a}:latest`);
@@ -443,20 +443,25 @@
     menu.append(row);
     return range;
   }
-  // ---------- Chrome chip: auto-appears only when Chrome tab(s) are shared via the extension ----------
+  // ---------- Chrome chip: auto-appears when Chrome tab(s) are shared; click toggles Chrome per chat tab ----------
+  chromeBtn.addEventListener('click', () => vscode.postMessage({ type: 'toggleChrome' }));
   function renderChrome() {
     const c = state.chrome || { on: false, connected: false, paused: false, sharedTabs: [] };
     const tabs = Array.isArray(c.sharedTabs) ? c.sharedTabs : [];
     const active = c.connected && !c.paused && tabs.length > 0;
     chromeBtn.hidden = !active;
     if (!active) return;
-    chromeBtn.dataset.state = 'on';
-    chromeBtn.setAttribute('aria-pressed', 'true');
+    const on = !!c.on;
+    chromeBtn.dataset.state = on ? 'on' : 'off';
+    chromeBtn.setAttribute('aria-pressed', String(on));
     const first = tabs[0];
     const shortTitle = (first.title || first.url || 'Chrome tab').slice(0, 22);
     const label = tabs.length === 1 ? shortTitle : `${tabs.length} Chrome tabs`;
     chromeBtn.replaceChildren(icon('globe'), el('span', 'text', label));
-    chromeBtn.title = `Shared Chrome tab${tabs.length > 1 ? 's' : ''} (task-x extension):\n${tabs.map((t) => `${t.title || '(untitled)'} — ${t.url}`).join('\n')}`;
+    const list = tabs.map((t) => `${t.title || '(untitled)'} — ${t.url}`).join('\n');
+    chromeBtn.title = on
+      ? `Chrome mode on for this tab (click to turn off for this tab):\n${list}`
+      : `Chrome mode off for this tab (click to use shared Chrome tab${tabs.length > 1 ? 's' : ''}):\n${list}`;
     chromeBtn.setAttribute('aria-label', chromeBtn.title);
   }
   effortBtn.setAttribute('aria-haspopup', 'dialog');

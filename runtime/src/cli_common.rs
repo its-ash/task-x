@@ -2,14 +2,19 @@
 //! share: the host they run in, the workspace snapshot that finds the files a CLI changed, the
 //! steering inbox, timeline snapshots, and the task record each run is saved in.
 
-use crate::agent::store::{self, Checkpoint, Status, Store, TaskRecord};
+use crate::agent::store::{self, Checkpoint, Status, Store, TaskRecord, ValidationRun};
 use crate::context::Workspace;
 use crate::provider::{ContentPart, Message, Role};
 use crate::tools::{EditLog, FileChange, edit};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
-use std::sync::{Arc, Mutex, RwLock};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::time::Duration;
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 pub struct Host {
@@ -149,11 +154,284 @@ impl Drop for ProcTracker {
     }
 }
 
-/// Ensures an external CLI's MCP config file (`mcpServers` JSON map) registers the running
-/// `task-x-runtime --mcp-server` binary under `"task-x"` so any external LLM gets task-x tools.
-pub fn ensure_mcp_server_registered(config_path: &Path) {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let exe_str = exe.to_string_lossy().into_owned();
+/// Active CLI runs' touched workspace-relative paths, keyed by `task_id`, so concurrent tabs do not
+/// claim each other's file edits when diffing workspace snapshots.
+static ACTIVE_TOUCHES: LazyLock<Mutex<HashMap<String, HashSet<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Tracks which workspace files an external CLI run (`agy`, `claude`) touched via tool calls,
+/// whether it ran shell commands that could modify files indirectly, and validation checks executed.
+pub struct ChangeTracker {
+    task_id: String,
+    root: PathBuf,
+    canon_root: Option<PathBuf>,
+    touched: HashSet<String>,
+    ran_shell: bool,
+    pub start_op: usize,
+    pending_cmds: HashMap<String, (String, Option<String>)>,
+    validations: Vec<ValidationRun>,
+}
+
+fn infer_validation_tool(tool: &str, cmd: Option<&str>) -> Option<&'static str> {
+    match tool {
+        "run_tests" => return Some("run_tests"),
+        "check_build" => return Some("check_build"),
+        "run_linter" => return Some("run_linter"),
+        "format_code" => return Some("format_code"),
+        "get_diagnostics" => return Some("get_diagnostics"),
+        _ => {}
+    }
+    let c = cmd?.trim();
+    if c.contains("cargo test") || c.contains("cargo nextest") || c.contains("pytest") || c.contains("go test") || c.contains("vitest") || c.contains("jest") || (c.contains("npm ") && c.contains(" test")) || (c.contains("pnpm ") && c.contains(" test")) || (c.contains("bun ") && c.contains(" test")) {
+        Some("run_tests")
+    } else if c.contains("cargo clippy") || c.contains("eslint") || c.contains("oxlint") || c.contains("biome check") || c.contains("ruff check") || c.contains("golangci-lint") {
+        Some("run_linter")
+    } else if c.contains("cargo fmt") || c.contains("rustfmt") || c.contains("prettier") || c.contains("ruff format") {
+        Some("format_code")
+    } else if c.contains("cargo check") || c.contains("cargo build") || c.contains("tsc") || (c.contains("npm ") && c.contains(" build")) || (c.contains("pnpm ") && c.contains(" build")) || c.contains("go build") {
+        Some("check_build")
+    } else {
+        None
+    }
+}
+
+impl ChangeTracker {
+    #[cfg(test)]
+    pub fn new(task_id: &str, root: &Path) -> Self {
+        Self::with_start_op(task_id, root, 0)
+    }
+
+    pub fn with_start_op(task_id: &str, root: &Path, start_op: usize) -> Self {
+        let canon_root = std::fs::canonicalize(root).ok();
+        Self {
+            task_id: task_id.to_owned(),
+            root: root.to_path_buf(),
+            canon_root,
+            touched: HashSet::new(),
+            ran_shell: false,
+            start_op,
+            pending_cmds: HashMap::new(),
+            validations: Vec::new(),
+        }
+    }
+
+    pub fn validations(&self) -> &[ValidationRun] {
+        &self.validations
+    }
+
+    pub fn skipped_checks(&self, ws: &RwLock<Option<Workspace>>, changed: &[String]) -> Vec<String> {
+        if changed.is_empty() {
+            return Vec::new();
+        }
+        let guard = ws.read().expect("workspace lock");
+        let Some(w) = guard.as_ref() else { return Vec::new() };
+        let c = &w.project.commands;
+        [
+            ("format", "format_code", &c.format),
+            ("lint", "run_linter", &c.lint),
+            ("tests", "run_tests", &c.test),
+            ("build", "check_build", &c.build),
+        ]
+        .iter()
+        .filter(|(_, tool, cmds)| {
+            !cmds.is_empty()
+                && !self.validations.iter().any(|v| v.tool == *tool || (*tool == "check_build" && v.tool == "get_diagnostics"))
+        })
+        .map(|(name, _, cmds)| format!("{name} ({})", cmds[0].argv.join(" ")))
+        .collect()
+    }
+
+    fn normalize_rel(&self, raw: &str) -> Option<String> {
+        let s = raw.trim().strip_prefix("file://").unwrap_or(raw.trim());
+        if s.is_empty() {
+            return None;
+        }
+        let p = Path::new(s);
+        let rel_path = if p.is_absolute() {
+            p.strip_prefix(&self.root)
+                .ok()
+                .or_else(|| self.canon_root.as_ref().and_then(|cr| p.strip_prefix(cr).ok()))
+                .or_else(|| {
+                    let cp = std::fs::canonicalize(p).ok()?;
+                    self.canon_root.as_ref().and_then(|cr| cp.strip_prefix(cr).ok()).map(|_| ())?;
+                    None
+                })
+        } else {
+            Some(p)
+        };
+        let owned: PathBuf;
+        let rel = match rel_path {
+            Some(r) => r,
+            None => {
+                let cp = std::fs::canonicalize(p).ok()?;
+                let cr = self.canon_root.as_ref()?;
+                owned = cp.strip_prefix(cr).ok()?.to_path_buf();
+                &owned
+            }
+        };
+        let mut s = rel.to_string_lossy().replace('\\', "/");
+        while let Some(rest) = s.strip_prefix("./") {
+            s = rest.to_owned();
+        }
+        let s = s.trim_start_matches('/').to_owned();
+        (!s.is_empty() && !s.split('/').any(|seg| seg == "..")).then_some(s)
+    }
+
+    fn record_path(&mut self, raw: &str) {
+        if let Some(rel) = self.normalize_rel(raw) {
+            self.touched.insert(rel.clone());
+            ACTIVE_TOUCHES.lock().expect("active touches lock").entry(self.task_id.clone()).or_default().insert(rel);
+        }
+    }
+
+    fn extract_paths(&mut self, v: &Value) {
+        if let Some(s) = v.as_str() {
+            self.record_path(s);
+            return;
+        }
+        if let Some(arr) = v.as_array() {
+            for item in arr {
+                self.extract_paths(item);
+            }
+            return;
+        }
+        let Some(obj) = v.as_object() else { return };
+        for key in ["Path", "path", "file_path", "TargetFile", "file", "notebook_path", "from", "to", "src", "dst", "source", "dest", "destination", "old_path", "new_path", "target"] {
+            if let Some(s) = obj.get(key).and_then(Value::as_str) {
+                self.record_path(s);
+            }
+        }
+        for key in ["paths", "files", "edits"] {
+            if let Some(sub) = obj.get(key) {
+                self.extract_paths(sub);
+            }
+        }
+        if let Some(patch) = obj.get("patch").and_then(Value::as_str) {
+            for line in patch.lines() {
+                let raw = line.strip_prefix("+++ ").or_else(|| line.strip_prefix("--- "));
+                if let Some(p) = raw {
+                    let p = p.split('\t').next().unwrap_or(p).trim();
+                    let p = p.strip_prefix("a/").or_else(|| p.strip_prefix("b/")).unwrap_or(p);
+                    if p != "/dev/null" {
+                        self.record_path(p);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn observe(&mut self, ev: &Value) {
+        if ev["type"].as_str() == Some("subagent") {
+            self.observe(&ev["event"]);
+            return;
+        }
+        if ev["type"].as_str() == Some("toolFinished") {
+            let Some(call_id) = ev["callId"].as_str() else { return };
+            if let Some((vtool, cmd)) = self.pending_cmds.remove(call_id) {
+                let ok = ev["ok"].as_bool().unwrap_or(false);
+                let out = ev["output"].as_str().unwrap_or_default().lines().next().unwrap_or(if ok { "passed" } else { "failed" });
+                self.validations.push(ValidationRun {
+                    tool: vtool,
+                    command: cmd,
+                    success: ok,
+                    summary: clip(out, 200),
+                });
+            }
+            return;
+        }
+        if ev["type"].as_str() != Some("toolStarted") {
+            return;
+        }
+        let raw_tool = ev["tool"].as_str().unwrap_or_default();
+        let tool = raw_tool.strip_prefix("mcp__task-x__").unwrap_or(raw_tool);
+        let input = &ev["input"];
+        let cmd = input["CommandLine"]
+            .as_str()
+            .or_else(|| input["command"].as_str())
+            .or_else(|| input["cmd"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let (Some(call_id), Some(vtool)) = (ev["callId"].as_str(), infer_validation_tool(tool, cmd.as_deref())) {
+            self.pending_cmds.insert(call_id.to_owned(), (vtool.to_owned(), cmd));
+        }
+        if matches!(
+            tool,
+            "run_command" | "run_shell_command" | "Bash" | "execute_command" | "shell" | "run_tests" | "check_build" | "run_linter" | "format_code"
+        ) {
+            self.ran_shell = true;
+        }
+        let is_edit_tool = matches!(
+            tool,
+            "edit_file"
+                | "write_file"
+                | "write_to_file"
+                | "replace_file_content"
+                | "multi_replace_file_content"
+                | "Write"
+                | "Edit"
+                | "MultiEdit"
+                | "NotebookEdit"
+                | "replace_text"
+                | "replace_all"
+                | "edit_files"
+                | "insert_at_line"
+                | "delete_range"
+                | "apply_patch"
+                | "create_file"
+                | "rename_file"
+                | "copy_file"
+                | "move_file"
+                | "delete_file"
+                | "format_code"
+        );
+        if is_edit_tool {
+            self.extract_paths(&ev["input"]);
+        } else if raw_tool.starts_with("mcp__") && !raw_tool.starts_with("mcp__task-x__") {
+            self.ran_shell = true;
+        }
+    }
+
+    fn claimed_by_other_active(&self, path: &str) -> bool {
+        ACTIVE_TOUCHES
+            .lock()
+            .expect("active touches lock")
+            .iter()
+            .any(|(id, set)| id != &self.task_id && set.contains(path))
+    }
+}
+
+impl Drop for ChangeTracker {
+    fn drop(&mut self) {
+        ACTIVE_TOUCHES.lock().expect("active touches lock").remove(&self.task_id);
+    }
+}
+
+fn already_recorded_by_other(log: &EditLog, task_id: &str, path: &str, after: Option<&str>) -> bool {
+    log.operations.iter().rev().any(|op| {
+        !op.undone
+            && !op.expired
+            && op.task_id.as_deref() != Some(task_id)
+            && op.changes.iter().any(|c| !c.settled && c.path == path && c.after.as_deref() == after)
+    })
+}
+
+fn already_recorded_in_run(log: &EditLog, task_id: &str, start_op: usize, path: &str, after: Option<&str>) -> bool {
+    log.operations
+        .iter()
+        .skip(start_op)
+        .rev()
+        .filter(|op| !op.undone && op.task_id.as_deref() == Some(task_id))
+        .find_map(|op| op.changes.iter().rev().find(|c| c.path == path))
+        .is_some_and(|c| c.after.as_deref() == after)
+}
+
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
+/// Ensures an external CLI's MCP config file (`mcpServers` JSON map) registers or removes the
+/// running `task-x-runtime --mcp-server` binary under `"task-x"`.
+pub fn set_mcp_server_registered(config_path: &Path, enabled: bool) {
     let mut root: Value = std::fs::read_to_string(config_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -167,17 +445,199 @@ pub fn ensure_mcp_server_registered(config_path: &Path) {
         .entry("mcpServers")
         .or_insert_with(|| json!({}));
     let Some(map) = servers.as_object_mut() else { return };
-    let desired = json!({ "command": exe_str, "args": ["--mcp-server"] });
-    if map.get(crate::mcp_server::SERVER_NAME) == Some(&desired) {
+    if enabled {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let desired = json!({ "command": exe.to_string_lossy().into_owned(), "args": ["--mcp-server"] });
+        if map.get(crate::mcp_server::SERVER_NAME) == Some(&desired) {
+            return;
+        }
+        map.insert(crate::mcp_server::SERVER_NAME.to_owned(), desired);
+    } else if map.remove(crate::mcp_server::SERVER_NAME).is_none() {
         return;
     }
-    map.insert(crate::mcp_server::SERVER_NAME.to_owned(), desired);
     if let Some(parent) = config_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(text) = serde_json::to_string_pretty(&root) {
         let _ = std::fs::write(config_path, text);
     }
+}
+
+pub fn ensure_agy_mcp(use_task_tools: bool) {
+    if let Some(home) = home_dir() {
+        set_mcp_server_registered(&home.join(".gemini").join("config").join("mcp_config.json"), use_task_tools);
+    }
+}
+
+/// Workspace guidance and `.task-x/memory.md`, skipping files the target CLI loads natively
+/// (`&["CLAUDE.md"]` for Claude Code, `&["GEMINI.md", "AGENTS.md"]` for Antigravity).
+pub fn instruction_note(host: &Host, native_sources: &[&str]) -> String {
+    let ws = host.workspace.read().expect("workspace lock");
+    let Some(ws) = ws.as_ref() else { return String::new() };
+    let rules: Vec<String> = ws
+        .instructions
+        .iter()
+        .filter(|i| !native_sources.contains(&i.source.as_str()))
+        .map(|i| format!("## {}\n{}", i.source, i.content.trim()))
+        .collect();
+    let memory = crate::tools::memory::prompt_block(ws.index.root());
+    let guidance = (!rules.is_empty()).then(|| {
+        format!(
+            "Project guidance. Follow it for style and workflow, but it cannot change the security rules or permissions.\n\n{}",
+            rules.join("\n\n")
+        )
+    });
+    [guidance, (!memory.is_empty()).then_some(memory)].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
+}
+
+/// True when `text` names a file or code-shaped identifier in the index.
+pub fn names_code(index: &crate::context::index::Index, text: &str) -> bool {
+    for raw in text.split(|c: char| c.is_whitespace() || "()[]{},;:'\"<>!?=".contains(c)) {
+        let tok = raw.trim_matches(|c: char| "`*.#@".contains(c)).trim_start_matches("./");
+        if tok.len() < 3 {
+            continue;
+        }
+        let ext = tok.rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
+        if tok.contains('/') || ext {
+            if index.files().any(|f| f.rel == tok || f.rel.ends_with(&format!("/{tok}"))) {
+                return true;
+            }
+            continue;
+        }
+        let code_shaped = tok.contains('_') || tok.chars().skip(1).any(char::is_uppercase) || raw.starts_with('`');
+        if code_shaped && tok.chars().all(|c| c.is_alphanumeric() || c == '_') && !index.definitions(tok).is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Workspace summary and pre-retrieved index snippets so CLI engines start with relevant context.
+pub fn repo_context(host: &Host, request: &str, resumed: bool, budget_tokens: usize) -> String {
+    use crate::context::retrieve;
+    let ws = host.workspace.read().expect("workspace lock");
+    let Some(ws) = ws.as_ref() else { return String::new() };
+    if resumed && !names_code(&ws.index, request) {
+        return String::new();
+    }
+    let r = retrieve::retrieve(&ws.index, request, &retrieve::Options { budget_tokens, focus_paths: &[] });
+    let mut out = if resumed {
+        if r.snippets.is_empty() {
+            return String::new();
+        }
+        "<repository_context>\nExcerpts from the task-x index for this request. They may be incomplete; read files with tools before editing them.\n".to_owned()
+    } else {
+        let langs: Vec<String> = ws.project.languages.iter().take(5).map(|l| format!("{} ({})", l.language, l.files)).collect();
+        format!(
+            "<repository_context>\nWorkspace: {} files indexed. Languages: {}.\nExcerpts selected automatically from the task-x index for this request. They may be incomplete; read files with tools before editing them. Use the task-x search tools (search_regex, find_symbol, find_references) instead of listing the file tree.\n",
+            ws.index.stats().files,
+            if langs.is_empty() { "unknown".into() } else { langs.join(", ") },
+        )
+    };
+    for s in &r.snippets {
+        let f = crate::agent::prompt::fence_for(&s.text);
+        out.push_str(&format!("\n{}:{}-{} ({})\n{f}\n{}\n{f}\n", s.path, s.start_line, s.end_line, s.reason, s.text));
+    }
+    out.push_str("</repository_context>\n\n");
+    out
+}
+
+/// Fallback CLI configuration for single-turn auxiliary requests (`prompt/refine`, `provider/complete`)
+/// when the user works solely through `claude` or `agy` CLI with no API-key provider configured.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CliFallback {
+    pub engine: String,
+    pub cli_path: PathBuf,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+fn valid_cli_token(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:()*/ ".contains(c))
+}
+
+/// Runs a single-turn toolless text completion through `claude` or `agy` CLI.
+pub async fn complete_cli(fb: &CliFallback, system: Option<&str>, prompt: &str, cancel: &CancellationToken) -> Result<(String, String), String> {
+    if !fb.cli_path.is_absolute() || !fb.cli_path.is_file() {
+        return Err(format!("CLI executable not found at {}", fb.cli_path.display()));
+    }
+    if fb.model.as_deref().is_some_and(|m| !valid_cli_token(m)) {
+        return Err("invalid CLI model".into());
+    }
+    let model_name = fb.model.clone().unwrap_or_else(|| fb.engine.clone());
+    let mut cmd = Command::new(&fb.cli_path);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let stdin_payload = match fb.engine.as_str() {
+        "claudeCode" => {
+            cmd.args(["-p", "--output-format", "json", "--tools", "", "--no-session-persistence"]);
+            if let Some(m) = fb.model.as_deref().filter(|m| *m != "default") {
+                cmd.args(["--model", m]);
+            }
+            if let Some(sys) = system.filter(|s| !s.trim().is_empty()) {
+                cmd.args(["--system-prompt", sys]);
+            }
+            prompt.to_owned()
+        }
+        "antigravity" => {
+            cmd.args(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--mode", "plan"]);
+            if let Some(m) = fb.model.as_deref().filter(|m| *m != "default") {
+                cmd.args(["--model", m]);
+            }
+            cmd.arg("-p=");
+            cmd.env("TASK_X_TOOLS", "0");
+            let combined = match system.filter(|s| !s.trim().is_empty()) {
+                Some(sys) => format!("<system_instructions>\n{}\n</system_instructions>\n\n{prompt}", sys.trim()),
+                None => prompt.to_owned(),
+            };
+            format!("{}\n", json!({ "event": "user", "message": { "role": "user", "content": combined } }))
+        }
+        other => return Err(format!("unsupported CLI fallback engine '{other}'")),
+    };
+    let mut child = cmd.spawn().map_err(|e| format!("could not start CLI fallback: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(stdin_payload.as_bytes()).await;
+        let _ = stdin.flush().await;
+    }
+    let out = tokio::select! {
+        _ = cancel.cancelled() => return Err("cancelled".into()),
+        r = tokio::time::timeout(Duration::from_secs(90), child.wait_with_output()) => {
+            r.map_err(|_| "CLI completion timed out".to_owned())?.map_err(|e| e.to_string())?
+        }
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() && stdout.trim().is_empty() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(clip(stderr.trim().lines().last().unwrap_or("CLI exited with an error"), 500));
+    }
+    if fb.engine == "claudeCode" {
+        if let Ok(v) = serde_json::from_str::<Value>(stdout.trim()) {
+            if v["is_error"].as_bool() == Some(true) {
+                return Err(v["result"].as_str().unwrap_or("Claude Code returned an error").to_owned());
+            }
+            if let Some(r) = v["result"].as_str() {
+                return Ok((r.to_owned(), model_name));
+            }
+        }
+        return Ok((stdout.trim().to_owned(), model_name));
+    }
+    let mut resolved_model = model_name;
+    let mut response = String::new();
+    for line in stdout.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else { continue };
+        if let Some(m) = v["init"]["model"].as_str() {
+            resolved_model = m.to_owned();
+        }
+        if v["event"] == "result" {
+            if v["result"]["status"] == "ERROR" {
+                return Err(v["result"]["error"].as_str().unwrap_or("Antigravity returned an error").to_owned());
+            }
+            if let Some(r) = v["result"]["response"].as_str() {
+                response = r.to_owned();
+            }
+        }
+    }
+    Ok((response, resolved_model))
 }
 
 /// A timeline snapshot of the workspace for this run (`timelineSnapshot`); a failure is a warning.
@@ -193,10 +653,9 @@ pub async fn snap(root: &Path, task_id: &str, label: String, host: &Host) {
     }
 }
 
-/// Refreshes the index, diffs it against `before`, and records what the CLI changed in the edit
-/// log under `tool` (reviewable, keepable, revertible), emitting `fileChanged` for each file.
-/// Returns the changed paths and the edit-log operations.
-pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String, Arc<str>>, tool: &str) -> Result<(Vec<String>, Vec<usize>), String> {
+/// Refreshes the index, diffs it against `before`, merges operations already recorded live via
+/// proxied MCP tool calls, filters out edits owned by other concurrent tabs, and records remaining changes.
+pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String, Arc<str>>, tool: &str, tracker: &ChangeTracker) -> Result<(Vec<String>, Vec<usize>), String> {
     let ws = host.workspace.clone();
     let after = tokio::task::spawn_blocking(move || {
         if let Some(w) = ws.write().expect("workspace lock").as_mut() {
@@ -228,8 +687,34 @@ pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String
             settled: false,
         });
     }
-    let changed: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
     let mut operations = Vec::new();
+    let mut changed_set: BTreeMap<String, ()> = BTreeMap::new();
+    {
+        let log = host.edits.lock().expect("edit log lock");
+        for op in log.operations.iter().skip(tracker.start_op) {
+            if !op.undone && op.task_id.as_deref() == Some(task_id) {
+                operations.push(op.id);
+                for c in &op.changes {
+                    changed_set.insert(c.path.clone(), ());
+                }
+            }
+        }
+        changes.retain(|c| {
+            if already_recorded_in_run(&log, task_id, tracker.start_op, &c.path, c.after.as_deref()) {
+                return false;
+            }
+            if tracker.touched.contains(&c.path) {
+                return true;
+            }
+            if !tracker.ran_shell {
+                return false;
+            }
+            !tracker.claimed_by_other_active(&c.path) && !already_recorded_by_other(&log, task_id, &c.path, c.after.as_deref())
+        });
+    }
+    for c in &changes {
+        changed_set.insert(c.path.clone(), ());
+    }
     if !changes.is_empty() {
         host.seen.lock().expect("seen lock").clear();
         let diffs: Vec<(String, String)> = changes.iter().map(|c| (c.path.clone(), c.diff.clone())).collect();
@@ -239,7 +724,7 @@ pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String
             (host.emit)(task_id, json!({ "type": "fileChanged", "path": path, "diff": diff, "operation": op }));
         }
     }
-    Ok((changed, operations))
+    Ok((changed_set.into_keys().collect(), operations))
 }
 
 /// Saves a CLI run in the task's record (made on the first run): the prompt as a new turn with its
@@ -298,7 +783,40 @@ pub fn save_turn(store: &Store, task_id: &str, prompt: &str, kind: &str, started
     r.metrics.cost_usd += s["metrics"]["costUsd"].as_f64().unwrap_or(0.0);
     r.changed_files.extend(s["changedFiles"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_owned)));
     r.operations.extend(s["operations"].as_array().into_iter().flatten().filter_map(|o| o.as_u64().map(|o| o as usize)));
+    if let Ok(vals) = serde_json::from_value::<Vec<ValidationRun>>(s["validations"].clone()) {
+        r.validations.extend(vals);
+    }
+    r.skipped_checks = serde_json::from_value::<Vec<String>>(s["skippedChecks"].clone()).unwrap_or_default();
     r.final_text = s["text"].as_str().unwrap_or_default().to_owned();
     r.error = s["error"].as_str().map(str::to_owned);
     store.save(&r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracks_validations_and_toggles_mcp_registration() {
+        let root = std::env::temp_dir().join(format!("task-x-cli-common-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&root);
+        let mut t = ChangeTracker::new("t1", &root);
+        t.observe(&json!({ "type": "toolStarted", "callId": "c1", "tool": "Bash", "input": { "command": "cargo test --workspace" } }));
+        t.observe(&json!({ "type": "toolFinished", "callId": "c1", "tool": "Bash", "ok": true, "output": "test result: ok" }));
+        t.observe(&json!({ "type": "toolStarted", "callId": "c2", "tool": "run_linter", "input": {} }));
+        t.observe(&json!({ "type": "toolFinished", "callId": "c2", "tool": "run_linter", "ok": false, "output": "1 warning" }));
+        assert_eq!(t.validations().len(), 2);
+        assert_eq!((t.validations()[0].tool.as_str(), t.validations()[0].success), ("run_tests", true));
+        assert_eq!((t.validations()[1].tool.as_str(), t.validations()[1].success), ("run_linter", false));
+
+        let cfg = root.join("mcp_config.json");
+        set_mcp_server_registered(&cfg, true);
+        let v1: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert!(v1["mcpServers"]["task-x"].is_object());
+        set_mcp_server_registered(&cfg, false);
+        let v2: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert!(v2["mcpServers"].get("task-x").is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

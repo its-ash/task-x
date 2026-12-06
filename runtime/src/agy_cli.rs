@@ -13,7 +13,7 @@
 //! - `-p=/usage` and `-p=/credits` with `--output-format json` return the quota in `command.data`.
 
 use crate::agent::store;
-use crate::cli_common::{Host, Inbox, ProcTracker, clip, record_changes, save_turn, snap, snapshot};
+use crate::cli_common::{ChangeTracker, Host, Inbox, ProcTracker, clip, record_changes, save_turn, snap, snapshot};
 use crate::provider::{ContentPart, Message, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,7 +39,7 @@ const EXIT_GRACE: Duration = Duration::from_secs(30);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Params {
     pub prompt: String,
     pub task_id: String,
@@ -66,6 +66,9 @@ pub struct Params {
     /// Use task-x's Rust MCP server tools (workspace index, graph, memory, safe edits).
     #[serde(default = "default_true")]
     pub use_task_tools: bool,
+    /// Task-x tool names disabled in the Tools chip for this window.
+    #[serde(default)]
+    pub disabled_tools: Vec<String>,
     /// Chrome mode: drive the user's Chrome via the task-x `browser` MCP tool.
     #[serde(default)]
     pub chrome: bool,
@@ -88,8 +91,8 @@ fn valid_token(s: &str) -> bool {
 }
 
 pub fn validate(p: &Params) -> Result<(), String> {
-    if p.prompt.trim().is_empty() {
-        return Err("prompt is empty".into());
+    if p.prompt.trim().is_empty() || p.prompt.len() > 200_000 {
+        return Err("prompt must be 1..=200000 characters".into());
     }
     if !p.cli_path.is_absolute() {
         return Err("cliPath must be an absolute path".into());
@@ -102,6 +105,13 @@ pub fn validate(p: &Params) -> Result<(), String> {
     }
     if p.conversation_id.as_deref().is_some_and(|c| !valid_token(c)) {
         return Err("invalid conversationId".into());
+    }
+    if p.disabled_tools.len() > 200
+        || p.disabled_tools
+            .iter()
+            .any(|n| n.is_empty() || n.len() > 64 || !n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
+    {
+        return Err("disabledTools: names must be 1-64 letters, digits, '.', '_', or '-'".into());
     }
     crate::provider::types::image_parts(&p.images)?;
     Ok(())
@@ -183,6 +193,7 @@ struct Subagent {
     log_offset: u64,
     tokens: u64,
     call_seq: u64,
+    pending_calls: Vec<(String, String)>,
     done: bool,
 }
 
@@ -202,8 +213,10 @@ fn role_of(agent: &str, role_hint: &str) -> &'static str {
 }
 
 fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
-    let p = uri.strip_prefix("file://")?;
-    (!p.is_empty()).then(|| PathBuf::from(p))
+    url::Url::parse(uri)
+        .ok()
+        .and_then(|u| u.to_file_path().ok())
+        .or_else(|| uri.strip_prefix("file://").filter(|p| !p.is_empty()).map(PathBuf::from))
 }
 
 /// Turns agy's stream-json lines into `agent/event`s and the transcript.
@@ -404,7 +417,7 @@ impl Mapper {
                     }
                     self.subagents.insert(
                         id,
-                        Subagent { name, role, agent, log_path, log_offset: 0, tokens: 0, call_seq: 0, done: failed },
+                        Subagent { name, role, agent, log_path, log_offset: 0, tokens: 0, call_seq: 0, pending_calls: Vec::new(), done: failed },
                     );
                 }
             }
@@ -417,84 +430,141 @@ impl Mapper {
         self.subagents.values().any(|s| !s.done && s.log_path.is_some())
     }
 
-    /// Reads newly appended lines from each active subagent's `transcript.jsonl` and maps them to
-    /// `subagent` / `subagentFinished` events.
-    pub fn poll_subagents(&mut self) -> Vec<Value> {
+    fn subagent_targets(&self) -> Vec<(String, PathBuf, u64)> {
+        self.subagents
+            .iter()
+            .filter(|(_, s)| !s.done)
+            .filter_map(|(id, s)| Some((id.clone(), s.log_path.clone()?, s.log_offset)))
+            .collect()
+    }
+
+    fn ingest_subagent_chunks(&mut self, chunks: Vec<(String, u64, String)>) -> Vec<Value> {
         let mut out = Vec::new();
-        for (id, sub) in &mut self.subagents {
+        for (id, new_offset, text) in chunks {
+            let Some(sub) = self.subagents.get_mut(&id) else { continue };
             if sub.done {
                 continue;
             }
-            let Some(path) = &sub.log_path else { continue };
-            let Ok(mut f) = std::fs::File::open(path) else { continue };
-            if f.seek(SeekFrom::Start(sub.log_offset)).is_err() {
-                continue;
-            }
-            let mut buf = Vec::new();
-            if f.read_to_end(&mut buf).is_err() || buf.is_empty() {
-                continue;
-            }
-            let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else { continue };
-            let chunk = &buf[..=last_nl];
-            sub.log_offset += chunk.len() as u64;
-            for line in String::from_utf8_lossy(chunk).lines() {
+            sub.log_offset = new_offset;
+            for line in text.lines() {
                 let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-                if v["type"].as_str() != Some("PLANNER_RESPONSE") {
-                    continue;
-                }
-                sub.tokens += v["input_tokens"].as_u64().unwrap_or(0) + v["output_tokens"].as_u64().unwrap_or(0);
-                let calls = v["tool_calls"].as_array();
-                if let Some(calls) = calls.filter(|c| !c.is_empty()) {
-                    for tc in calls {
-                        sub.call_seq += 1;
-                        let call_id = format!("agy-sub-call-{}", sub.call_seq);
-                        let tool = tc["name"].as_str().unwrap_or("tool").to_owned();
-                        let input = tc["args"].clone();
-                        out.push(json!({
-                            "type": "subagent",
-                            "name": sub.name,
-                            "taskId": id,
-                            "event": { "type": "toolStarted", "callId": call_id, "tool": tool, "input": input, "permission": KIND },
-                        }));
-                        out.push(json!({
-                            "type": "subagent",
-                            "name": sub.name,
-                            "taskId": id,
-                            "event": { "type": "toolFinished", "callId": call_id, "tool": tool, "ok": true, "output": "" },
-                        }));
+                match v["type"].as_str() {
+                    Some("TOOL_RESPONSE" | "TOOL_RESULT") => {
+                        let tool_name = v["name"].as_str().or_else(|| v["tool_name"].as_str());
+                        let pos = tool_name
+                            .and_then(|n| sub.pending_calls.iter().position(|(_, t)| t == n))
+                            .unwrap_or(0);
+                        if pos < sub.pending_calls.len() {
+                            let (call_id, tool) = sub.pending_calls.remove(pos);
+                            let is_err = v.get("error").is_some_and(|e| !e.is_null() && e != false)
+                                || v["is_error"].as_bool() == Some(true)
+                                || v["status"].as_str() == Some("ERROR");
+                            let output = v["output"]
+                                .as_str()
+                                .or_else(|| v["result"].as_str())
+                                .or_else(|| v["error"]["message"].as_str())
+                                .or_else(|| v["error"].as_str())
+                                .unwrap_or_default();
+                            out.push(json!({
+                                "type": "subagent",
+                                "name": sub.name,
+                                "taskId": id,
+                                "event": { "type": "toolFinished", "callId": call_id, "tool": tool, "ok": !is_err, "output": clip(output, MAX_TOOL_OUTPUT) },
+                            }));
+                        }
                     }
-                } else if v["status"].as_str() == Some("DONE") {
-                    if let Some(text) = v["content"].as_str().filter(|t| !t.trim().is_empty()) {
-                        out.push(json!({
-                            "type": "subagent",
-                            "name": sub.name,
-                            "taskId": id,
-                            "event": { "type": "textDelta", "text": text },
-                        }));
+                    Some("PLANNER_RESPONSE") => {
+                        for (call_id, tool) in sub.pending_calls.drain(..) {
+                            out.push(json!({
+                                "type": "subagent",
+                                "name": sub.name,
+                                "taskId": id,
+                                "event": { "type": "toolFinished", "callId": call_id, "tool": tool, "ok": true, "output": "" },
+                            }));
+                        }
+                        sub.tokens += v["input_tokens"].as_u64().unwrap_or(0) + v["output_tokens"].as_u64().unwrap_or(0);
+                        let calls = v["tool_calls"].as_array();
+                        if let Some(calls) = calls.filter(|c| !c.is_empty()) {
+                            for tc in calls {
+                                sub.call_seq += 1;
+                                let call_id = format!("agy-sub-call-{}", sub.call_seq);
+                                let tool = tc["name"].as_str().unwrap_or("tool").to_owned();
+                                let input = tc["args"].clone();
+                                sub.pending_calls.push((call_id.clone(), tool.clone()));
+                                out.push(json!({
+                                    "type": "subagent",
+                                    "name": sub.name,
+                                    "taskId": id,
+                                    "event": { "type": "toolStarted", "callId": call_id, "tool": tool, "input": input, "permission": KIND },
+                                }));
+                            }
+                        } else if matches!(v["status"].as_str(), Some("DONE" | "ERROR" | "CANCELLED")) {
+                            if let Some(text) = v["content"].as_str().filter(|t| !t.trim().is_empty()) {
+                                out.push(json!({
+                                    "type": "subagent",
+                                    "name": sub.name,
+                                    "taskId": id,
+                                    "event": { "type": "textDelta", "text": text },
+                                }));
+                            }
+                            let status = match v["status"].as_str() {
+                                Some("ERROR") => "failed",
+                                Some("CANCELLED") => "cancelled",
+                                _ => "completed",
+                            };
+                            sub.done = true;
+                            out.push(json!({
+                                "type": "subagentFinished",
+                                "name": sub.name,
+                                "taskId": id,
+                                "role": sub.role,
+                                "agent": sub.agent,
+                                "status": status,
+                                "error": v["error"].as_str(),
+                                "tokens": sub.tokens,
+                                "worktree": null,
+                            }));
+                        }
                     }
-                    sub.done = true;
-                    out.push(json!({
-                        "type": "subagentFinished",
-                        "name": sub.name,
-                        "taskId": id,
-                        "role": sub.role,
-                        "agent": sub.agent,
-                        "status": "completed",
-                        "error": null,
-                        "tokens": sub.tokens,
-                        "worktree": null,
-                    }));
+                    _ => {}
                 }
             }
         }
         out
     }
 
+    /// Reads newly appended lines from each active subagent's `transcript.jsonl` and maps them to
+    /// `subagent` / `subagentFinished` events.
+    #[cfg(test)]
+    pub fn poll_subagents(&mut self) -> Vec<Value> {
+        let chunks = read_subagent_chunks(self.subagent_targets());
+        self.ingest_subagent_chunks(chunks)
+    }
+
+    /// Non-blocking async variant of `poll_subagents` for the event loop.
+    pub async fn poll_subagents_async(&mut self) -> Vec<Value> {
+        let targets = self.subagent_targets();
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let chunks = tokio::task::spawn_blocking(move || read_subagent_chunks(targets)).await.unwrap_or_default();
+        self.ingest_subagent_chunks(chunks)
+    }
+
     pub fn finish_subagents(&mut self, status: &str) -> Vec<Value> {
         let mut out = Vec::new();
+        let ok = status == "completed";
         for (id, sub) in &mut self.subagents {
             if sub.done {
                 continue;
+            }
+            for (call_id, tool) in sub.pending_calls.drain(..) {
+                out.push(json!({
+                    "type": "subagent",
+                    "name": sub.name,
+                    "taskId": id,
+                    "event": { "type": "toolFinished", "callId": call_id, "tool": tool, "ok": ok, "output": "" },
+                }));
             }
             sub.done = true;
             out.push(json!({
@@ -511,6 +581,24 @@ impl Mapper {
         }
         out
     }
+}
+
+fn read_subagent_chunks(targets: Vec<(String, PathBuf, u64)>) -> Vec<(String, u64, String)> {
+    let mut out = Vec::new();
+    for (id, path, offset) in targets {
+        let Ok(mut f) = std::fs::File::open(&path) else { continue };
+        if f.seek(SeekFrom::Start(offset)).is_err() {
+            continue;
+        }
+        let mut buf = Vec::new();
+        if f.read_to_end(&mut buf).is_err() || buf.is_empty() {
+            continue;
+        }
+        let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else { continue };
+        let chunk = &buf[..=last_nl];
+        out.push((id, offset + chunk.len() as u64, String::from_utf8_lossy(chunk).into_owned()));
+    }
+    out
 }
 
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
@@ -580,6 +668,9 @@ fn save_attached_images(images: &[crate::provider::types::ImageInput]) -> Result
 
 pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Value, String> {
     validate(&p)?;
+    if !p.cli_path.is_file() {
+        return Err(format!("Antigravity CLI not found at {}; install it or set task-x.agy.path", p.cli_path.display()));
+    }
     let root: PathBuf = host
         .workspace
         .read()
@@ -587,13 +678,23 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         .as_ref()
         .map(|w| w.index.root().to_path_buf())
         .ok_or("open a workspace folder first")?;
+    let start_op = host.edits.lock().expect("edit log lock").operations.len();
+    let _chrome_guard = crate::claude_cli::ChromeModeGuard::enter(&p.task_id, p.chrome);
     let before = snapshot(&host.workspace);
     snap(&root, &p.task_id, format!("Before: {}", p.prompt.trim()), &host).await;
     let started = Instant::now();
     let started_ms = store::now_ms();
     let saved_images = save_attached_images(&p.images)?;
     let mut cli_args = args(&p);
-    let mut prompt = p.prompt.clone();
+    let mut prefix = String::new();
+    if p.conversation_id.is_none() {
+        let guidance = crate::cli_common::instruction_note(&host, &["GEMINI.md", "AGENTS.md"]);
+        if !guidance.is_empty() {
+            prefix.push_str(&format!("<project_guidance>\n{guidance}\n</project_guidance>\n\n"));
+        }
+    }
+    prefix.push_str(&crate::cli_common::repo_context(&host, &p.prompt, p.conversation_id.is_some(), 2_500));
+    let mut prompt = format!("{prefix}{}", p.prompt);
     if let Some((ref guard, ref paths)) = saved_images {
         // Insert `--add-dir <dir>` before `-p=` (the last argument) so `agy` can read the images.
         let pos = cli_args.len().saturating_sub(1);
@@ -603,11 +704,8 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
             prompt.push_str(&format!("\n- {}", path.display()));
         }
     }
-    if p.use_task_tools {
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            crate::cli_common::ensure_mcp_server_registered(&home.join(".gemini").join("config").join("mcp_config.json"));
-        }
-    }
+    crate::cli_common::ensure_agy_mcp(p.use_task_tools);
+    let bridge = crate::claude_cli::spawn_bridge(&host, &root, &p.task_id, cancel.clone(), !p.chrome, p.chrome).await.ok();
     let mut cmd = Command::new(&p.cli_path);
     cmd.args(&cli_args)
         .current_dir(&root)
@@ -615,18 +713,32 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    for (k, v) in crate::tools::browser::bridge_env() {
+        cmd.env(k, v);
+    }
+    if let Some(ref b) = bridge {
+        cmd.env(crate::claude_cli::APPROVAL_ENV, &b.env_value);
+    }
     if p.sandbox == Some(false) {
         cmd.env("TASK_X_SANDBOX", "0");
     }
     if p.chrome {
         cmd.env("TASK_X_CHROME", "1");
+        cmd.env("TASK_X_BROWSER", "chrome");
     }
     if !p.use_task_tools {
         cmd.env("TASK_X_TOOLS", "0");
     }
+    if !p.disabled_tools.is_empty() {
+        cmd.env(crate::mcp_server::DISABLED_TOOLS_ENV, p.disabled_tools.join(","));
+    }
     let mut child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
     let mut stdin = child.stdin.take();
     if !write_user(&mut stdin, &prompt).await {
+        if let Some(b) = bridge {
+            b.wakeups.cancel_all();
+            b.task.abort();
+        }
         return Err("could not send the prompt to Antigravity".into());
     }
     let inbox = Inbox::open(host.steers.clone(), &p.task_id);
@@ -647,6 +759,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     let mut lines = BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
     let mut mapper = Mapper::default();
     let mut proc_tracker = ProcTracker::new(&p.task_id, &root);
+    let mut change_tracker = ChangeTracker::with_start_op(&p.task_id, &root, start_op);
     let chat_mode = p.chat_mode.clone().unwrap_or_else(|| "agent".into());
     let mut cancelled = false;
     let mut stopped_after_end = false;
@@ -668,28 +781,50 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
                     (host.emit)(&p.task_id, json!({ "type": "warning", "message": "Antigravity did not exit after the task ended; task-x stopped it." }));
                     let _ = child.start_kill();
                 }
-                for ev in mapper.poll_subagents() {
+                for ev in mapper.poll_subagents_async().await {
                     proc_tracker.observe(&ev);
+                    change_tracker.observe(&ev);
                     (host.emit)(&p.task_id, ev);
                 }
                 let texts = inbox.take();
-                pending += send_steers(&mut stdin, &texts, &host, &p.task_id).await;
+                let n = send_steers(&mut stdin, &texts, &host, &p.task_id).await;
+                if n > 0 {
+                    if let Some(ref b) = bridge {
+                        b.sent.fetch_add(u64::from(n), std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                pending += n;
             }
             l = lines.next_line() => match l {
                 Ok(Some(line)) => {
                     let results = mapper.results;
                     for ev in mapper.map(&line, &chat_mode) {
                         proc_tracker.observe(&ev);
+                        change_tracker.observe(&ev);
+                        if ev["type"] == "toolFinished" {
+                            if let Some(ref b) = bridge {
+                                b.delivered.store(b.sent.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
                         (host.emit)(&p.task_id, ev);
                     }
                     if mapper.results == results {
                         continue;
                     }
+                    if let Some(ref b) = bridge {
+                        b.delivered.store(b.sent.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+                    }
                     pending = pending.saturating_sub(1);
                     if pending == 0 && stdin.is_some() {
                         // Every message has its answer: closing stdin ends the run, unless more wait.
                         let texts = inbox.close_or_take();
-                        pending += send_steers(&mut stdin, &texts, &host, &p.task_id).await;
+                        let n = send_steers(&mut stdin, &texts, &host, &p.task_id).await;
+                        if n > 0 {
+                            if let Some(ref b) = bridge {
+                                b.sent.fetch_add(u64::from(n), std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                        pending += n;
                         if pending == 0 {
                             stdin = None;
                             closed_at = Some(Instant::now());
@@ -703,13 +838,18 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     drop(stdin);
     drop(inbox);
     let status = child.wait().await.ok();
+    if let Some(b) = bridge {
+        b.wakeups.cancel_all();
+        b.task.abort();
+    }
     let stderr_text = stderr_task.await.unwrap_or_default();
-    for ev in mapper.poll_subagents() {
+    for ev in mapper.poll_subagents_async().await {
         proc_tracker.observe(&ev);
+        change_tracker.observe(&ev);
         (host.emit)(&p.task_id, ev);
     }
 
-    let (changed, operations) = record_changes(&host, &p.task_id, &before, "agy_cli").await?;
+    let (changed, operations) = record_changes(&host, &p.task_id, &before, "agy_cli", &change_tracker).await?;
 
     let r = mapper.result.clone().unwrap_or(Value::Null);
     let status_name = if cancelled {
@@ -731,6 +871,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
             .unwrap_or_else(|| stderr_text.trim().lines().last().unwrap_or("Antigravity exited with an error").to_owned());
         clip(&msg, 2_000)
     });
+    let validations = change_tracker.validations();
+    let validation_ran = !validations.is_empty();
+    let skipped_checks = change_tracker.skipped_checks(&host.workspace, &changed);
     let summary = json!({
         "taskId": p.task_id,
         "status": status_name,
@@ -739,9 +882,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         "text": r["response"].as_str().unwrap_or_default(),
         "changedFiles": changed,
         "operations": operations,
-        "validations": [],
-        "validationRan": false,
-        "skippedChecks": [],
+        "validations": validations,
+        "validationRan": validation_ran,
+        "skippedChecks": skipped_checks,
         "usage": { "inputTokens": mapper.input_tokens, "outputTokens": mapper.output_tokens, "cachedTokens": mapper.cached_tokens },
         "metrics": { "modelMs": started.elapsed().as_millis() as u64, "costUsd": null },
         "model": mapper.model,
@@ -758,7 +901,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QueryParams {
     pub cli_path: PathBuf,
 }
@@ -769,7 +912,12 @@ async fn query(cli: &Path, args: &[&str], cwd: Option<&Path>) -> Result<String, 
         return Err("cliPath must be an absolute path".into());
     }
     let mut cmd = Command::new(cli);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.args(args)
+        .env("TASK_X_TOOLS", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     if let Some(d) = cwd {
         cmd.current_dir(d);
     }
@@ -831,10 +979,10 @@ pub fn credits_from(data: &Value) -> Value {
 }
 
 /// The quota: shared 5-hour and weekly limits per model group, and the AI credits left.
-pub async fn usage(p: QueryParams, cwd: Option<PathBuf>) -> Result<Value, String> {
+pub async fn usage(p: QueryParams, _cwd: Option<PathBuf>) -> Result<Value, String> {
     let (u, c) = tokio::join!(
-        query(&p.cli_path, &["--output-format", "json", "-p=/usage"], cwd.as_deref()),
-        query(&p.cli_path, &["--output-format", "json", "-p=/credits"], cwd.as_deref()),
+        query(&p.cli_path, &["usage", "--json"], None),
+        query(&p.cli_path, &["--output-format", "json", "-p=/credits"], None),
     );
     let mut out = usage_from(&command_data(&u?)?);
     // Credits are extra: the quota still shows when they cannot be read.
@@ -980,5 +1128,81 @@ mod tests {
         let dir = guard.0.clone();
         drop(guard);
         assert!(!dir.exists(), "temp image dir should be cleaned up on drop");
+    }
+
+    #[test]
+    fn validates_disabled_tools_and_unknown_fields_and_decodes_file_uris() {
+        assert!(serde_json::from_value::<Params>(json!({ "prompt": "hi", "taskId": "t1", "cliPath": "/usr/local/bin/agy", "bogus": 1 })).is_err());
+        let mut p = params();
+        p.disabled_tools = vec!["run_command".into(), "web_fetch".into()];
+        assert!(validate(&p).is_ok());
+        p.disabled_tools = vec!["bad tool!".into()];
+        assert!(validate(&p).is_err());
+
+        let decoded = file_uri_to_path("file:///tmp/my%20sub%20logs/transcript.jsonl").unwrap();
+        assert_eq!(decoded, PathBuf::from("/tmp/my sub logs/transcript.jsonl"));
+    }
+
+    #[test]
+    fn subagent_log_polling_waits_for_tool_response_before_finishing() {
+        let dir = std::env::temp_dir().join(format!("task-x-agy-sublog-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let log_file = dir.join("transcript.jsonl");
+        let log_uri = url::Url::from_file_path(&log_file).unwrap().to_string();
+
+        let mut m = Mapper::default();
+        let step_line = json!({
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "state": "DONE",
+                "step_type": "subagent",
+                "subagent_info": {
+                    "subagents": [{
+                        "conversation_id": "sub-1",
+                        "type_name": "research",
+                        "role": "Code Explorer",
+                        "initial_prompt": "Check files",
+                        "log_uri": log_uri
+                    }]
+                }
+            }
+        })
+        .to_string();
+        let started = m.map(&step_line, "agent");
+        assert_eq!(started.len(), 1);
+        assert_eq!(started[0]["type"], "subagentStarted");
+
+        std::fs::write(
+            &log_file,
+            concat!(
+                r#"{"type":"PLANNER_RESPONSE","input_tokens":10,"output_tokens":5,"tool_calls":[{"name":"read_file","args":{"Path":"/a.rs"}}]}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let evs1 = m.poll_subagents();
+        assert_eq!(evs1.len(), 1, "toolStarted only until tool finishes: {evs1:?}");
+        assert_eq!(evs1[0]["event"]["type"], "toolStarted");
+
+        let mut f = std::fs::OpenOptions::new().append(true).open(&log_file).unwrap();
+        std::io::Write::write_all(
+            &mut f,
+            concat!(
+                r#"{"type":"TOOL_RESPONSE","name":"read_file","error":"file missing"}"#,
+                "\n",
+                r#"{"type":"PLANNER_RESPONSE","status":"DONE","content":"Checked.","input_tokens":4,"output_tokens":2}"#,
+                "\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let evs2 = m.poll_subagents();
+        let kinds: Vec<&str> = evs2.iter().map(|e| e["event"]["type"].as_str().unwrap_or_else(|| e["type"].as_str().unwrap())).collect();
+        assert_eq!(kinds, ["toolFinished", "textDelta", "subagentFinished"]);
+        assert_eq!(evs2[0]["event"]["ok"], false);
+        assert_eq!(evs2[2]["tokens"], 21);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

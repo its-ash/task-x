@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
-import { SECTION } from './config.js';
+import { SECTION, effort, useTaskXTools, windowChoice } from './config.js';
+import { agyModel, agyPermissions, findAgy } from './agyCli.js';
 import { type ChatViewProvider, describeError } from './chatView.js';
+import { claudeModel, claudePermissions, claudeSubagentModel, findClaude } from './claudeCode.js';
 import type { AgentSummary, ApprovalDecision, ApprovalRequest, ChatMode } from './protocol.js';
 import type { JsonRpcClient } from './rpc.js';
 import { formatCost, runParams } from './runParams.js';
@@ -92,8 +94,52 @@ export class BackgroundTasks implements vscode.Disposable {
     this.log('info', `background task ${task.id} started (${mode})`);
     try {
       const client = await this.getClient();
-      const params = await runParams(this.secrets, { prompt, mode, taskId: task.id, editor: { openFiles: [], diagnostics: [] } });
-      task.summary = await client.request<AgentSummary>('agent/run', params, { signal: task.abort!.signal });
+      this.chat.wireClient(client);
+      const eng = this.chat.activeEngine;
+      const offTools = (windowChoice().offTools ?? []).filter((t) => /^[\w.-]{1,64}$/.test(t));
+      if (eng === 'claudeCode') {
+        const cliPath = findClaude();
+        if (!cliPath) throw new Error('Claude Code CLI not found.');
+        const model = claudeModel();
+        task.summary = await client.request<AgentSummary>(
+          'claude/run',
+          {
+            prompt,
+            taskId: task.id,
+            cliPath,
+            chatMode: mode,
+            model: model === 'default' ? undefined : model,
+            subagentModel: claudeSubagentModel(),
+            useTaskTools: useTaskXTools(),
+            disabledMcp: offTools.map((t) => `task-x__${t}`),
+            effort: effort(),
+            ...claudePermissions(mode),
+          },
+          { signal: task.abort!.signal },
+        );
+      } else if (eng === 'antigravity') {
+        const cliPath = findAgy();
+        if (!cliPath) throw new Error('Antigravity CLI (agy) not found.');
+        const model = agyModel();
+        task.summary = await client.request<AgentSummary>(
+          'agy/run',
+          {
+            prompt,
+            taskId: task.id,
+            cliPath,
+            chatMode: mode,
+            model: model === 'default' ? undefined : model,
+            effort: effort(),
+            useTaskTools: useTaskXTools(),
+            ...(offTools.length ? { disabledTools: offTools } : {}),
+            ...agyPermissions(mode),
+          },
+          { signal: task.abort!.signal },
+        );
+      } else {
+        const params = await runParams(this.secrets, { prompt, mode, taskId: task.id, editor: { openFiles: [], diagnostics: [] } });
+        task.summary = await client.request<AgentSummary>('agent/run', params, { signal: task.abort!.signal });
+      }
       void this.chat.refreshChanges();
     } catch (e) {
       task.error = describeError(e);

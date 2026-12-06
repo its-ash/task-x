@@ -347,10 +347,19 @@ export interface AgyRunParams {
   sandbox?: boolean;
   /** Prefer task-x's Rust MCP tools (index, graph, memory, browser, safe edits). */
   useTaskTools?: boolean;
+  /** Task-x tool names disabled in the Tools chip for this window. */
+  disabledTools?: string[];
   /** Chrome mode: drive the user's Chrome through the task-x `browser` MCP tool. */
   chrome?: boolean;
   /** Images attached to the prompt; saved to a temp folder exposed via `--add-dir`. */
   images?: ImageInput[];
+}
+
+/** CLI fallback for single-turn auxiliary calls (`prompt/refine`, `provider/complete`) when no API-key provider is configured. */
+export interface CliFallback {
+  engine: 'claudeCode' | 'antigravity';
+  cliPath: string;
+  model?: string;
 }
 
 /** One limit of `agy/usage`: `remainingFraction` is 0-1, `resetTime` an RFC 3339 time. */

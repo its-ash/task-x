@@ -413,7 +413,11 @@ fn browser(ctx: &ToolCtx, input: Value) -> ToolResult {
 /// Runs one call. `chrome_only` (Chrome mode) uses the user's Chrome and nothing else.
 async fn run(p: &BrowserInput, chrome_only: bool) -> ToolResult {
     let timeout = Duration::from_millis(p.timeout_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
-    let choice = if chrome_only { "chrome".to_owned() } else { std::env::var(CHOICE_ENV).unwrap_or_default().trim().to_ascii_lowercase() };
+    let choice = if chrome_only || std::env::var("TASK_X_CHROME").ok().as_deref() == Some("1") {
+        "chrome".to_owned()
+    } else {
+        std::env::var(CHOICE_ENV).unwrap_or_default().trim().to_ascii_lowercase()
+    };
     match choice.as_str() {
         "chrome" => {
             let conn = crate::chrome::Conn::connect().await.ok_or_else(|| ToolError::new(ToolErrorKind::Failed, NO_EXTENSION))?;

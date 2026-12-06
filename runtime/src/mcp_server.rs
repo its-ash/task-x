@@ -10,7 +10,7 @@ use crate::rpc::{self, RpcError};
 use crate::tools::{self, EditLog, ToolCtx};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, RwLock};
@@ -20,11 +20,12 @@ use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 pub const SERVER_NAME: &str = "task-x";
+pub const DISABLED_TOOLS_ENV: &str = "TASK_X_DISABLED_TOOLS";
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const MAX_LINE: usize = 32 * 1024 * 1024;
 /// Other processes (builds, the user) change files too; search tools rescan at most this often.
 const RESCAN_AFTER: Duration = Duration::from_secs(2);
-const SEARCH_TOOLS: &[&str] = &[
+pub const SEARCH_TOOLS: &[&str] = &[
     "search_text",
     "search_regex",
     "find_all",
@@ -43,31 +44,57 @@ pub struct McpServer {
     seen: Arc<Mutex<HashMap<String, u64>>>,
     edits: Arc<Mutex<EditLog>>,
     root: PathBuf,
-    scanned: Mutex<Instant>,
-    /// Serve the tool registry (off with `--no-tools`: only the approval tool).
+    scanned: Arc<Mutex<Instant>>,
+    /// Serve the tool registry (off with `--no-tools` or `TASK_X_TOOLS=0`: only the approval tool).
     tools: bool,
-    /// Where the `approve` tool sends permission prompts: the runtime's address and token.
+    disabled: HashSet<String>,
+    /// Where the `approve` tool and forwarded tool calls reach the live runtime (`<addr> <token>`).
     approval: Option<(String, String)>,
+}
+
+fn format_tool_ok(name: &str, mut v: Value) -> Value {
+    if let Some((media, data)) = tools::fs::take_image(&mut v) {
+        return json!({ "content": [{ "type": "text", "text": v.to_string() }, { "type": "image", "data": data, "mimeType": media }], "isError": false });
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    tools::logs::shorten(&mut v, &format!("mcp-{name}-{stamp}"));
+    json!({ "content": [{ "type": "text", "text": v.to_string() }], "isError": false })
 }
 
 impl McpServer {
     pub fn open(root: PathBuf, tools: bool, approval: Option<(String, String)>) -> Result<Self, String> {
-        let ws = Workspace::open(&root, &[])?;
-        let root = ws.index.root().to_path_buf();
+        let root = std::fs::canonicalize(&root).map_err(|e| format!("cannot open {}: {e}", root.display()))?;
+        if !root.is_dir() {
+            return Err(format!("{} is not a directory", root.display()));
+        }
+        let disabled: HashSet<String> = std::env::var(DISABLED_TOOLS_ENV)
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
         Ok(Self {
-            workspace: Arc::new(RwLock::new(Some(ws))),
+            // Opened lazily on the first local `tools/call`, so `initialize`/`tools/list` and
+            // runtime-proxied calls never pay duplicate tree-sitter indexing costs.
+            workspace: Arc::new(RwLock::new(None)),
             seen: Arc::default(),
             edits: Arc::default(),
             root,
-            scanned: Mutex::new(Instant::now()),
+            scanned: Arc::new(Mutex::new(Instant::now())),
             tools,
+            disabled,
             approval,
         })
     }
 
     fn list(&self) -> Vec<Value> {
         let mut list: Vec<Value> = if self.tools {
-            tools::infos().iter().map(|t| json!({ "name": t.name, "description": t.description, "inputSchema": t.input_schema })).collect()
+            tools::infos()
+                .iter()
+                .filter(|t| !self.disabled.contains(t.name))
+                .map(|t| json!({ "name": t.name, "description": t.description, "inputSchema": t.input_schema }))
+                .collect()
         } else {
             Vec::new()
         };
@@ -82,14 +109,36 @@ impl McpServer {
         list
     }
 
-    fn rescan_if_stale(&self) {
-        let mut at = self.scanned.lock().expect("scan lock");
-        if at.elapsed() >= RESCAN_AFTER {
-            if let Some(w) = self.workspace.write().expect("workspace lock").as_mut() {
-                w.refresh();
-            }
-            *at = Instant::now();
+    async fn prepare_local(&self, rescan: bool) -> Result<(), String> {
+        let need_open = self.workspace.read().expect("workspace lock").is_none();
+        let need_rescan = rescan && !need_open && self.scanned.lock().expect("scan lock").elapsed() >= RESCAN_AFTER;
+        if !need_open && !need_rescan {
+            return Ok(());
         }
+        let (ws_slot, root, scanned) = (self.workspace.clone(), self.root.clone(), self.scanned.clone());
+        tokio::task::spawn_blocking(move || {
+            if ws_slot.read().expect("workspace lock").is_none() {
+                let ws = Workspace::open(&root, &[])?;
+                let mut g = ws_slot.write().expect("workspace lock");
+                if g.is_none() {
+                    *g = Some(ws);
+                    *scanned.lock().expect("scan lock") = Instant::now();
+                }
+                return Ok(());
+            }
+            if rescan {
+                let mut at = scanned.lock().expect("scan lock");
+                if at.elapsed() >= RESCAN_AFTER {
+                    if let Some(w) = ws_slot.write().expect("workspace lock").as_mut() {
+                        w.refresh();
+                    }
+                    *at = Instant::now();
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     async fn call(&self, name: &str, args: Value) -> Value {
@@ -97,11 +146,14 @@ impl McpServer {
             let answer = crate::claude_cli::request_approval(addr, token, &args).await;
             return json!({ "content": [{ "type": "text", "text": answer.to_string() }], "isError": false });
         }
+        if self.disabled.contains(name) {
+            return json!({ "content": [{ "type": "text", "text": format!("Tool '{name}' is disabled for this session.") }], "isError": true });
+        }
+        let input = if args.is_null() { json!({}) } else { args };
         // Waits run in the runtime, which ends one early when the user sends a message (a wait here
         // would hold Claude Code, and the message, until it ends). The scheduler tools too.
         let forwarded = crate::agent::wakeup::handles(name) || crate::tools::schedule::is_wait(name);
         if let Some((addr, token)) = self.approval.as_ref().filter(|_| self.tools && forwarded) {
-            let input = if args.is_null() { json!({}) } else { args };
             return match crate::claude_cli::request_tool(addr, token, name, &input).await {
                 Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "isError": false }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": json!({ "error": e }).to_string() }], "isError": true }),
@@ -110,8 +162,18 @@ impl McpServer {
         let Some(def) = tools::find(name).filter(|_| self.tools) else {
             return json!({ "content": [{ "type": "text", "text": format!("Unknown tool '{name}'.") }], "isError": true });
         };
-        if SEARCH_TOOLS.contains(&name) {
-            self.rescan_if_stale();
+        // Proxy registry calls directly to the live runtime when connected (`op: "mcp_tool"`),
+        // sharing its already-indexed Workspace, seen map, and EditLog with live fileChanged events.
+        if let Some((addr, token)) = self.approval.as_ref() {
+            if let Some(proxied) = crate::claude_cli::request_mcp_tool(addr, token, name, &input).await {
+                return match proxied {
+                    Ok(v) => format_tool_ok(name, v),
+                    Err(e) => json!({ "content": [{ "type": "text", "text": json!({ "error": e }).to_string() }], "isError": true }),
+                };
+            }
+        }
+        if let Err(e) = self.prepare_local(SEARCH_TOOLS.contains(&name)).await {
+            return json!({ "content": [{ "type": "text", "text": json!({ "error": { "kind": "failed", "message": e } }).to_string() }], "isError": true });
         }
         let ctx = Arc::new(ToolCtx {
             root: self.root.clone(),
@@ -121,17 +183,8 @@ impl McpServer {
             edits: self.edits.clone(),
             task_id: None,
         });
-        let input = if args.is_null() { json!({}) } else { args };
         match tools::call(def, ctx, input).await {
-            Ok(mut v) => {
-                if let Some((media, data)) = tools::fs::take_image(&mut v) {
-                    return json!({ "content": [{ "type": "text", "text": v.to_string() }, { "type": "image", "data": data, "mimeType": media }], "isError": false });
-                }
-                // Long command output reaches Claude as its errors and last lines; read_log has the rest.
-                let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
-                tools::logs::shorten(&mut v, &format!("mcp-{name}-{stamp}"));
-                json!({ "content": [{ "type": "text", "text": v.to_string() }], "isError": false })
-            }
+            Ok(v) => format_tool_ok(name, v),
             Err(e) => json!({ "content": [{ "type": "text", "text": json!({ "error": e }).to_string() }], "isError": true }),
         }
     }
@@ -251,6 +304,53 @@ mod tests {
             rpc(&only, 3, "tools/call", json!({ "name": "read_file", "arguments": { "path": "src/app.ts" } })).await["result"]["isError"],
             true
         );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn proxies_mcp_calls_to_live_runtime_and_emits_file_changed() {
+        let root = temp_repo(&[("src/main.rs", "fn main() { println!(\"old\"); }\n")]);
+        let ws = Workspace::open(&root, &[]).unwrap();
+        let workspace = Arc::new(RwLock::new(Some(ws)));
+        let edits = Arc::new(Mutex::new(EditLog::default()));
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let ev_sink = events.clone();
+        let host = crate::cli_common::Host {
+            workspace: workspace.clone(),
+            store: crate::agent::store::Store::new(None),
+            edits: edits.clone(),
+            seen: Arc::default(),
+            emit: Arc::new(move |_, ev| ev_sink.lock().unwrap().push(ev)),
+            steers: Arc::default(),
+            approve: Arc::new(|_, _| Box::pin(async { crate::agent::ApprovalDecision::Allow })),
+            ask: Arc::new(|_, _| Box::pin(async { None })),
+            tool_cancels: Arc::default(),
+        };
+        let cancel = CancellationToken::new();
+        let bridge = crate::claude_cli::spawn_bridge(&host, &root, "task-live", cancel.clone(), true, false).await.unwrap();
+        let (addr, token) = bridge.env_value.split_once(' ').unwrap();
+        let s = McpServer::open(root.clone(), true, Some((addr.to_owned(), token.to_owned()))).unwrap();
+        assert!(s.workspace.read().unwrap().is_none(), "McpServer opens lazily without indexing on open");
+
+        let read = rpc(&s, 1, "tools/call", json!({ "name": "read_file", "arguments": { "path": "src/main.rs" } })).await;
+        assert_eq!(read["result"]["isError"], false, "{read}");
+        assert!(s.workspace.read().unwrap().is_none(), "proxied calls reuse the live runtime workspace instead of opening a second index");
+
+        let edit = rpc(
+            &s,
+            2,
+            "tools/call",
+            json!({ "name": "replace_text", "arguments": { "path": "src/main.rs", "oldText": "old", "newText": "new" } }),
+        )
+        .await;
+        assert_eq!(edit["result"]["isError"], false, "{edit}");
+        assert_eq!(edits.lock().unwrap().operations.len(), 1, "edit recorded directly in live EditLog");
+        let emitted = events.lock().unwrap().clone();
+        assert!(emitted.iter().any(|e| e["type"] == "fileChanged" && e["path"] == "src/main.rs"), "{emitted:?}");
+
+        bridge.wakeups.cancel_all();
+        bridge.task.abort();
+        cancel.cancel();
         std::fs::remove_dir_all(root).ok();
     }
 }

@@ -53,6 +53,8 @@ struct AuthServer {
     token_endpoint: url::Url,
     registration_endpoint: Option<url::Url>,
     scopes: Vec<String>,
+    token_endpoint_auth_method: String,
+    resource: String,
 }
 
 fn http() -> Result<reqwest::Client, String> {
@@ -120,8 +122,12 @@ async fn discover(http: &reqwest::Client, server: &url::Url, www_authenticate: O
     let mut resource_urls: Vec<url::Url> = www_authenticate.and_then(resource_metadata).and_then(|u| endpoint(&u).ok()).into_iter().collect();
     resource_urls.extend(well_known(server, "oauth-protected-resource"));
     let mut issuer: Option<url::Url> = None;
+    let mut resource: Option<String> = None;
     for u in &resource_urls {
         if let Some(v) = get_json(http, u).await {
+            if let Some(r) = v["resource"].as_str().and_then(|s| endpoint(s).ok()) {
+                resource = Some(r.to_string().trim_end_matches('/').to_owned());
+            }
             issuer = v["authorization_servers"].as_array().and_then(|a| a.first()).and_then(Value::as_str).and_then(|s| endpoint(s).ok());
             if issuer.is_some() {
                 break;
@@ -152,11 +158,25 @@ async fn discover(http: &reqwest::Client, server: &url::Url, www_authenticate: O
     if methods.is_some_and(|a| !a.iter().any(|x| x == "S256")) {
         return Err("the authorization server does not support PKCE S256".into());
     }
+    let auth_methods: Vec<&str> = m["token_endpoint_auth_methods_supported"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let token_endpoint_auth_method = if auth_methods.is_empty() || auth_methods.contains(&"none") {
+        "none"
+    } else if auth_methods.contains(&"client_secret_post") {
+        "client_secret_post"
+    } else {
+        auth_methods[0]
+    }
+    .to_owned();
     Ok(AuthServer {
         authorization_endpoint: endpoint(m["authorization_endpoint"].as_str().unwrap_or_default())?,
         token_endpoint: endpoint(m["token_endpoint"].as_str().ok_or("the authorization server names no token endpoint")?)?,
         registration_endpoint: m["registration_endpoint"].as_str().map(endpoint).transpose()?,
         scopes: m["scopes_supported"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
+        token_endpoint_auth_method,
+        resource: resource.unwrap_or_else(|| server.as_str().to_owned()),
     })
 }
 
@@ -168,7 +188,7 @@ async fn register(http: &reqwest::Client, a: &AuthServer, redirect: &str) -> Res
         "redirect_uris": [redirect],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
+        "token_endpoint_auth_method": a.token_endpoint_auth_method,
     });
     let r = http.post(reg).json(&body).send().await.map_err(|e| format!("client registration: {e}"))?;
     if !r.status().is_success() {
@@ -253,15 +273,21 @@ pub async fn refresh(t: &Tokens) -> Result<Tokens, String> {
     Ok(tokens_from(&v, &t.client_id, t.client_secret.clone(), &t.token_endpoint, &t.resource, t.refresh_token.clone()))
 }
 
-/// Waits on the listener for the browser's redirect and returns the code (checking `state`).
-async fn wait_code(listener: tokio::net::TcpListener, state: &str) -> Result<String, String> {
+/// Waits on the loopback listener(s) for the browser's redirect and returns the code (checking `state`).
+async fn wait_code(v4: tokio::net::TcpListener, v6: Option<tokio::net::TcpListener>, state: &str) -> Result<String, String> {
     loop {
-        let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
+        let mut sock = match &v6 {
+            Some(l6) => tokio::select! {
+                r = v4.accept() => r.map_err(|e| e.to_string())?.0,
+                r = l6.accept() => r.map_err(|e| e.to_string())?.0,
+            },
+            None => v4.accept().await.map_err(|e| e.to_string())?.0,
+        };
         let mut buf = vec![0u8; 8192];
         let n = sock.read(&mut buf).await.unwrap_or(0);
         let head = String::from_utf8_lossy(&buf[..n]).into_owned();
         let target = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
-        let u = url::Url::parse(&format!("http://127.0.0.1{target}")).map_err(|e| e.to_string())?;
+        let u = url::Url::parse(&format!("http://localhost{target}")).map_err(|e| e.to_string())?;
         if u.path() != "/callback" {
             let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
             continue;
@@ -285,7 +311,11 @@ pub async fn sign_in(server_url: &str, www_authenticate: Option<&str>, open: Ope
     let http = http()?;
     let a = discover(&http, &server, www_authenticate).await?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("cannot listen for the sign-in answer: {e}"))?;
-    let redirect = format!("http://127.0.0.1:{}/callback", listener.local_addr().map_err(|e| e.to_string())?.port());
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let v6 = tokio::net::TcpListener::bind(format!("[::1]:{port}")).await.ok();
+    // Use `localhost` rather than `127.0.0.1`: WAFs (e.g. CloudFront/AWS WAF) block literal
+    // `127.0.0.1` in OAuth client registration JSON bodies as an SSRF pattern.
+    let redirect = format!("http://localhost:{port}/callback");
     let (client_id, client_secret) = register(&http, &a, &redirect).await?;
     let (verifier, challenge) = pkce()?;
     let state = b64url(&random(16)?);
@@ -298,7 +328,7 @@ pub async fn sign_in(server_url: &str, www_authenticate: Option<&str>, open: Ope
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256")
             .append_pair("state", &state)
-            .append_pair("resource", server.as_str());
+            .append_pair("resource", &a.resource);
         if !a.scopes.is_empty() {
             q.append_pair("scope", &a.scopes.join(" "));
         }
@@ -306,7 +336,7 @@ pub async fn sign_in(server_url: &str, www_authenticate: Option<&str>, open: Ope
     open(auth.to_string()).await;
     let code = tokio::select! {
         _ = cancel.cancelled() => return Err("sign-in cancelled".into()),
-        r = tokio::time::timeout(SIGN_IN_TIMEOUT, wait_code(listener, &state)) => r.map_err(|_| "sign-in timed out after 5 minutes".to_owned())??,
+        r = tokio::time::timeout(SIGN_IN_TIMEOUT, wait_code(listener, v6, &state)) => r.map_err(|_| "sign-in timed out after 5 minutes".to_owned())??,
     };
     let token = a.token_endpoint.to_string();
     let mut pairs = vec![
@@ -315,13 +345,13 @@ pub async fn sign_in(server_url: &str, www_authenticate: Option<&str>, open: Ope
         ("redirect_uri", redirect.as_str()),
         ("client_id", client_id.as_str()),
         ("code_verifier", verifier.as_str()),
-        ("resource", server.as_str()),
+        ("resource", a.resource.as_str()),
     ];
     if let Some(s) = &client_secret {
         pairs.push(("client_secret", s));
     }
     let v = token_request(&http, &token, &pairs).await?;
-    Ok(tokens_from(&v, &client_id, client_secret, &token, server.as_str(), None))
+    Ok(tokens_from(&v, &client_id, client_secret, &token, &a.resource, None))
 }
 
 #[cfg(test)]

@@ -9,7 +9,49 @@ const INIT_TIMEOUT_MS = 10_000;
 const SHUTDOWN_TIMEOUT_MS = 3_000;
 // Only these variables reach the runtime; it needs network/proxy/locale settings, not the full host env.
 // USER and LOGNAME let the claude CLI find its login in the macOS Keychain.
-export const ENV_ALLOWLIST = ['PATH', 'HOME', 'USER', 'LOGNAME', 'CLAUDE_CONFIG_DIR', 'XDG_CONFIG_HOME', 'USERPROFILE', 'SYSTEMROOT', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'ANVIL_LOG', 'TASK_X_CDP_ENDPOINT'];
+export const ENV_ALLOWLIST = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'CLAUDE_CONFIG_DIR',
+  'XDG_CONFIG_HOME',
+  'USERPROFILE',
+  'SYSTEMROOT',
+  'SYSTEMDRIVE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'PROGRAMFILES',
+  'COMSPEC',
+  'PATHEXT',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'LANG',
+  'LC_ALL',
+  'SSH_AUTH_SOCK',
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'NO_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'no_proxy',
+  'SSL_CERT_FILE',
+  'SSL_CERT_DIR',
+  'ANVIL_LOG',
+  'TASKX_LOG',
+  'TASK_X_LOG',
+  'TASK_X_CDP_ENDPOINT',
+  'TASK_X_CHROME_SOCKET',
+  'CLAUDE_CODE_USE_VERTEX',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLOUD_ML_REGION',
+  'ANTHROPIC_VERTEX_PROJECT_ID',
+  'GOOGLE_CLOUD_PROJECT',
+  'GOOGLE_APPLICATION_CREDENTIALS',
+];
 
 export const runtimeEnv = (): NodeJS.ProcessEnv => Object.fromEntries(ENV_ALLOWLIST.flatMap((k) => (process.env[k] !== undefined ? [[k, process.env[k]!]] : [])));
 

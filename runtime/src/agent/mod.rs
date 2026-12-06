@@ -2757,8 +2757,12 @@ impl Run {
                     break Status::Completed;
                 }
                 // The task ends only after its background work: its output can change what to do next.
-                if self.background.running.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-                    self.emit(json!({ "type": "warning", "message": "Waiting for background work to finish." }));
+                let has_running_bg = self.background.running.load(std::sync::atomic::Ordering::SeqCst) > 0;
+                let has_done_bg = !self.background.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty();
+                if has_running_bg || has_done_bg {
+                    if has_running_bg {
+                        self.emit(json!({ "type": "warning", "message": "Waiting for background work to finish." }));
+                    }
                     if self.wait_background().await && self.take_steers() {
                         continue;
                     }

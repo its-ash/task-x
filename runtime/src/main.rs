@@ -81,9 +81,12 @@ async fn main() -> ExitCode {
             }
         };
     }
-    // `--mcp-server [--root DIR]`: serve the tools to another agent (Claude Code) over MCP.
+    // `--mcp-server [--root DIR]`: serve the tools to another agent (Claude Code, Antigravity) over MCP.
     let argv: Vec<String> = std::env::args().collect();
     if argv.iter().any(|a| a == "--mcp-server") {
+        if argv.iter().any(|a| a == "--no-sandbox") || std::env::var("TASK_X_SANDBOX").ok().as_deref() == Some("0") {
+            tools::exec::SANDBOX.store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         let root = argv.iter().position(|a| a == "--root").and_then(|i| argv.get(i + 1)).map(std::path::PathBuf::from);
         let root = match root.map_or_else(std::env::current_dir, Ok) {
             Ok(r) => r,
@@ -92,9 +95,10 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        let tools_enabled = !argv.iter().any(|a| a == "--no-tools") && std::env::var("TASK_X_TOOLS").ok().as_deref() != Some("0");
         let approval =
             std::env::var(claude_cli::APPROVAL_ENV).ok().and_then(|v| v.split_once(' ').map(|(a, t)| (a.to_owned(), t.to_owned())));
-        return mcp_server::serve(root, !argv.iter().any(|a| a == "--no-tools"), approval).await;
+        return mcp_server::serve(root, tools_enabled, approval).await;
     }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();

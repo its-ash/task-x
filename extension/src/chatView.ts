@@ -16,6 +16,7 @@ import {
   type Question,
   USER_MODES,
   type ChatMode,
+  type CliFallback,
   type ContextWindowResult,
   EFFORTS,
   type Effort,
@@ -25,7 +26,9 @@ import {
   type ImageInput,
   imagesFrom,
   type ModelInfo,
+  type ProviderConfig,
   type ProviderErrorData,
+  requiresApiKey,
   type RefineResult,
   type ResolvedSkill,
   type AgentInfo,
@@ -655,6 +658,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     private readonly onAddProvider: () => void,
     private readonly originals: OriginalContent,
     private readonly log: (level: 'info' | 'warn' | 'error', msg: string) => void = () => {},
+    private readonly peekClient?: () => JsonRpcClient | undefined,
   ) {
     const saved = ctx.workspaceState.get<{ tabs?: ChatTab[]; active?: string }>(TABS_KEY);
     const tabs = Array.isArray(saved?.tabs) ? saved.tabs.filter((t) => t?.kind === 'chat' && typeof t.id === 'string' && Array.isArray(t.items)) : [];
@@ -668,11 +672,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.nightItem = ctx.workspaceState.get<string>(NIGHT_ITEM_KEY);
     this.watchNight();
     this.watchChrome();
-    void this.checkChrome();
     this.agy = new AgyCli(getClient);
     this.claudeUsage = new ClaudeUsage(ctx.globalState);
-    if (findClaude()) void this.claudeUsage.refreshUsage();
-    if (findAgy()) void this.agy.refreshUsage();
     // New models or limits from agy / Claude redraw the model picker.
     ctx.subscriptions.push(
       this.agy,
@@ -695,6 +696,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     view.webview.options = { enableScripts: true, localResourceRoots: [media] };
     view.webview.html = this.html(view.webview, media);
     view.webview.onDidReceiveMessage((m: Inbound) => this.onMessage(m), undefined, this.ctx.subscriptions);
+    view.onDidChangeVisibility(() => {
+      if (view.visible) void this.checkChrome();
+    }, undefined, this.ctx.subscriptions);
   }
 
   /** True while any chat tab runs a task (the status bar, commands). */
@@ -1060,19 +1064,52 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return eng === 'claudeCode' ? claudeModel() : eng === AGY_KIND ? agyModel() : modelFor(this.tabProviderRef(tab));
   }
 
+  get activeEngine(): 'anvil' | 'claudeCode' | 'antigravity' {
+    return this.tabEngine(this.reviewTab() ?? this.chat);
+  }
+
+  /** CLI fallback for single-turn completions (`prompt/refine`, `provider/complete`) when no API-key provider is configured. */
+  cliFallback(): CliFallback | undefined {
+    const tab = this.reviewTab() ?? this.chat;
+    const eng = this.tabEngine(tab);
+    if (eng === 'claudeCode') {
+      const cliPath = findClaude();
+      const model = this.tabModel(tab);
+      if (cliPath) return { engine: 'claudeCode', cliPath, ...(model && model !== 'default' ? { model } : {}) };
+    }
+    if (eng === AGY_KIND) {
+      const cliPath = findAgy();
+      const model = this.tabModel(tab);
+      if (cliPath) return { engine: 'antigravity', cliPath, ...(model && model !== 'default' ? { model } : {}) };
+    }
+    const agyPath = findAgy();
+    if (agyPath) {
+      const m = agyModel();
+      return { engine: 'antigravity', cliPath: agyPath, ...(m && m !== 'default' ? { model: m } : {}) };
+    }
+    const claudePath = findClaude();
+    if (claudePath) {
+      const m = claudeModel();
+      return { engine: 'claudeCode', cliPath: claudePath, ...(m && m !== 'default' ? { model: m } : {}) };
+    }
+    return undefined;
+  }
+
+  private isChromeOn(tab: ChatTab = this.chat): boolean {
+    return tab.chrome !== false && this.sharedChromeTabs().length > 0;
+  }
+
   refreshStatus(): void {
     const tab = this.reviewTab() ?? this.chat;
     const ref = this.tabProviderRef(tab);
     const eng = this.tabEngine(tab);
     const claude = eng === 'claudeCode';
     const agy = eng === AGY_KIND;
-    if (findAgy()) void this.agy.refreshUsage();
-    if (findClaude()) void this.claudeUsage.refreshUsage();
     const root = WorkspaceSync.root();
     const workspaceName = root ? path.basename(root) : '';
     if (this.view) this.view.description = workspaceName || undefined;
     const sharedTabs = this.sharedChromeTabs();
-    this.post({ type: 'status', workspaceName, provider: claude ? CLAUDE_LABEL : agy ? AGY_LABEL : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: sharedTabs.length > 0, ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null });
+    this.post({ type: 'status', workspaceName, provider: claude ? CLAUDE_LABEL : agy ? AGY_LABEL : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null });
     void this.postModels();
   }
 
@@ -1262,6 +1299,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         if (!cliPath) throw new Error('Claude Code CLI not found');
         const model = planner.model === 'default' ? undefined : planner.model;
         summary = await client.request<AgentSummary>('claude/run', { prompt, taskId: planId, cliPath, chatMode: 'plan', model, ...claudePermissions('plan') }, { signal });
+      } else if (planner.kind === AGY_KIND) {
+        const cliPath = findAgy();
+        if (!cliPath) throw new Error('Antigravity CLI not found');
+        const model = planner.model === 'default' ? undefined : planner.model;
+        summary = await client.request<AgentSummary>('agy/run', { prompt, taskId: planId, cliPath, chatMode: 'plan', model, ...agyPermissions('plan') }, { signal });
       } else {
         if (!isProviderRef(planner.kind)) throw new Error(`unknown provider ${planner.kind}`);
         const provider = await providerConfigWith(this.ctx.secrets, planner.kind, planner.model);
@@ -1299,11 +1341,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return `\n\n(The user shared Chrome tab(s) via the task-x Chrome extension:\n${list}\nThe user is talking about this page. Use the task-x MCP \`browser\` tool to inspect, read, click, type, screenshot, or change anything in this browser tab.)`;
   }
 
-  /** Asks the runtime whether the task-x Chrome extension answers and which tabs are shared. */
-  private async checkChrome(): Promise<ChromeStatus> {
+  /**
+   * Asks the runtime whether the task-x Chrome extension answers and which tabs are shared.
+   * Background polling (`forceSpawn = false`) uses `peekClient` and skips hidden views so an idle
+   * or empty VS Code window never spawns `task-x-runtime` or resets `runtime.idleStopMinutes`.
+   */
+  private async checkChrome(forceSpawn = false): Promise<ChromeStatus> {
+    if (!forceSpawn && this.view && !this.view.visible) return this.chromeStatus;
+    const client = forceSpawn || !this.peekClient ? await this.getClient().catch(() => undefined) : this.peekClient();
+    if (!client) return this.chromeStatus;
     let next: ChromeStatus = { connected: false, paused: false, sharedTabs: [] };
     try {
-      const client = await this.getClient();
       const s = await client.request<ChromeStatus & { error?: string }>('chrome/status', {}, { timeoutMs: 10_000 });
       const sharedTabs = Array.isArray(s.sharedTabs)
         ? s.sharedTabs.filter((t) => t && typeof t.id === 'string').map((t) => ({ id: t.id, title: String(t.title ?? ''), url: String(t.url ?? '') }))
@@ -1629,6 +1677,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    * listed too; a failure is shown in the picker instead of hiding the provider's models.
    */
   private async loadModels(force = false): Promise<void> {
+    if (findAgy()) {
+      this.agy.loadModels(force);
+      void this.agy.refreshUsage(force);
+    }
+    if (findClaude()) void this.claudeUsage.refreshUsage(force);
     const stale = (ref: string) => force || Date.now() - (this.listed.get(ref)?.at ?? 0) > MODEL_LIST_TTL_MS;
     const refs = (await this.pickerRefs()).filter((ref) => !this.listing.has(ref) && stale(ref));
     if (!refs.length) return;
@@ -1664,7 +1717,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         void this.refreshChanges();
         this.resumeNight();
         this.watchChrome();
-        if (this.tabs.some((t) => t.chrome)) void this.checkChrome();
+        void this.checkChrome();
         break;
       case 'listFiles':
         if (typeof m.query === 'string') await this.postFiles(m.query.slice(0, 300));
@@ -1745,11 +1798,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         // keeps the mode it started with; the next request uses the new one.
         const tab = this.reviewTab();
         if (!tab) break;
-        tab.chrome = !tab.chrome;
+        tab.chrome = this.isChromeOn(tab) ? false : undefined;
         await this.saveTabs();
         this.refreshStatus();
         this.watchChrome();
-        if (tab.chrome) await this.checkChrome();
+        if (tab.chrome !== false) await this.checkChrome(true);
         break;
       }
       case 'clear':
@@ -1857,7 +1910,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'selectNightModel': {
         // Loop Mode's Think and Loop models, and the Refine and Helper models from the settings dialog.
         const model = typeof m.model === 'string' ? m.model.trim() : '';
-        const kindOk = isProviderRef(m.kind) || (m.role === 'planner' && m.kind === CLAUDE_KIND);
+        const kindOk = isProviderRef(m.kind) || (m.role === 'planner' && (m.kind === CLAUDE_KIND || m.kind === AGY_KIND));
         const key = ({ planner: 'nightPlanner', worker: 'nightWorker', refine: 'refineModel', helper: 'helperModel' } as const)[m.role as 'planner'];
         if (key && m.kind === '' && (m.role === 'refine' || m.role === 'helper')) await setWindowChoice({ [key]: undefined });
         else if (key && model && model.length <= 256 && kindOk) await setWindowChoice({ [key]: { kind: m.kind, model } });
@@ -2610,6 +2663,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const ok = await vscode.window.showWarningMessage(`Rewind to before prompt ${at}? Later messages are removed and their edits are undone (files you changed since are left as they are).`, { modal: true }, 'Rewind');
         if (ok !== 'Rewind') return true;
         const r = await client.request<{ undone: number[]; conflicts: unknown[] }>('agent/rewind', { taskId, checkpoint: at });
+        await this.clearCliSession(taskId);
         await this.openTask(taskId);
         this.add({ kind: 'context', text: `Rewound to before prompt ${at}: undid ${r.undone.length} edit${r.undone.length === 1 ? '' : 's'}${r.conflicts.length ? `, ${r.conflicts.length} left as they are` : ''}.` });
         return true;
@@ -3020,12 +3074,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (text.length > MAX_INPUT_CHARS) return fail(`The prompt is longer than ${MAX_INPUT_CHARS} characters.`);
     try {
       const client = await this.getClient();
+      const usable = (p: ProviderConfig | undefined) => (p && (!requiresApiKey(p.kind) || !!p.apiKey) ? p : undefined);
       const picked = toolModels().refine;
-      const own = picked && isProviderRef(picked.kind) ? await providerConfigWith(this.ctx.secrets, picked.kind, picked.model).catch(() => undefined) : undefined;
-      const provider = own ?? (await providerConfig(this.ctx.secrets).catch(() => undefined));
+      const own = picked && isProviderRef(picked.kind) ? usable(await providerConfigWith(this.ctx.secrets, picked.kind, picked.model).catch(() => undefined)) : undefined;
+      const active = this.tabEngine() === 'anvil' || windowChoice().provider ? usable(await providerConfig(this.ctx.secrets).catch(() => undefined)) : undefined;
+      const provider = own ?? active;
+      const cliFallback = provider ? undefined : this.cliFallback();
       const ed = this.editorContext(text);
       const focusPaths = [...(ed.mentions ?? []), ...(ed.activeFile ? [ed.activeFile] : [])];
-      const r = await client.request<RefineResult>('prompt/refine', { prompt: text, provider, routes: own ? [] : await routes(this.ctx.secrets), focusPaths });
+      const r = await client.request<RefineResult>('prompt/refine', {
+        prompt: text,
+        ...(provider ? { provider } : {}),
+        ...(cliFallback ? { cliFallback } : {}),
+        routes: own ? [] : await routes(this.ctx.secrets),
+        focusPaths,
+      });
       this.log('info', `prompt refined by ${r.model}${r.routed ? ` (route for ${r.kind})` : ''}`);
       this.post({ type: 'refined', tabId, text: r.text, model: r.model });
     } catch (e) {
@@ -3127,10 +3190,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     let run: Run;
     const abort = new AbortController();
     try {
-      if (!images.length && tabEng === 'anvil' && (await this.sessionCommand(text))) return;
-      // Chrome mode needs the task-x Chrome extension: without it the request would browse elsewhere.
-      if (this.chat.chrome) {
-        const c = await this.checkChrome();
+      if (!images.length && (await this.sessionCommand(text))) return;
+      // Chrome mode needs the task-x Chrome extension when explicitly forced on (`tab.chrome === true`).
+      if (this.chat.chrome === true) {
+        const c = await this.checkChrome(true);
         if (!c.connected || c.paused) {
           this.post({ type: 'setInput', tabId: tab, text: raw });
           const why = c.paused
@@ -3231,8 +3294,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           ? await providerConfigWith(this.ctx.secrets, tabChoice.provider!, tabChoice.model)
           : undefined;
       // A chat tab is its own session: it cannot recall other tabs' tasks (project memory stays).
-      const chromeNote = this.chromePromptNote();
-      const chromeOn = this.sharedChromeTabs().length > 0;
+      const chromeOn = this.isChromeOn();
+      const chromeNote = chromeOn ? this.chromePromptNote() : '';
       const params = { ...(await runParams(this.ctx.secrets, { prompt: prompt + chromeNote, mode, taskId, editor, provider, images, isolated: true })), ...(chromeOn ? { chrome: true } : {}) };
       const state: { assistant?: Extract<Item, { kind: 'assistant' }> } = {};
       // Bound to this run's tab: the event arrives outside the run's async context.
@@ -3736,6 +3799,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return out;
   }
 
+  /** Formats kept user/assistant turns when starting a fresh CLI session after rewind, fork, or engine switch. */
+  private priorHistoryBlock(): string {
+    const prior = this.items
+      .slice(0, -1)
+      .filter((i): i is Extract<Item, { kind: 'user' | 'assistant' }> => (i.kind === 'user' || i.kind === 'assistant') && !!i.text.trim());
+    if (!prior.length) return '';
+    const MAX_HISTORY_CHARS = 24_000;
+    const lines: string[] = [];
+    let used = 0;
+    for (let i = prior.length - 1; i >= 0; i--) {
+      const entry = `${prior[i].kind === 'user' ? 'User' : 'Assistant'}:\n${prior[i].text.trim()}`;
+      if (used + entry.length > MAX_HISTORY_CHARS && lines.length > 0) break;
+      const clipped = entry.length > MAX_HISTORY_CHARS ? `${entry.slice(0, MAX_HISTORY_CHARS)}…` : entry;
+      lines.unshift(clipped);
+      used += clipped.length;
+    }
+    return `<conversation_history>\nEarlier turns in this chat tab (context only):\n\n${lines.join('\n\n')}\n</conversation_history>\n\n`;
+  }
+
   /** Runs the request through the Claude Code CLI; follow-ups resume the same Claude session. */
   private async sendClaude(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<void> {
     const cliPath = findClaude();
@@ -3751,11 +3833,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const taskId = this.taskId;
     const c = vscode.workspace.getConfiguration(SECTION);
     const sessions = this.ctx.workspaceState.get<Record<string, string>>(CLAUDE_SESSIONS_KEY, {});
+    const sessionId = sessions[taskId];
     const ed = this.editorContext();
-    let prompt = task;
+    let prompt = (sessionId ? '' : this.priorHistoryBlock()) + task;
     if (ed.selection) prompt += `\n\nSelected code in ${ed.selection.path} (lines ${ed.selection.startLine}-${ed.selection.endLine}):\n\`\`\`\n${ed.selection.text}\n\`\`\``;
     else if (ed.activeFile) prompt += `\n\n(Active file: ${ed.activeFile})`;
-    const chromeOn = this.sharedChromeTabs().length > 0;
+    const chromeOn = this.isChromeOn();
     if (chromeOn) prompt += this.chromePromptNote();
     prompt = await this.withSkills(client, prompt, [ed.selection?.path, ed.activeFile].filter((p): p is string => !!p));
     const state: { assistant?: Extract<Item, { kind: 'assistant' }> } = {};
@@ -3780,7 +3863,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         chatMode: mode,
         model: model === 'default' ? undefined : model,
         subagentModel: claudeSubagentModel(),
-        sessionId: sessions[taskId],
+        sessionId,
         maxBudgetUsd: budget > 0 ? budget : undefined,
         useTaskTools: useTaskXTools(),
         images,
@@ -3814,14 +3897,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.taskId ??= `c${Date.now()}${randomBytes(3).toString('hex')}`;
     const taskId = this.taskId;
     const conversations = this.ctx.workspaceState.get<Record<string, string>>(AGY_CONVERSATIONS_KEY, {});
+    const conversationId = conversations[taskId];
     const ed = this.editorContext();
     const perms = agyPermissions(mode);
     const useTaskTools = useTaskXTools();
-    let prompt = task;
+    let prompt = (conversationId ? '' : this.priorHistoryBlock()) + task;
     if (ed.selection) prompt += `\n\nSelected code in ${ed.selection.path} (lines ${ed.selection.startLine}-${ed.selection.endLine}):\n\`\`\`\n${ed.selection.text}\n\`\`\``;
     else if (ed.activeFile) prompt += `\n\n(Active file: ${ed.activeFile})`;
     if (perms.sandbox === false) prompt += '\n\n(Terminal sandbox is disabled for this session; run commands directly without passing BypassSandbox.)';
-    const chromeOn = this.sharedChromeTabs().length > 0;
+    const chromeOn = this.isChromeOn();
     prompt = this.withTaskXHints(prompt, { useTaskTools, chrome: chromeOn });
     prompt = await this.withSkills(client, prompt, [ed.selection?.path, ed.activeFile].filter((p): p is string => !!p));
     const state: { assistant?: Extract<Item, { kind: 'assistant' }> } = {};
@@ -3836,15 +3920,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       ),
     );
     const model = this.tabModel();
+    const offTools = (windowChoice().offTools ?? []).filter((t) => /^[\w.-]{1,64}$/.test(t));
     const params: AgyRunParams = {
       prompt,
       taskId,
       cliPath,
       chatMode: mode,
       model: model === 'default' ? undefined : model,
-      conversationId: conversations[taskId],
+      conversationId,
       effort: effort(),
       useTaskTools,
+      ...(offTools.length ? { disabledTools: offTools } : {}),
       ...(chromeOn ? { chrome: true } : {}),
       images,
       ...perms,

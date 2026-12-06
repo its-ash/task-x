@@ -499,3 +499,48 @@ async fn stale_tasks_are_marked_interrupted_on_start() {
     assert_eq!(task["status"], "interrupted", "{task}");
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// CLI-only users (no API key configured) can still run `provider/complete` and `prompt/refine` via `cliFallback`.
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_fallback_serves_complete_and_refine_without_api_key() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("taskx-cli-fb-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mock_claude = dir.join("mock-claude.sh");
+    std::fs::write(
+        &mock_claude,
+        "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"is_error\":false,\"result\":\"feat: add CLI fallback completion\"}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&mock_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut rt = Runtime::start().await;
+    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}})).await;
+    rt.recv().await;
+
+    let fb = json!({ "engine": "claudeCode", "cliPath": mock_claude, "model": "sonnet" });
+    rt.send(json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "provider/complete",
+        "params": { "cliFallback": fb, "system": "Write a commit message.", "prompt": "diff --git a/x b/x" }
+    }))
+    .await;
+    let (r1, _) = rt.until_response(1).await;
+    assert_eq!(r1["result"]["text"], "feat: add CLI fallback completion", "{r1}");
+
+    rt.send(json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "prompt/refine",
+        "params": { "prompt": "fix the bug", "cliFallback": fb }
+    }))
+    .await;
+    let (r2, _) = rt.until_response(2).await;
+    assert_eq!(r2["result"]["text"], "feat: add CLI fallback completion", "{r2}");
+    assert_eq!(r2["result"]["model"], "sonnet", "{r2}");
+
+    std::fs::remove_dir_all(dir).ok();
+}

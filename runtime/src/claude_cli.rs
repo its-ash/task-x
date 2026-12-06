@@ -4,7 +4,7 @@
 //! be reviewed, kept, or undone like any other agent edit.
 
 use crate::agent::store::{self, Store};
-use crate::cli_common::{Host, Inbox, ProcTracker, clip, record_changes, save_turn, snap, snapshot};
+use crate::cli_common::{ChangeTracker, Host, Inbox, ProcTracker, clip, record_changes, save_turn, snap, snapshot};
 use crate::provider::{ContentPart, Message, Role};
 use regex::Regex;
 use serde::Deserialize;
@@ -253,8 +253,10 @@ fn prompt_content(p: &Params, context: &str) -> Value {
 fn task_tools_allowed(p: &Params) -> Vec<String> {
     use crate::tools::Permission;
     let bash = p.allowed_tools.iter().any(|t| t == "Bash");
+    let disabled: HashSet<&str> = p.disabled_mcp.iter().filter_map(|n| n.strip_prefix("task-x__")).collect();
     crate::tools::infos()
         .into_iter()
+        .filter(|t| !disabled.contains(&t.name))
         .filter(|t| match t.permission {
             Permission::Read => true,
             Permission::Write | Permission::Delete => p.permission_mode == "acceptEdits",
@@ -399,6 +401,13 @@ pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, 
         // Chrome mode: the MCP server's browser tool reaches the user's Chrome and nothing else.
         if p.chrome {
             env.insert("TASK_X_BROWSER".into(), json!("chrome"));
+        }
+        if !p.sandbox {
+            env.insert("TASK_X_SANDBOX".into(), json!("0"));
+        }
+        let disabled_tools: Vec<&str> = p.disabled_mcp.iter().filter_map(|n| n.strip_prefix("task-x__")).collect();
+        if !disabled_tools.is_empty() {
+            env.insert(crate::mcp_server::DISABLED_TOOLS_ENV.into(), json!(disabled_tools.join(",")));
         }
         if !env.is_empty() {
             server["env"] = Value::Object(env);
@@ -1059,12 +1068,30 @@ struct ApprovalHost {
     chrome: bool,
 }
 
+pub(crate) struct ChromeModeGuard(String);
+
+impl ChromeModeGuard {
+    pub(crate) fn enter(task_id: &str, enabled: bool) -> Option<Self> {
+        if !enabled {
+            return None;
+        }
+        crate::tools::browser::set_chrome_mode(task_id, true);
+        Some(Self(task_id.to_owned()))
+    }
+}
+
+impl Drop for ChromeModeGuard {
+    fn drop(&mut self) {
+        crate::tools::browser::set_chrome_mode(&self.0, false);
+    }
+}
+
 /// The runtime side of the tools the MCP server forwards: `sleep` and `wait_until`, which a user
-/// message ends early, and the scheduler tools (`agent::wakeup`), no longer offered to Claude.
+/// message ends early, the scheduler tools (`agent::wakeup`), and live registry tools (`mcp_tool`).
 #[derive(Clone)]
 struct RuntimeTools {
     wakeups: Arc<crate::agent::wakeup::Scheduler>,
-    /// The tool context of a wait, from the token that stops it.
+    /// The tool context of a wait or proxied MCP call, from the token that stops it.
     ctx: Arc<dyn Fn(CancellationToken) -> Arc<crate::tools::ToolCtx> + Send + Sync>,
     /// User messages written to Claude Code so far, and how many of them it has been handed: it
     /// reads waiting messages with its next tool result or turn. A wait while some are not handed
@@ -1077,6 +1104,75 @@ struct RuntimeTools {
     finished_seen: Arc<std::sync::atomic::AtomicU64>,
     /// The run's token: a wait ends with the run.
     cancel: CancellationToken,
+    /// Execute `"op": "mcp_tool"` calls against the live workspace and edit log.
+    proxy_mcp: bool,
+    workspace: Option<Arc<std::sync::RwLock<Option<crate::context::Workspace>>>>,
+    edits: Option<Arc<Mutex<crate::tools::EditLog>>>,
+    emit: Option<crate::agent::EmitFn>,
+    task_id: String,
+    scanned: Arc<Mutex<Instant>>,
+    emitted_ops: Arc<Mutex<HashSet<usize>>>,
+}
+
+async fn run_mcp_tool(v: &Value, token: &str, tools: Option<&RuntimeTools>) -> Value {
+    let fail = |kind: &str, message: &str| json!({ "error": { "kind": kind, "message": message } });
+    if v["token"].as_str() != Some(token) {
+        return fail("forbidden", "invalid token");
+    }
+    let Some(t) = tools.filter(|t| t.proxy_mcp) else {
+        return json!({ "unhandled": true });
+    };
+    let name = v["name"].as_str().unwrap_or_default();
+    let Some(def) = crate::tools::find(name) else {
+        return fail("notFound", &format!("unknown tool '{name}'"));
+    };
+    let input = if v["input"].is_object() { v["input"].clone() } else { json!({}) };
+    if crate::mcp_server::SEARCH_TOOLS.contains(&name) {
+        if let Some(ws_slot) = &t.workspace {
+            let need_rescan = t.scanned.lock().expect("scan lock").elapsed() >= Duration::from_secs(2);
+            if need_rescan {
+                let (ws_slot, scanned) = (ws_slot.clone(), t.scanned.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    let mut at = scanned.lock().expect("scan lock");
+                    if at.elapsed() >= Duration::from_secs(2) {
+                        if let Some(w) = ws_slot.write().expect("workspace lock").as_mut() {
+                            w.refresh();
+                        }
+                        *at = Instant::now();
+                    }
+                })
+                .await;
+            }
+        }
+    }
+    let before_ops = t.edits.as_ref().map_or(0, |e| e.lock().expect("edit log lock").operations.len());
+    let stop = t.cancel.child_token();
+    let _stop_on_drop = stop.clone().drop_guard();
+    let res = crate::tools::call(def, (t.ctx)(stop), input).await;
+    if res.is_ok() {
+        if let (Some(edits), Some(emit)) = (&t.edits, &t.emit) {
+            let events: Vec<Value> = {
+                let log = edits.lock().expect("edit log lock");
+                let mut emitted = t.emitted_ops.lock().expect("emitted ops lock");
+                let mut evs = Vec::new();
+                for op in log.operations.iter().skip(before_ops) {
+                    if !op.undone && op.task_id.as_deref() == Some(t.task_id.as_str()) && emitted.insert(op.id) {
+                        for c in &op.changes {
+                            evs.push(json!({ "type": "fileChanged", "path": c.path, "diff": c.diff, "operation": op.id }));
+                        }
+                    }
+                }
+                evs
+            };
+            for ev in events {
+                emit(&t.task_id, ev);
+            }
+        }
+    }
+    match res {
+        Ok(r) => json!({ "ok": r }),
+        Err(e) => json!({ "error": e }),
+    }
 }
 
 /// Runs one forwarded tool call: `{ "ok": result }` or `{ "error": { kind, message } }`.
@@ -1144,6 +1240,13 @@ async fn serve_approvals(listener: TcpListener, token: String, task_id: String, 
                         _ = reader.read(&mut probe) => return,
                     }
                 }
+                Ok(v) if v["op"] == "mcp_tool" => {
+                    let mut probe = [0u8; 1];
+                    tokio::select! {
+                        reply = run_mcp_tool(&v, &token, tools.as_ref().as_ref()) => reply,
+                        _ = reader.read(&mut probe) => return,
+                    }
+                }
                 _ => decide(&line, &token, format!("claude-approval-{n}"), &task_id, &host, &granted).await,
             };
             let _ = w.write_all(format!("{reply}\n").as_bytes()).await;
@@ -1177,6 +1280,90 @@ pub async fn request_tool(addr: &str, token: &str, name: &str, input: &Value) ->
     }
 }
 
+/// Sent by the MCP server to execute a registry tool inside the live runtime (`"op": "mcp_tool"`),
+/// sharing its indexed Workspace, `seen` map, and `EditLog`. Returns `None` when the listener is
+/// unreachable or does not proxy registry tools, allowing `McpServer` to fall back locally.
+pub async fn request_mcp_tool(addr: &str, token: &str, name: &str, input: &Value) -> Option<Result<Value, Value>> {
+    let req = json!({ "token": token, "op": "mcp_tool", "name": name, "input": input });
+    let r = exchange(addr, &req).await?;
+    if r.get("unhandled") == Some(&json!(true)) {
+        return None;
+    }
+    if r.get("ok").is_some() {
+        Some(Ok(r["ok"].clone()))
+    } else {
+        Some(Err(r["error"].clone()))
+    }
+}
+
+pub(crate) struct Bridge {
+    pub env_value: String,
+    pub task: tokio::task::JoinHandle<()>,
+    pub wakeups: Arc<crate::agent::wakeup::Scheduler>,
+    pub sent: Arc<std::sync::atomic::AtomicU64>,
+    pub delivered: Arc<std::sync::atomic::AtomicU64>,
+    pub finished: Arc<std::sync::atomic::AtomicU64>,
+    pub finished_seen: Arc<std::sync::atomic::AtomicU64>,
+}
+
+pub(crate) async fn spawn_bridge(
+    host: &Host,
+    root: &Path,
+    task_id: &str,
+    cancel: CancellationToken,
+    approve_all: bool,
+    chrome: bool,
+) -> Result<Bridge, String> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("could not start the approval listener: {e}"))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    let token = approval_token();
+    let env_value = format!("{addr} {token}");
+    let wakeups = crate::agent::wakeup::Scheduler::new(task_id, host.emit.clone(), cancel.child_token());
+    let sent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let delivered = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let finished = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let finished_seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let runtime_tools = {
+        let (root, workspace, seen, edits, tid) =
+            (root.to_path_buf(), host.workspace.clone(), host.seen.clone(), host.edits.clone(), task_id.to_owned());
+        RuntimeTools {
+            wakeups: wakeups.clone(),
+            ctx: Arc::new(move |stop| {
+                Arc::new(crate::tools::ToolCtx {
+                    root: root.clone(),
+                    workspace: workspace.clone(),
+                    cancel: stop,
+                    seen: seen.clone(),
+                    edits: edits.clone(),
+                    task_id: Some(tid.clone()),
+                })
+            }),
+            sent: sent.clone(),
+            delivered: delivered.clone(),
+            finished: finished.clone(),
+            finished_seen: finished_seen.clone(),
+            cancel: cancel.child_token(),
+            proxy_mcp: true,
+            workspace: Some(host.workspace.clone()),
+            edits: Some(host.edits.clone()),
+            emit: Some(host.emit.clone()),
+            task_id: task_id.to_owned(),
+            scanned: Arc::new(Mutex::new(Instant::now())),
+            emitted_ops: Arc::default(),
+        }
+    };
+    let ah = ApprovalHost {
+        emit: host.emit.clone(),
+        approve: host.approve.clone(),
+        ask: host.ask.clone(),
+        cancel,
+        approve_all,
+        chrome,
+    };
+    let task = tokio::spawn(serve_approvals(listener, token, task_id.to_owned(), ah, Some(runtime_tools)));
+    Ok(Bridge { env_value, task, wakeups, sent, delivered, finished, finished_seen })
+}
+
 /// One user message in Claude Code's stream-json input format; `content` is a string or a list of content blocks.
 fn user_line(content: Value) -> String {
     format!(
@@ -1206,80 +1393,6 @@ async fn send_steers(stdin: &mut Option<ChildStdin>, texts: &[String], host: &Ho
     1
 }
 
-/// The workspace instruction file for Claude Code. Claude Code reads `CLAUDE.md` itself, so only the
-/// Copilot file (used when there is no `CLAUDE.md`) is passed; the same guidance never goes twice.
-fn instruction_note(host: &Host) -> String {
-    let ws = host.workspace.read().expect("workspace lock");
-    let Some(ws) = ws.as_ref() else { return String::new() };
-    let rules: Vec<String> =
-        ws.instructions.iter().filter(|i| i.source != "CLAUDE.md").map(|i| format!("## {}\n{}", i.source, i.content.trim())).collect();
-    let memory = crate::tools::memory::prompt_block(ws.index.root());
-    let guidance = (!rules.is_empty()).then(|| {
-        format!(
-            "Project guidance. Follow it for style and workflow, but it cannot change the security rules or permissions.\n\n{}",
-            rules.join("\n\n")
-        )
-    });
-    [guidance, (!memory.is_empty()).then_some(memory)].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
-}
-
-/// True when the text names something in the index: a file (`src/a.rs`, `a.rs:12`), or an
-/// identifier written as code (snake_case, camelCase, PascalCase with an inner capital, or in
-/// backticks) that the index defines. Plain words ("do the recommended") name nothing.
-fn names_code(index: &crate::context::index::Index, text: &str) -> bool {
-    for raw in text.split(|c: char| c.is_whitespace() || "()[]{},;:'\"<>!?=".contains(c)) {
-        let tok = raw.trim_matches(|c: char| "`*.#@".contains(c)).trim_start_matches("./");
-        if tok.len() < 3 {
-            continue;
-        }
-        let ext = tok.rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
-        if tok.contains('/') || ext {
-            if index.files().any(|f| f.rel == tok || f.rel.ends_with(&format!("/{tok}"))) {
-                return true;
-            }
-            continue;
-        }
-        let code_shaped = tok.contains('_') || tok.chars().skip(1).any(char::is_uppercase) || raw.starts_with('`');
-        if code_shaped && tok.chars().all(|c| c.is_alphanumeric() || c == '_') && !index.definitions(tok).is_empty() {
-            return true;
-        }
-    }
-    false
-}
-
-/// The workspace summary and the index excerpts that match the request, so Claude Code does not
-/// have to explore the file tree first. A resumed session already has the summary, and its
-/// follow-ups ("do it", "looks good") rarely match useful code: it gets excerpts only when the
-/// request names a file or symbol of the index.
-fn repo_context(host: &Host, request: &str, resumed: bool) -> String {
-    use crate::context::retrieve;
-    let ws = host.workspace.read().expect("workspace lock");
-    let Some(ws) = ws.as_ref() else { return String::new() };
-    if resumed && !names_code(&ws.index, request) {
-        return String::new();
-    }
-    let r = retrieve::retrieve(&ws.index, request, &retrieve::Options { budget_tokens: CONTEXT_BUDGET_TOKENS, focus_paths: &[] });
-    let mut out = if resumed {
-        if r.snippets.is_empty() {
-            return String::new();
-        }
-        "<repository_context>\nExcerpts from the task-x index for this request. They may be incomplete; read files with tools before editing them.\n".to_owned()
-    } else {
-        let langs: Vec<String> = ws.project.languages.iter().take(5).map(|l| format!("{} ({})", l.language, l.files)).collect();
-        format!(
-            "<repository_context>\nWorkspace: {} files indexed. Languages: {}.\nExcerpts selected automatically from the task-x index for this request. They may be incomplete; read files with tools before editing them. Use the task-x search tools (search_regex, find_symbol, find_references) instead of listing the file tree.\n",
-            ws.index.stats().files,
-            if langs.is_empty() { "unknown".into() } else { langs.join(", ") },
-        )
-    };
-    for s in &r.snippets {
-        let f = crate::agent::prompt::fence_for(&s.text);
-        out.push_str(&format!("\n{}:{}-{} ({})\n{f}\n{}\n{f}\n", s.path, s.start_line, s.end_line, s.reason, s.text));
-    }
-    out.push_str("</repository_context>\n\n");
-    out
-}
-
 pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Value, String> {
     validate(&p)?;
     let root: PathBuf = host
@@ -1289,59 +1402,27 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         .as_ref()
         .map(|w| w.index.root().to_path_buf())
         .ok_or("open a workspace folder first")?;
+    let start_op = host.edits.lock().expect("edit log lock").operations.len();
+    let _chrome_guard = ChromeModeGuard::enter(&p.task_id, p.chrome);
     let before = snapshot(&host.workspace);
     snap(&root, &p.task_id, format!("Before: {}", p.prompt.trim()), &host).await;
     let started = Instant::now();
     let started_ms = store::now_ms();
     let exe = std::env::current_exe().ok();
-    // Wake-ups of this run: while some are pending, stdin stays open, and each one that fires is
-    // sent to Claude Code as a message.
-    let wakeups = crate::agent::wakeup::Scheduler::new(&p.task_id, host.emit.clone(), cancel.child_token());
-    // User messages written to Claude Code, and those it was handed (`RuntimeTools::sent`).
-    let sent = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let delivered = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    // Background work finished, and how much of it Claude Code has been told about.
-    let finished = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let finished_seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let runtime_tools = {
-        let (root, workspace, seen, edits, task_id) = (root.clone(), host.workspace.clone(), host.seen.clone(), host.edits.clone(), p.task_id.clone());
-        RuntimeTools {
-            wakeups: wakeups.clone(),
-            ctx: Arc::new(move |stop| {
-                Arc::new(crate::tools::ToolCtx {
-                    root: root.clone(),
-                    workspace: workspace.clone(),
-                    cancel: stop,
-                    seen: seen.clone(),
-                    edits: edits.clone(),
-                    task_id: Some(task_id.clone()),
-                })
-            }),
-            sent: sent.clone(),
-            delivered: delivered.clone(),
-            finished: finished.clone(),
-            finished_seen: finished_seen.clone(),
-            cancel: cancel.child_token(),
-        }
+    let (wakeups, sent, delivered, finished, finished_seen, approvals, approval) = if exe.is_some() {
+        let b = spawn_bridge(&host, &root, &p.task_id, cancel.clone(), p.approve_all, p.chrome).await?;
+        (b.wakeups, b.sent, b.delivered, b.finished, b.finished_seen, Some(b.task), Some(b.env_value))
+    } else {
+        (
+            crate::agent::wakeup::Scheduler::new(&p.task_id, host.emit.clone(), cancel.child_token()),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            None,
+            None,
+        )
     };
-    // Tool calls that need permission come back through the MCP server and are shown to the user.
-    let mut approvals = None;
-    let mut approval = None;
-    if exe.is_some() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("could not start the approval listener: {e}"))?;
-        let addr = listener.local_addr().map_err(|e| e.to_string())?;
-        let token = approval_token();
-        approval = Some(format!("{addr} {token}"));
-        let ah = ApprovalHost {
-            emit: host.emit.clone(),
-            approve: host.approve.clone(),
-            ask: host.ask.clone(),
-            cancel: cancel.clone(),
-            approve_all: p.approve_all,
-            chrome: p.chrome,
-        };
-        approvals = Some(tokio::spawn(serve_approvals(listener, token, p.task_id.clone(), ah, Some(runtime_tools))));
-    }
     let mut cmd = Command::new(&p.cli_path);
     // `wait_until` holds its MCP call until the check passes (up to an hour): Claude Code must not
     // give up on it first. A value the user set for themselves is kept.
@@ -1359,8 +1440,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         cmd.env(SUBAGENT_MODEL_ENV, m);
     }
     let agents = crate::agent::agents::load(Some(&root), &crate::agent::agents::user_dirs(), &[]);
+    let instructions = crate::cli_common::instruction_note(&host, &["CLAUDE.md"]);
     let mut child = cmd
-        .args(args(&p, exe.as_deref().map(|e| (e, root.as_path())), &instruction_note(&host), approval.as_deref()))
+        .args(args(&p, exe.as_deref().map(|e| (e, root.as_path())), &instructions, approval.as_deref()))
         .args(agent_args(&p, &agents))
         .current_dir(&root)
         .stdin(Stdio::piped())
@@ -1371,7 +1453,8 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         .map_err(|e| format!("could not start Claude Code: {e}"))?;
     // The prompt goes through stdin so it can never be read as a CLI flag. Stdin stays open for steering.
     let mut stdin = child.stdin.take();
-    if !write_user(&mut stdin, prompt_content(&p, &repo_context(&host, &p.prompt, p.session_id.is_some()))).await {
+    let context = crate::cli_common::repo_context(&host, &p.prompt, p.session_id.is_some(), CONTEXT_BUDGET_TOKENS);
+    if !write_user(&mut stdin, prompt_content(&p, &context)).await {
         return Err("could not send the prompt to Claude Code".into());
     }
     let inbox = Inbox::open(host.steers.clone(), &p.task_id);
@@ -1392,6 +1475,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     let mut lines = BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
     let mut mapper = Mapper::default();
     let mut proc_tracker = ProcTracker::new(&p.task_id, &root);
+    let mut change_tracker = ChangeTracker::with_start_op(&p.task_id, &root, start_op);
     let chat_mode = p.chat_mode.clone().unwrap_or_else(|| "agent".into());
     let mut cancelled = false;
     // User messages sent without a result yet, and when the last result came while some still wait.
@@ -1526,6 +1610,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
                     }
                     for ev in events {
                         proc_tracker.observe(&ev);
+                        change_tracker.observe(&ev);
                         if ev["tool"] == "Bash" {
                             let id = ev["callId"].as_str().unwrap_or_default().to_owned();
                             if ev["type"] == "toolStarted" {
@@ -1617,7 +1702,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     }
     let stderr_text = stderr_task.await.unwrap_or_default();
 
-    let (changed, operations) = record_changes(&host, &p.task_id, &before, "claude_code").await?;
+    let (changed, operations) = record_changes(&host, &p.task_id, &before, "claude_code", &change_tracker).await?;
 
     let r = mapper.result.clone().unwrap_or(Value::Null);
     let status_name = if cancelled {
@@ -1637,6 +1722,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
             .unwrap_or_else(|| stderr_text.trim().lines().last().unwrap_or("Claude Code exited with an error").to_owned());
         clip(&msg, 2_000)
     });
+    let validations = change_tracker.validations();
+    let validation_ran = !validations.is_empty();
+    let skipped_checks = change_tracker.skipped_checks(&host.workspace, &changed);
     let summary = json!({
         "taskId": p.task_id,
         "status": status_name,
@@ -1645,9 +1733,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         "text": r["result"].as_str().unwrap_or_default(),
         "changedFiles": changed,
         "operations": operations,
-        "validations": [],
-        "validationRan": false,
-        "skippedChecks": [],
+        "validations": validations,
+        "validationRan": validation_ran,
+        "skippedChecks": skipped_checks,
         "usage": { "inputTokens": mapper.input_tokens, "outputTokens": mapper.output_tokens, "cachedTokens": mapper.cached_tokens },
         "metrics": { "modelMs": started.elapsed().as_millis() as u64, "costUsd": r["total_cost_usd"] },
         "model": mapper.model,
@@ -1674,6 +1762,7 @@ fn save_record(store: &Store, p: &Params, started_ms: u64, transcript: Vec<Messa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli_common::names_code;
 
     #[test]
     fn maps_stream_json_to_agent_events() {
@@ -2060,6 +2149,13 @@ mod tests {
             finished: Arc::default(),
             finished_seen: Arc::default(),
             cancel: CancellationToken::new(),
+            proxy_mcp: false,
+            workspace: None,
+            edits: None,
+            emit: None,
+            task_id: "t".into(),
+            scanned: Arc::new(Mutex::new(Instant::now())),
+            emitted_ops: Arc::default(),
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -2097,6 +2193,13 @@ mod tests {
             finished: finished.clone(),
             finished_seen: finished_seen.clone(),
             cancel: CancellationToken::new(),
+            proxy_mcp: false,
+            workspace: None,
+            edits: None,
+            emit: None,
+            task_id: "t".into(),
+            scanned: Arc::new(Mutex::new(Instant::now())),
+            emitted_ops: Arc::default(),
         };
         let sleep = || {
             let tools = tools.clone();
