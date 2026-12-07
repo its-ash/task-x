@@ -443,19 +443,21 @@ fn should_disable_agy_server(key: &str, disabled_lower: &HashSet<String>, chrome
 }
 
 /// Syncs `task-x` registration and `task-x.mcp.disabled` (including vendor-prefixed aliases such as
-/// `firebase` -> `google-firebase` and plugin servers such as `flutter_dart-mcp-server`) into
-/// Antigravity's `mcp_config.json`. Keys disabled by task-x are recorded in `state_path` so turning
-/// a server back on in task-x re-enables it without touching servers the user disabled manually via `agy mcp disable`.
+/// `firebase` -> `google-firebase`) with Antigravity's `mcp_config.json`.
+/// Because Antigravity 1.5.x's Language Server (`mcp_manager.go`) ignores `"disabled": true` inside
+/// `mcp_config.json` and spawns the server anyway, disabled entries are moved out of `mcp_config.json`
+/// into `state_path` (`{"mcpServers":{...}}`, `0600` permissions) with `"disabled": true`, and
+/// restored verbatim into `mcp_config.json` when re-enabled in task-x.
 pub fn sync_agy_mcp_at(
     config_path: &Path,
     state_path: &Path,
     exe: Option<&Path>,
-    plugins_dir: Option<&Path>,
+    _plugins_dir: Option<&Path>,
     use_task_tools: bool,
     disabled_mcp: &[String],
     chrome: bool,
 ) {
-    if !config_path.exists() && !use_task_tools && disabled_mcp.is_empty() && !chrome {
+    if !config_path.exists() && !state_path.exists() && !use_task_tools && disabled_mcp.is_empty() && !chrome {
         return;
     }
     let original: Value = std::fs::read_to_string(config_path)
@@ -466,12 +468,22 @@ pub fn sync_agy_mcp_at(
         return;
     }
     let mut root = original.clone();
-    let prev_managed: std::collections::BTreeSet<String> = std::fs::read_to_string(state_path)
+    let raw_state: Option<Value> = std::fs::read_to_string(state_path)
         .ok()
-        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let mut prev_stashed: serde_json::Map<String, Value> = raw_state
+        .as_ref()
+        .and_then(|v| v["mcpServers"].as_object())
+        .cloned()
+        .unwrap_or_default();
+    let legacy_managed: HashSet<String> = raw_state
+        .as_ref()
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
         .collect();
+
     let disabled_lower: HashSet<String> = disabled_mcp.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
     let servers = root
         .as_object_mut()
@@ -479,6 +491,19 @@ pub fn sync_agy_mcp_at(
         .entry("mcpServers")
         .or_insert_with(|| json!({}));
     let Some(map) = servers.as_object_mut() else { return };
+
+    // Migrate any legacy array-tracked entries before processing.
+    for key in &legacy_managed {
+        if let Some(mut v) = map.remove(key) {
+            if let Some(o) = v.as_object_mut() {
+                let is_stub = !o.contains_key("command") && !o.contains_key("url") && !o.contains_key("serverUrl");
+                if !is_stub {
+                    o.insert("disabled".into(), Value::Bool(true));
+                    prev_stashed.entry(key.clone()).or_insert(v);
+                }
+            }
+        }
+    }
 
     if use_task_tools {
         if let Some(exe) = exe {
@@ -491,49 +516,40 @@ pub fn sync_agy_mcp_at(
         map.remove(crate::mcp_server::SERVER_NAME);
     }
 
-    let mut plugin_keys: Vec<String> = Vec::new();
-    if let Some(pdir) = plugins_dir.filter(|d| d.is_dir()) {
-        for entry in std::fs::read_dir(pdir).into_iter().flatten().flatten() {
-            let p_name = entry.file_name().to_string_lossy().into_owned();
-            let mcp_file = entry.path().join("mcp_config.json");
-            if let Some(v) = std::fs::read_to_string(&mcp_file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
-                for (s_name, _) in v["mcpServers"].as_object().into_iter().flatten() {
-                    plugin_keys.push(format!("{p_name}_{s_name}"));
-                }
-            }
-        }
-    }
-    for pk in plugin_keys {
-        if !map.contains_key(&pk) && should_disable_agy_server(&pk, &disabled_lower, chrome) {
-            map.insert(pk, json!({}));
-        }
-    }
+    let mut next_stashed: serde_json::Map<String, Value> = serde_json::Map::new();
 
-    let mut next_managed: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // Move newly disabled entries from mcp_config.json into next_stashed (preserving user-disabled
+    // entries that were already marked disabled:true outside task-x only if not matched here).
     let keys: Vec<String> = map.keys().cloned().collect();
     for key in keys {
         if key == crate::mcp_server::SERVER_NAME {
             continue;
         }
-        let disable = should_disable_agy_server(&key, &disabled_lower, chrome);
-        let Some(entry_val) = map.get_mut(&key) else { continue };
-        let Some(entry) = entry_val.as_object_mut() else { continue };
-        let already_disabled = entry.get("disabled") == Some(&Value::Bool(true));
-        if disable {
-            if already_disabled {
-                if prev_managed.contains(&key) {
-                    next_managed.insert(key);
+        if should_disable_agy_server(&key, &disabled_lower, chrome) {
+            if let Some(mut entry_val) = map.remove(&key) {
+                if let Some(o) = entry_val.as_object_mut() {
+                    let is_stub = !o.contains_key("command") && !o.contains_key("url") && !o.contains_key("serverUrl");
+                    if !is_stub {
+                        o.insert("disabled".into(), Value::Bool(true));
+                        next_stashed.insert(key, entry_val);
+                    }
                 }
-            } else {
-                entry.insert("disabled".into(), Value::Bool(true));
-                next_managed.insert(key);
             }
-        } else if prev_managed.contains(&key) {
-            entry.remove("disabled");
-            let is_stub = !entry.contains_key("command") && !entry.contains_key("url") && !entry.contains_key("serverUrl");
-            if is_stub && entry.is_empty() {
-                map.remove(&key);
+        }
+    }
+
+    // Reconcile previously stashed entries: keep stashed while still disabled, or restore to mcp_config.json.
+    for (key, mut stashed_val) in prev_stashed {
+        if key == crate::mcp_server::SERVER_NAME {
+            continue;
+        }
+        if should_disable_agy_server(&key, &disabled_lower, chrome) {
+            next_stashed.entry(key).or_insert(stashed_val);
+        } else if !map.contains_key(&key) {
+            if let Some(o) = stashed_val.as_object_mut() {
+                o.remove("disabled");
             }
+            map.insert(key, stashed_val);
         }
     }
 
@@ -545,15 +561,21 @@ pub fn sync_agy_mcp_at(
             let _ = std::fs::write(config_path, text);
         }
     }
-    if next_managed != prev_managed {
-        if next_managed.is_empty() {
+    let desired_state = json!({ "mcpServers": next_stashed });
+    if next_stashed.is_empty() {
+        if state_path.exists() {
             let _ = std::fs::remove_file(state_path);
-        } else {
-            if let Some(parent) = state_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if let Ok(text) = serde_json::to_string(&next_managed.into_iter().collect::<Vec<_>>()) {
-                let _ = std::fs::write(state_path, text);
+        }
+    } else if raw_state.as_ref() != Some(&desired_state) {
+        if let Some(parent) = state_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(&desired_state) {
+            let _ = std::fs::write(state_path, text);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(state_path, std::fs::Permissions::from_mode(0o600));
             }
         }
     }
@@ -1033,21 +1055,24 @@ mod tests {
             true,
         );
         let v1: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
-        assert_eq!(v1["mcpServers"]["Neon"]["disabled"], json!(true));
-        assert_eq!(v1["mcpServers"]["google-firebase"]["disabled"], json!(true), "firebase disables google-firebase");
-        assert_eq!(v1["mcpServers"]["google-chrome-devtools"]["disabled"], json!(true), "chrome mode disables chrome-devtools");
-        assert_eq!(v1["mcpServers"]["flutter_dart-mcp-server"]["disabled"], json!(true), "plugin server stub created");
+        let st1: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
+        assert!(v1["mcpServers"].get("Neon").is_none(), "removed from mcp_config.json so agy never spawns it");
+        assert!(v1["mcpServers"].get("google-firebase").is_none(), "firebase stashes google-firebase out of mcp_config.json");
+        assert!(v1["mcpServers"].get("google-chrome-devtools").is_none(), "chrome mode stashes chrome-devtools");
+        assert_eq!(st1["mcpServers"]["google-firebase"]["disabled"], json!(true));
+        assert_eq!(st1["mcpServers"]["Neon"]["disabled"], json!(true));
         assert_eq!(v1["mcpServers"]["google-lyria"]["disabled"], json!(true));
         assert!(v1["mcpServers"]["task-x"].is_object());
 
-        // Re-enabling everything in task-x restores task-x-disabled servers and removes plugin stubs,
-        // while keeping google-lyria (which the user disabled outside task-x) disabled.
+        // Re-enabling everything in task-x restores stashed entries verbatim into mcp_config.json
+        // while keeping google-lyria untouched.
         sync_agy_mcp_at(&cfg, &state, Some(exe), Some(&plugins), false, &[], false);
         let v2: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(v2["mcpServers"]["Neon"]["serverUrl"], json!("https://mcp.neon.tech/mcp"));
         assert!(v2["mcpServers"]["Neon"].get("disabled").is_none());
+        assert_eq!(v2["mcpServers"]["google-firebase"]["command"], json!("npx"));
         assert!(v2["mcpServers"]["google-firebase"].get("disabled").is_none());
-        assert!(v2["mcpServers"]["google-chrome-devtools"].get("disabled").is_none());
-        assert!(v2["mcpServers"].get("flutter_dart-mcp-server").is_none(), "plugin stub removed when re-enabled");
+        assert_eq!(v2["mcpServers"]["google-chrome-devtools"]["command"], json!("npx"));
         assert_eq!(v2["mcpServers"]["google-lyria"]["disabled"], json!(true), "user-disabled server preserved");
         assert!(v2["mcpServers"].get("task-x").is_none());
         assert!(!state.exists());

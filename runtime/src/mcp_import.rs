@@ -147,6 +147,7 @@ fn files(env: &Env, sources: &[String]) -> Vec<(&'static str, String, PathBuf, P
     add("copilotCli", "Copilot CLI", env.home.join(".copilot").join("mcp-config.json"), mcp_servers, false);
     add("cursor", "Cursor", env.home.join(".cursor").join("mcp.json"), mcp_servers, false);
     add("gemini", "Gemini CLI", env.home.join(".gemini").join("config").join("mcp_config.json"), mcp_servers, false);
+    add("gemini", "Gemini CLI", env.home.join(".gemini").join("antigravity-cli").join(".task-x-disabled-mcp.json"), mcp_servers, false);
     add("gemini", "Gemini CLI", env.home.join(".gemini").join("settings.json"), mcp_servers, false);
     for (app_name, label) in [("Code", "VS Code"), ("Code - Insiders", "VS Code Insiders")] {
         let user = app.join(app_name).join("User");

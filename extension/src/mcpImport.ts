@@ -85,6 +85,7 @@ export function configFiles(o: ImportOptions): ConfigFile[] {
   add('claude', 'Claude Code', join(o.home, '.claude.json'), (j) => ({ ...obj(j.mcpServers), ...(o.root ? obj(obj(obj(j.projects)?.[o.root])?.mcpServers) : undefined) }));
   add('copilotCli', 'Copilot CLI', join(o.home, '.copilot', 'mcp-config.json'), (j) => j.mcpServers);
   add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'config', 'mcp_config.json'), (j) => j.mcpServers);
+  add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'antigravity-cli', '.task-x-disabled-mcp.json'), (j) => j.mcpServers);
   add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'settings.json'), (j) => j.mcpServers);
   add('vscode', 'VS Code', o.vscodeUserDir && join(o.vscodeUserDir, 'mcp.json'), (j) => j.servers);
   // The older Copilot setup keeps servers in the `mcp.servers` setting.

@@ -505,6 +505,9 @@ impl Client {
         cmd.process_group(0);
         if let Some(d) = cfg.cwd.as_deref().or(root) {
             cmd.current_dir(d);
+            if !cfg.env.contains_key("PROJECT_ROOT") && std::env::var_os("PROJECT_ROOT").is_none() {
+                cmd.env("PROJECT_ROOT", d);
+            }
         }
         let mut child = cmd.spawn().map_err(|e| format!("could not start '{}': {e}", cfg.command))?;
         let pid = child.id();

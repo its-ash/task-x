@@ -723,6 +723,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if std::env::var_os("PROJECT_ROOT").is_none() {
+        cmd.env("PROJECT_ROOT", &root);
+    }
     #[cfg(unix)]
     cmd.process_group(0);
     for (k, v) in crate::tools::browser::bridge_env() {
