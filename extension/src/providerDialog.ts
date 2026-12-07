@@ -78,7 +78,7 @@ export class ProviderDialog {
       localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media')],
       retainContextWhenHidden: true,
     });
-    panel.iconPath = vscode.Uri.joinPath(ctx.extensionUri, 'media', 'logo.svg');
+    panel.iconPath = vscode.Uri.joinPath(ctx.extensionUri, 'media', 'icon.png');
     const start = ref ?? activeRef();
     ProviderDialog.current = new ProviderDialog(ctx, panel, getClient, HIDDEN_REFS.includes(start) ? 'ollama' : start);
   }

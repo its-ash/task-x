@@ -81,7 +81,7 @@ export class SymbolLens implements vscode.CodeLensProvider, vscode.Disposable {
     for (const s of flatten(symbols)) {
       const t: Target = { uri: doc.uri, range: s.range, name: s.name, kind: kindName(s.kind) };
       const at = new vscode.Range(s.selectionRange.start, s.selectionRange.start);
-      lenses.push(new vscode.CodeLens(at, { title: '$(sparkle) Explain', command: 'task-x.lens.explain', arguments: [t], tooltip: `Ask task-x to explain ${s.name}` }));
+      lenses.push(new vscode.CodeLens(at, { title: '$(task-x) Explain', command: 'task-x.lens.explain', arguments: [t], tooltip: `Ask task-x to explain ${s.name}` }));
       if (t.kind !== 'class') lenses.push(new vscode.CodeLens(at, { title: 'Write tests', command: 'task-x.lens.tests', arguments: [t], tooltip: `Ask task-x to write tests for ${s.name}` }));
       const n = problemsIn(doc.uri, s.range).length;
       if (n) lenses.push(new vscode.CodeLens(at, { title: `$(wrench) Fix ${n} problem${n === 1 ? '' : 's'}`, command: 'task-x.lens.fix', arguments: [t], tooltip: `Ask task-x to fix the problems in ${s.name}` }));

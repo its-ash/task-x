@@ -171,3 +171,15 @@ body.vscode-high-contrast-light {
   @keyframes md-enter { from { opacity: 0; } }
   @keyframes md-pop { from { opacity: 0; } }
 }
+
+/* Unified task-x brand mark: crisp monochrome vector mask inheriting currentColor across all webviews. */
+.tx-mark {
+  display: inline-block;
+  width: var(--tx-mark-size, 14px);
+  height: var(--tx-mark-size, 14px);
+  flex: none;
+  background-color: currentColor;
+  -webkit-mask: url("logo-mono.svg") center / contain no-repeat;
+  mask: url("logo-mono.svg") center / contain no-repeat;
+  forced-color-adjust: none;
+}

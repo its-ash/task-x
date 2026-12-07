@@ -376,7 +376,11 @@ impl Mapper {
                     } else {
                         info["error"]["message"].as_str().unwrap_or(if state == "CANCELLED" { "cancelled" } else { "failed" }).to_owned()
                     };
-                    out.push(json!({ "type": "toolFinished", "callId": id, "tool": name, "ok": ok, "output": clip(&text, MAX_TOOL_OUTPUT) }));
+                    let mut ev = json!({ "type": "toolFinished", "callId": id, "tool": name, "ok": ok, "output": clip(&text, MAX_TOOL_OUTPUT) });
+                    if info["parameters"].is_object() {
+                        ev["input"] = info["parameters"].clone();
+                    }
+                    out.push(ev);
                     self.note(Role::User, ContentPart::ToolResult { tool_use_id: id, tool_name: Some(name), content: clip(&text, MAX_RECORD_OUTPUT), is_error: !ok });
                 }
             }

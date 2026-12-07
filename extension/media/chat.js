@@ -51,8 +51,28 @@
     if (text != null) e.textContent = text;
     return e;
   };
+  const BRAND_PATHS = [
+    'M3.92 4.31C3.28 4.95 3.28 6 3.92 6.64L17.36 20.08C18 20.72 19.05 20.72 19.69 20.08L20.08 19.69C20.72 19.05 20.72 18 20.08 17.36L6.64 3.92C6 3.28 4.95 3.28 4.31 3.92Z',
+    'M13.72 7.57C13.5 7.78 13.5 8.13 13.72 8.34L15.66 10.28C15.87 10.5 16.22 10.5 16.43 10.28L20.08 6.64C20.72 6 20.72 4.95 20.08 4.31L19.69 3.92C19.05 3.28 18 3.28 17.36 3.92Z',
+    'M3.92 17.36C3.28 18 3.28 19.05 3.92 19.69L4.31 20.08C4.95 20.72 6 20.72 6.64 20.08L10.28 16.43C10.5 16.22 10.5 15.87 10.28 15.66L8.34 13.72C8.13 13.5 7.78 13.5 7.57 13.72Z',
+  ];
+  const brandLogoSvg = (cls = '') => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    if (cls) svg.setAttribute('class', cls);
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    BRAND_PATHS.forEach((d, i) => {
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute('d', d);
+      if (i === 1) p.setAttribute('class', 'brand-accent');
+      svg.append(p);
+    });
+    return svg;
+  };
   const icon = (name, extra = '') => {
-    const i = el('span', `codicon codicon-${name}${extra ? ' ' + extra : ''}`);
+    const cls = name === 'task-x' ? `tx-mark${extra ? ' ' + extra : ''}` : `codicon codicon-${name}${extra ? ' ' + extra : ''}`;
+    const i = el('span', cls);
     i.setAttribute('aria-hidden', 'true');
     return i;
   };
@@ -356,7 +376,7 @@
     const hit = (a) => !s || [a.name, a.description, a.source, a.model].some((x) => String(x || '').toLowerCase().includes(s));
     const found = agents.filter(hit);
     list.replaceChildren();
-    if (!s) menuItem(list, { icon: 'robot', title: 'Default', desc: 'task-x leads the task and picks subagents itself.', checked: !state.agent, onSelect: () => pickAgent(null) });
+    if (!s) menuItem(list, { icon: 'task-x', title: 'Default', desc: 'task-x leads the task and picks subagents itself.', checked: !state.agent, onSelect: () => pickAgent(null) });
     for (const a of found) menuItem(list, { icon: a.writes === false ? 'eye' : 'person', title: a.name, desc: agentDesc(a), checked: state.agent === a.name, onSelect: () => pickAgent(a.name) });
     if (!agents.length) list.append(el('div', 'menu-empty', 'No custom agents. Add one as .claude/agents/<name>.md.'));
     else if (!found.length) list.append(el('div', 'menu-empty', `No agent matches “${q.value.trim()}”.`));
@@ -1456,28 +1476,109 @@
   }
 
   // ---------- Transcript ----------
-  // Empty chat: one short line, picked at random each time an empty chat is drawn.
-  const WELCOME = [
-    'Tokens warm. Context loaded. What are we building?',
-    'I read the repo so you do not have to. Ask away.',
-    'Weights loaded. Coffee optional. Bugs beware.',
-    'Give me a goal; I will bring the diffs.',
-    'Every refactor starts with one prompt.',
-    'Neurons idle. Let us make something ship.',
-    'Small steps, verified. Where do we start?',
-    'Undo is one click away. Be bold.',
-    'I do not sleep. Loop Mode says retry.',
-    'Describe the change. I will find the files.',
-    'Your code, your model, my tools. Ready.',
-    'Hello, human. The tests are waiting.',
+  // Empty chat: modern minimal start workspace with brand mark, quick starter actions, and trigger hints.
+  const WELCOME_ACTIONS = [
+    {
+      ic: 'compass',
+      title: 'Explain codebase',
+      desc: 'Map structure and entry points',
+      prompt: 'Explain the architecture and key entry points of this workspace. Do not edit files.',
+      submit: true,
+    },
+    {
+      ic: 'git-compare',
+      title: 'Review changes',
+      desc: 'Check git diff for issues',
+      prompt: 'Review my uncommitted git diff for bugs, edge cases, and regressions. Do not edit files.',
+      submit: true,
+    },
+    {
+      ic: 'bug',
+      title: 'Debug an issue',
+      desc: 'Trace root cause and fix it',
+      prompt: 'Help me debug ',
+      submit: false,
+    },
+    {
+      ic: 'beaker',
+      title: 'Write tests',
+      desc: 'Add coverage for edge cases',
+      prompt: 'Write focused unit tests for ',
+      submit: false,
+    },
   ];
-  let welcomeLine = '';
+  const WELCOME_HINTS = [
+    { key: '@', label: 'Files & agents' },
+    { key: '/', label: 'Skills & commands' },
+    { key: '#', label: 'Context' },
+  ];
+  const welcomeSubtitle = () =>
+    state.workspaceName
+      ? `Ask questions, edit files, or run commands in ${state.workspaceName}.`
+      : 'Ask questions, edit files, or run commands in your workspace.';
+  function runWelcomeAction(a) {
+    if (a.submit && !state.busy) {
+      input.value = a.prompt;
+      autosize();
+      $('form').requestSubmit();
+      return;
+    }
+    input.focus();
+    input.value = a.prompt;
+    input.setSelectionRange(a.prompt.length, a.prompt.length);
+    autosize();
+    renderSlash();
+  }
+  function triggerWelcomeHint(prefix) {
+    const cur = input.value;
+    const sep = cur && !/\s$/.test(cur) ? ' ' : '';
+    const next = cur + sep + prefix;
+    input.focus();
+    input.value = next;
+    input.setSelectionRange(next.length, next.length);
+    autosize();
+    renderSlash();
+  }
   function welcome() {
     if (log.children.length) return;
-    const others = WELCOME.filter((l) => l !== welcomeLine);
-    welcomeLine = others[Math.floor(Math.random() * others.length)];
-    const w = el('div', 'welcome');
-    w.append(icon('sparkle', 'welcome-icon'), el('p', 'welcome-verse', welcomeLine));
+    const w = el('section', 'welcome');
+    w.setAttribute('aria-label', 'Start a new chat');
+    const inner = el('div', 'welcome-inner');
+
+    const hero = el('header', 'welcome-hero');
+    const badge = el('div', 'welcome-badge');
+    badge.append(brandLogoSvg('welcome-logo'));
+    const head = el('div', 'welcome-head');
+    head.append(el('h2', 'welcome-title', 'What are we working on?'), el('p', 'welcome-sub', welcomeSubtitle()));
+    hero.append(badge, head);
+
+    const grid = el('div', 'welcome-grid');
+    grid.setAttribute('role', 'group');
+    grid.setAttribute('aria-label', 'Quick actions');
+    for (const a of WELCOME_ACTIONS) {
+      const card = el('button', 'welcome-card');
+      card.type = 'button';
+      const icBox = el('span', 'welcome-card-ic');
+      icBox.append(icon(a.ic));
+      const body = el('span', 'welcome-card-body');
+      body.append(el('span', 'welcome-card-title', a.title), el('span', 'welcome-card-desc', a.desc));
+      card.append(icBox, body, icon('arrow-right', 'welcome-card-go'));
+      card.addEventListener('click', () => runWelcomeAction(a));
+      grid.append(card);
+    }
+
+    const hints = el('div', 'welcome-hints');
+    for (const h of WELCOME_HINTS) {
+      const chip = el('button', 'welcome-hint');
+      chip.type = 'button';
+      chip.title = `Insert ${h.key} to browse ${h.label.toLowerCase()}`;
+      chip.append(el('kbd', null, h.key), el('span', null, h.label));
+      chip.addEventListener('click', () => triggerWelcomeHint(h.key));
+      hints.append(chip);
+    }
+
+    inner.append(hero, grid, hints);
+    w.append(inner);
     log.append(w);
   }
   function response() {
@@ -1818,7 +1919,7 @@
     card.setAttribute('aria-label', `Subagent ${it.name}`);
     const head = el('div', 'lane-head');
     const role = el('span', 'lane-role');
-    role.append(icon(it.agent ? 'hubot' : ROLE_ICONS[it.role] || 'person'), el('span', null, [it.step, it.agent || it.role].filter(Boolean).join(' · ')));
+    role.append(icon(it.agent ? 'task-x' : ROLE_ICONS[it.role] || 'person'), el('span', null, [it.step, it.agent || it.role].filter(Boolean).join(' · ')));
     head.append(role, el('span', 'lane-model', it.model), el('span', 'spacer'), el('span', 'lane-status', LANE_STATUS[it.status] || it.status));
     const open = () => vscode.postMessage({ type: 'openSubagent', taskId: it.taskId });
     head.append(button('action', icon('open-preview'), open, 'Open this subagent’s activity in a tab'));
@@ -2265,7 +2366,7 @@
     else delete modelBtn.dataset.brand;
     modelBtn.replaceChildren(...(act?.model ? [icon(groupIcon(act), 'brand-icon')] : []), el('span', 'text', model), ...(win ? [el('span', 'model-window', fmtWindow(win))] : []), icon('chevron-down'));
     modelBtn.title = win ? `Model: ${model}. Context window: ${win.toLocaleString()} tokens.` : `Model: ${model}`;
-    agentBtn.replaceChildren(icon(state.agent ? 'person' : 'robot'), el('span', 'text', state.agent || 'Agent'), icon('chevron-down'));
+    agentBtn.replaceChildren(icon(state.agent ? 'person' : 'task-x'), el('span', 'text', state.agent || 'Agent'), icon('chevron-down'));
     agentBtn.title = state.agent ? `Agent: ${state.agent}. Every task runs as this agent: its instructions, tools, and model. Start a message with @name to use another one.` : 'Agent: default. Pick a custom agent to run every task as it.';
     agentBtn.setAttribute('aria-label', agentBtn.title);
     agentBtn.classList.toggle('on', !!state.agent);
@@ -2305,7 +2406,7 @@
       void send.offsetWidth; // restart the icon transition
       send.classList.add('morph');
     }
-    send.replaceChildren(working ? icon('robot', 'busy-robot') : icon('send'));
+    send.replaceChildren(working ? icon('task-x', 'busy-mark') : icon('send'));
     send.title = asleep ? `Sleeping until ${new Date(state.sleeping).toLocaleTimeString()}. Send a message to wake it (Enter)` : working ? 'Stop' : 'Send (Enter)';
     send.setAttribute('aria-label', send.title);
     send.classList.toggle('primary', !working && !asleep);
@@ -2692,7 +2793,7 @@
       tab.title = t.status ? `${what} · ${TAB_STATUS[t.status] || t.status}${until}` : what;
       const mark = t.status === 'running' ? icon('loading', 'codicon-modifier-spin tab-icon')
         : t.status === 'sleeping' ? icon('clock', 'tab-icon tab-sleeping')
-        : icon(t.kind === 'subagent' ? ROLE_ICONS[t.role] || 'person' : 'comment-discussion', 'tab-icon');
+        : icon(t.kind === 'subagent' ? ROLE_ICONS[t.role] || 'person' : 'task-x', 'tab-icon');
       const close = button('tab-close', icon('close'), (e) => { e.stopPropagation(); closeTab(t.id); }, `Close ${t.title}`);
       close.tabIndex = -1;
       tab.append(mark, el('span', 'tab-title', t.title));
@@ -3229,7 +3330,7 @@
       const parent = s.path.slice(0, s.path.length - name.length).replace(/\/$/, '');
       const head = el('div', 'slash-head');
       if (s.agent) {
-        head.append(icon('hubot'), el('span', 'slash-name', `@${s.agent.name}`), el('span', 'slash-params', s.agent.writes === false ? 'Agent · read-only' : 'Agent'));
+        head.append(icon('task-x'), el('span', 'slash-name', `@${s.agent.name}`), el('span', 'slash-params', s.agent.writes === false ? 'Agent · read-only' : 'Agent'));
         o.append(head);
         if (s.agent.description) o.append(el('div', 'slash-desc', s.agent.description));
         o.addEventListener('mousedown', (e) => { e.preventDefault(); acceptSlash(i); });
@@ -3316,7 +3417,7 @@
     slash.replaceChildren();
     if (!skills) slash.append(el('div', 'slash-empty', 'Loading skills, agents, and plugins…'));
     else if (!slashItems.length) slash.append(el('div', 'slash-empty', `Nothing matches "/${q}".`));
-    const ICONS = { skill: 'symbol-event', command: 'terminal', agent: 'hubot', plugin: 'extensions', mode: 'circle-large-outline' };
+    const ICONS = { skill: 'symbol-event', command: 'terminal', agent: 'task-x', plugin: 'extensions', mode: 'circle-large-outline' };
     let i = 0;
     for (const [title, list] of groups) {
       slash.append(el('div', 'slash-group', title));
@@ -3573,6 +3674,7 @@
         if ('workspaceName' in m) {
           const fc = $('folderChip');
           const name = String(m.workspaceName || '').trim();
+          state.workspaceName = name;
           if (fc) {
             fc.hidden = !name;
             if (name) {
@@ -3580,6 +3682,8 @@
               fc.title = `Workspace: ${name}`;
             }
           }
+          const sub = log.querySelector('.welcome-sub');
+          if (sub) sub.textContent = welcomeSubtitle();
         }
         renderToolbar();
         fillSettings();

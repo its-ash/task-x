@@ -268,7 +268,7 @@ export class DiagramPanel {
 <header class="bar">
   <div class="bar-group">
     <button type="button" id="autoBtn" class="btn primary" title="Refine and auto-arrange the opened flow diagram (or generate from workspace when empty)"><span class="codicon codicon-sparkle" aria-hidden="true"></span><span>Auto Flow</span></button>
-    <button type="button" id="aiBtn" class="btn secondary" title="Ask AI agent to generate a Mermaid flow diagram"><span class="codicon codicon-comment-discussion" aria-hidden="true"></span><span>Ask Agent</span></button>
+    <button type="button" id="aiBtn" class="btn secondary" title="Ask AI agent to generate a Mermaid flow diagram"><span class="tx-mark" aria-hidden="true"></span><span>Ask Agent</span></button>
   </div>
   <span class="sep"></span>
   <div class="bar-group">
@@ -417,7 +417,7 @@ export class DiagramPanel {
 
 <dialog id="aiDialog" class="ai-dialog" aria-label="Generate Flow with Agent">
   <form method="dialog" id="aiForm" class="ai-form">
-    <div class="ai-head"><span class="codicon codicon-sparkle" aria-hidden="true"></span><span>Generate Flow Diagram with Agent</span></div>
+    <div class="ai-head"><span class="tx-mark" aria-hidden="true"></span><span>Generate Flow Diagram with Agent</span></div>
     <textarea id="aiPrompt" rows="3" placeholder="Describe the flow (e.g. 'Auth login and token refresh flow' or 'How checkout calls Stripe webhook')"></textarea>
     <div class="ai-foot">
       <button type="button" id="aiCancel" class="btn secondary">Cancel</button>

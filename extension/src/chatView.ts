@@ -439,6 +439,22 @@ export class OriginalContent implements vscode.TextDocumentContentProvider {
     this.files.set(path, content ?? '');
     this.changed.fire(vscode.Uri.from({ scheme: ORIGINAL_SCHEME, path: `/${path}` }));
   }
+
+  clear(): void {
+    const prev = [...this.files.keys()];
+    this.files.clear();
+    for (const p of prev) this.changed.fire(vscode.Uri.from({ scheme: ORIGINAL_SCHEME, path: `/${p}` }));
+  }
+
+  replace(files: { path: string; original: string | null }[]): void {
+    const prev = new Set(this.files.keys());
+    this.files.clear();
+    for (const f of files) {
+      prev.delete(f.path);
+      this.set(f.path, f.original);
+    }
+    for (const p of prev) this.changed.fire(vscode.Uri.from({ scheme: ORIGINAL_SCHEME, path: `/${p}` }));
+  }
 }
 
 export function describeError(e: unknown): string {
@@ -796,6 +812,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.chat.tokens = undefined;
     await this.setNightRequest(undefined);
     await this.persist();
+    this.clearChangesView();
     this.renderChat();
     this.postTabs();
   }
@@ -890,10 +907,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (tab.kind === 'chat') this.chatTabId = id;
     this.postTabs();
     this.renderTab();
-    // The changed-files panel shows the tab's own task's changes: the other tab's list goes at once.
+    // The changed-files panel and editor review show only this chat tab's own task changes.
     if (this.reviewTab()?.id !== before) {
-      this.changes = new Map();
-      this.postChanges();
+      this.clearChangesView();
       void this.refreshChanges();
     }
     this.post({ type: 'view', view: 'chat' });
@@ -962,6 +978,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     tab.usage = undefined;
     tab.tokens = undefined;
     if (tab.id === this.chat.id) await this.setNightRequest(undefined);
+    if (tab.id === this.reviewTab()?.id) this.clearChangesView();
     if (tab.id === this.activeTab) this.renderTab();
   }
 
@@ -2205,8 +2222,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     }
   }
 
+  private clearChangesView(): void {
+    clearTimeout(this.changesTimer);
+    this.changesTimer = undefined;
+    this.changesGen++;
+    this.changes = new Map();
+    this.originals.clear();
+    this.onPending?.([]);
+    this.postChanges();
+  }
+
   /**
-   * Loads the review list (net agent changes not yet kept or undone) into the panel above the input.
+   * Loads the review list (net agent changes not yet kept or undone) strictly for the active chat tab.
    * Edits that arrive while it loads stay in the list; only the newest load is shown.
    */
   async refreshChanges(): Promise<void> {
@@ -2215,22 +2242,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const gen = ++this.changesGen;
     const seq = this.changeSeq;
     let next = new Map<string, ChangeRow>();
+    const taskId = this.reviewTab()?.taskId;
+    if (!taskId) {
+      this.originals.clear();
+      this.onPending?.([]);
+      this.changes = next;
+      this.postChanges();
+      return;
+    }
     try {
       const client = await this.getClient();
-      // The editor's inline review covers every pending change; the panel only the tab's own task's.
-      const taskId = this.reviewTab()?.taskId;
-      const [all, mine] = await Promise.all([
-        client.request<PendingFile[]>('edits/pending'),
-        taskId ? client.request<PendingFile[]>('edits/pending', { taskId } satisfies EditsScope) : Promise.resolve([] as PendingFile[]),
-      ]);
+      const mine = await client.request<PendingFile[]>('edits/pending', { taskId } satisfies EditsScope);
       if (gen !== this.changesGen) return;
-      for (const f of all) this.originals.set(f.path, f.original);
-      this.onPending?.(all);
+      this.originals.replace(mine);
+      this.onPending?.(mine);
       next = new Map(mine.map((f) => [f.path, { path: f.path, added: f.added, removed: f.removed, status: f.original === null ? 'added' : f.current === null ? 'deleted' : 'modified', seq }]));
       for (const [p, row] of this.changes) if (row.seq > seq && !next.has(p)) next.set(p, row);
     } catch {
       // No runtime or workspace yet: nothing to review.
       if (gen !== this.changesGen) return;
+      this.originals.clear();
+      this.onPending?.([]);
     }
     this.changes = next;
     this.postChanges();
@@ -2256,7 +2288,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    * the next load from the edit log corrects the counts (and updates the editor's review for any tab).
    */
   private liveChange(rel: string, diff: string, owner: string): void {
-    if (this.reviewTab()?.id !== owner) return this.queueChanges();
+    if (this.reviewTab()?.id !== owner) return;
     const { added, removed } = diffStats(diff);
     const prev = this.changes.get(rel);
     const status = nextStatus(diff, prev?.status);
@@ -3139,7 +3171,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       tab.taskId = taskId;
       if (!this.busy) await this.setNightRequest(undefined);
     }
+    const prevTab = this.reviewTab()?.id;
     this.showTab(tab.id);
+    if (tab.id === prevTab) void this.refreshChanges();
     await vscode.commands.executeCommand(`${ChatViewProvider.viewId}.focus`);
   }
 

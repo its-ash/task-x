@@ -50,13 +50,20 @@ function broadcast() {
 
 let drawnColor = null;
 
+const MARK_PATHS = [
+  'M3.92 4.31C3.28 4.95 3.28 6 3.92 6.64L17.36 20.08C18 20.72 19.05 20.72 19.69 20.08L20.08 19.69C20.72 19.05 20.72 18 20.08 17.36L6.64 3.92C6 3.28 4.95 3.28 4.31 3.92Z',
+  'M13.72 7.57C13.5 7.78 13.5 8.13 13.72 8.34L15.66 10.28C15.87 10.5 16.22 10.5 16.43 10.28L20.08 6.64C20.72 6 20.72 4.95 20.08 4.31L19.69 3.92C19.05 3.28 18 3.28 17.36 3.92Z',
+  'M3.92 17.36C3.28 18 3.28 19.05 3.92 19.69L4.31 20.08C4.95 20.72 6 20.72 6.64 20.08L10.28 16.43C10.5 16.22 10.5 15.87 10.28 15.66L8.34 13.72C8.13 13.5 7.78 13.5 7.57 13.72Z',
+];
+
 /**
- * Draws the toolbar icon in `color`: the rounded square with an "x" of icons/icon.svg. Green while
- * connected and active, grey otherwise. Without OffscreenCanvas the static icon stays.
+ * Draws the toolbar icon in `color`: the rounded square with the task-x mark from icons/icon.svg.
+ * Green while connected and active, grey otherwise. Without OffscreenCanvas the static icon stays.
  */
 function drawIcon(color) {
   if (color === drawnColor) return;
   try {
+    const paths = MARK_PATHS.map((d) => new Path2D(d));
     const imageData = {};
     for (const size of [16, 32]) {
       const c = new OffscreenCanvas(size, size);
@@ -67,15 +74,10 @@ function drawIcon(color) {
       g.beginPath();
       g.roundRect(4, 4, 120, 120, 28);
       g.fill();
-      g.strokeStyle = '#ffffff';
-      g.lineWidth = 18;
-      g.lineCap = 'round';
-      g.beginPath();
-      g.moveTo(40, 40);
-      g.lineTo(88, 88);
-      g.moveTo(88, 40);
-      g.lineTo(40, 88);
-      g.stroke();
+      g.translate(18.4, 18.4);
+      g.scale(3.8, 3.8);
+      g.fillStyle = '#ffffff';
+      for (const p of paths) g.fill(p);
       imageData[size] = g.getImageData(0, 0, size, size);
     }
     chrome.action.setIcon({ imageData }).then(() => (drawnColor = color), () => {});

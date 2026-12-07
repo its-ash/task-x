@@ -8,10 +8,10 @@ use crate::provider::{ContentPart, Message, Role};
 use crate::tools::{EditLog, FileChange, edit};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -154,21 +154,45 @@ impl Drop for ProcTracker {
     }
 }
 
-/// Active CLI runs' touched workspace-relative paths, keyed by `task_id`, so concurrent tabs do not
-/// claim each other's file edits when diffing workspace snapshots.
-static ACTIVE_TOUCHES: LazyLock<Mutex<HashMap<String, HashSet<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// Tracks which workspace files an external CLI run (`agy`, `claude`) touched via tool calls,
-/// whether it ran shell commands that could modify files indirectly, and validation checks executed.
+/// Tracks which workspace files this specific CLI chat run (`agy`, `claude`) actually wrote via
+/// succeeded edit/write tool calls, plus validation checks executed. Untouched files (such as files
+/// copy-pasted or edited by the user, or edited by another chat tab or VS Code window) are never tracked.
 pub struct ChangeTracker {
-    task_id: String,
     root: PathBuf,
     canon_root: Option<PathBuf>,
-    touched: HashSet<String>,
-    ran_shell: bool,
+    touched: BTreeSet<String>,
+    pending_edits: HashMap<String, (String, Vec<String>)>,
     pub start_op: usize,
     pending_cmds: HashMap<String, (String, Option<String>)>,
     validations: Vec<ValidationRun>,
+}
+
+fn is_write_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "edit_file"
+            | "write_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+            | "Write"
+            | "Edit"
+            | "MultiEdit"
+            | "NotebookEdit"
+            | "replace_text"
+            | "replace_all"
+            | "edit_files"
+            | "insert_at_line"
+            | "delete_range"
+            | "apply_patch"
+            | "create_file"
+            | "rename_file"
+            | "copy_file"
+            | "move_file"
+            | "delete_file"
+            | "format_code"
+            | "export_png"
+    )
 }
 
 fn infer_validation_tool(tool: &str, cmd: Option<&str>) -> Option<&'static str> {
@@ -200,14 +224,13 @@ impl ChangeTracker {
         Self::with_start_op(task_id, root, 0)
     }
 
-    pub fn with_start_op(task_id: &str, root: &Path, start_op: usize) -> Self {
+    pub fn with_start_op(_task_id: &str, root: &Path, start_op: usize) -> Self {
         let canon_root = std::fs::canonicalize(root).ok();
         Self {
-            task_id: task_id.to_owned(),
             root: root.to_path_buf(),
             canon_root,
-            touched: HashSet::new(),
-            ran_shell: false,
+            touched: BTreeSet::new(),
+            pending_edits: HashMap::new(),
             start_op,
             pending_cmds: HashMap::new(),
             validations: Vec::new(),
@@ -276,33 +299,30 @@ impl ChangeTracker {
         (!s.is_empty() && !s.split('/').any(|seg| seg == "..")).then_some(s)
     }
 
-    fn record_path(&mut self, raw: &str) {
-        if let Some(rel) = self.normalize_rel(raw) {
-            self.touched.insert(rel.clone());
-            ACTIVE_TOUCHES.lock().expect("active touches lock").entry(self.task_id.clone()).or_default().insert(rel);
-        }
-    }
-
-    fn extract_paths(&mut self, v: &Value) {
+    fn collect_paths(&self, v: &Value, out: &mut Vec<String>) {
         if let Some(s) = v.as_str() {
-            self.record_path(s);
+            if let Some(rel) = self.normalize_rel(s) {
+                out.push(rel);
+            }
             return;
         }
         if let Some(arr) = v.as_array() {
             for item in arr {
-                self.extract_paths(item);
+                self.collect_paths(item, out);
             }
             return;
         }
         let Some(obj) = v.as_object() else { return };
         for key in ["Path", "path", "file_path", "TargetFile", "file", "notebook_path", "from", "to", "src", "dst", "source", "dest", "destination", "old_path", "new_path", "target"] {
             if let Some(s) = obj.get(key).and_then(Value::as_str) {
-                self.record_path(s);
+                if let Some(rel) = self.normalize_rel(s) {
+                    out.push(rel);
+                }
             }
         }
         for key in ["paths", "files", "edits"] {
             if let Some(sub) = obj.get(key) {
-                self.extract_paths(sub);
+                self.collect_paths(sub, out);
             }
         }
         if let Some(patch) = obj.get("patch").and_then(Value::as_str) {
@@ -312,11 +332,28 @@ impl ChangeTracker {
                     let p = p.split('\t').next().unwrap_or(p).trim();
                     let p = p.strip_prefix("a/").or_else(|| p.strip_prefix("b/")).unwrap_or(p);
                     if p != "/dev/null" {
-                        self.record_path(p);
+                        if let Some(rel) = self.normalize_rel(p) {
+                            out.push(rel);
+                        }
                     }
                 }
             }
         }
+    }
+
+    fn write_paths_for(&self, raw_tool: &str, input: &Value) -> Vec<String> {
+        let tool = raw_tool.strip_prefix("mcp__task-x__").unwrap_or(raw_tool);
+        let mut paths = Vec::new();
+        if is_write_tool(tool) {
+            self.collect_paths(input, &mut paths);
+        } else if tool == "call_mcp_tool" {
+            let nested = input["ToolName"].as_str().or_else(|| input["tool_name"].as_str()).unwrap_or_default();
+            if is_write_tool(nested) {
+                let args = input.get("Arguments").or_else(|| input.get("arguments")).unwrap_or(&Value::Null);
+                self.collect_paths(args, &mut paths);
+            }
+        }
+        paths
     }
 
     pub fn observe(&mut self, ev: &Value) {
@@ -326,8 +363,8 @@ impl ChangeTracker {
         }
         if ev["type"].as_str() == Some("toolFinished") {
             let Some(call_id) = ev["callId"].as_str() else { return };
+            let ok = ev["ok"].as_bool().unwrap_or(false);
             if let Some((vtool, cmd)) = self.pending_cmds.remove(call_id) {
-                let ok = ev["ok"].as_bool().unwrap_or(false);
                 let out = ev["output"].as_str().unwrap_or_default().lines().next().unwrap_or(if ok { "passed" } else { "failed" });
                 self.validations.push(ValidationRun {
                     tool: vtool,
@@ -335,6 +372,17 @@ impl ChangeTracker {
                     success: ok,
                     summary: clip(out, 200),
                 });
+            }
+            let pending = self.pending_edits.remove(call_id);
+            if ok {
+                let raw_tool = ev["tool"].as_str().unwrap_or_default();
+                let mut paths = pending.map(|(_, ps)| ps).unwrap_or_default();
+                if paths.is_empty() && ev.get("input").is_some_and(Value::is_object) {
+                    paths = self.write_paths_for(raw_tool, &ev["input"]);
+                }
+                for p in paths {
+                    self.touched.insert(p);
+                }
             }
             return;
         }
@@ -354,65 +402,17 @@ impl ChangeTracker {
         if let (Some(call_id), Some(vtool)) = (ev["callId"].as_str(), infer_validation_tool(tool, cmd.as_deref())) {
             self.pending_cmds.insert(call_id.to_owned(), (vtool.to_owned(), cmd));
         }
-        if matches!(
-            tool,
-            "run_command" | "run_shell_command" | "Bash" | "execute_command" | "shell" | "run_tests" | "check_build" | "run_linter" | "format_code"
-        ) {
-            self.ran_shell = true;
-        }
-        let is_edit_tool = matches!(
-            tool,
-            "edit_file"
-                | "write_file"
-                | "write_to_file"
-                | "replace_file_content"
-                | "multi_replace_file_content"
-                | "Write"
-                | "Edit"
-                | "MultiEdit"
-                | "NotebookEdit"
-                | "replace_text"
-                | "replace_all"
-                | "edit_files"
-                | "insert_at_line"
-                | "delete_range"
-                | "apply_patch"
-                | "create_file"
-                | "rename_file"
-                | "copy_file"
-                | "move_file"
-                | "delete_file"
-                | "format_code"
-        );
-        if is_edit_tool {
-            self.extract_paths(&ev["input"]);
-        } else if raw_tool.starts_with("mcp__") && !raw_tool.starts_with("mcp__task-x__") {
-            self.ran_shell = true;
+        let paths = self.write_paths_for(raw_tool, input);
+        if !paths.is_empty() {
+            if let Some(call_id) = ev["callId"].as_str() {
+                self.pending_edits.insert(call_id.to_owned(), (raw_tool.to_owned(), paths));
+            } else {
+                for p in paths {
+                    self.touched.insert(p);
+                }
+            }
         }
     }
-
-    fn claimed_by_other_active(&self, path: &str) -> bool {
-        ACTIVE_TOUCHES
-            .lock()
-            .expect("active touches lock")
-            .iter()
-            .any(|(id, set)| id != &self.task_id && set.contains(path))
-    }
-}
-
-impl Drop for ChangeTracker {
-    fn drop(&mut self) {
-        ACTIVE_TOUCHES.lock().expect("active touches lock").remove(&self.task_id);
-    }
-}
-
-fn already_recorded_by_other(log: &EditLog, task_id: &str, path: &str, after: Option<&str>) -> bool {
-    log.operations.iter().rev().any(|op| {
-        !op.undone
-            && !op.expired
-            && op.task_id.as_deref() != Some(task_id)
-            && op.changes.iter().any(|c| !c.settled && c.path == path && c.after.as_deref() == after)
-    })
 }
 
 fn already_recorded_in_run(log: &EditLog, task_id: &str, start_op: usize, path: &str, after: Option<&str>) -> bool {
@@ -849,8 +849,9 @@ pub async fn snap(root: &Path, task_id: &str, label: String, host: &Host) {
     }
 }
 
-/// Refreshes the index, diffs it against `before`, merges operations already recorded live via
-/// proxied MCP tool calls, filters out edits owned by other concurrent tabs, and records remaining changes.
+/// Refreshes the index and records ONLY files written by THIS chat's model (either already logged
+/// live via proxied MCP tools with this `task_id`, or directly written by a succeeded edit tool call
+/// in `tracker.touched`). Files pasted/edited by the user or modified in other chat tabs/windows are ignored.
 pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String, Arc<str>>, tool: &str, tracker: &ChangeTracker) -> Result<(Vec<String>, Vec<usize>), String> {
     let ws = host.workspace.clone();
     let after = tokio::task::spawn_blocking(move || {
@@ -862,24 +863,17 @@ pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String
     .await
     .map_err(|e| e.to_string())?;
     let mut changes: Vec<FileChange> = Vec::new();
-    for (path, old) in before {
-        match after.get(path) {
-            Some(new) if new == old => {}
-            new => changes.push(FileChange {
-                path: path.clone(),
-                before: Some(old.to_string()),
-                after: new.map(|n| n.to_string()),
-                diff: edit::diff(path, Some(&**old), new.map(|n| &**n)),
-                settled: false,
-            }),
+    for path in &tracker.touched {
+        let old = before.get(path.as_str());
+        let new = after.get(path.as_str());
+        if old == new {
+            continue;
         }
-    }
-    for (path, new) in after.iter().filter(|(k, _)| !before.contains_key(k.as_str())) {
         changes.push(FileChange {
             path: path.clone(),
-            before: None,
-            after: Some(new.to_string()),
-            diff: edit::diff(path, None, Some(&**new)),
+            before: old.map(|s| s.to_string()),
+            after: new.map(|s| s.to_string()),
+            diff: edit::diff(path, old.map(|s| &**s), new.map(|s| &**s)),
             settled: false,
         });
     }
@@ -895,18 +889,7 @@ pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String
                 }
             }
         }
-        changes.retain(|c| {
-            if already_recorded_in_run(&log, task_id, tracker.start_op, &c.path, c.after.as_deref()) {
-                return false;
-            }
-            if tracker.touched.contains(&c.path) {
-                return true;
-            }
-            if !tracker.ran_shell {
-                return false;
-            }
-            !tracker.claimed_by_other_active(&c.path) && !already_recorded_by_other(&log, task_id, &c.path, c.after.as_deref())
-        });
+        changes.retain(|c| !already_recorded_in_run(&log, task_id, tracker.start_op, &c.path, c.after.as_deref()));
     }
     for c in &changes {
         changed_set.insert(c.path.clone(), ());
@@ -1076,6 +1059,72 @@ mod tests {
         assert_eq!(v2["mcpServers"]["google-lyria"]["disabled"], json!(true), "user-disabled server preserved");
         assert!(v2["mcpServers"].get("task-x").is_none());
         assert!(!state.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn tracks_only_files_written_by_this_chat_never_pasted_or_other_window_files() {
+        let root = std::env::temp_dir().join(format!("task-x-chat-isolation-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("chat_a.txt"), "before a\n").unwrap();
+        std::fs::write(root.join("manual.txt"), "before manual\n").unwrap();
+        std::fs::write(root.join("denied.txt"), "before denied\n").unwrap();
+
+        let ws = Arc::new(RwLock::new(Some(Workspace::open(&root, &[]).unwrap())));
+        let before = snapshot(&ws);
+        let edits = Arc::new(Mutex::new(EditLog::default()));
+        let emitted: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+        let emitted_ref = emitted.clone();
+        let host = Host {
+            workspace: ws,
+            store: Store::new(None),
+            edits: edits.clone(),
+            seen: Arc::default(),
+            emit: Arc::new(move |id, ev| emitted_ref.lock().unwrap().push((id.to_owned(), ev))),
+            steers: Arc::default(),
+            approve: Arc::new(|_, _| Box::pin(async { crate::agent::ApprovalDecision::Deny })),
+            ask: Arc::new(|_, _| Box::pin(async { None })),
+            tool_cancels: Arc::default(),
+        };
+
+        let mut tracker = ChangeTracker::with_start_op("chat-a", &root, 0);
+        // Shell command runs during Chat A (must NEVER sweep unrelated files).
+        tracker.observe(&json!({ "type": "toolStarted", "callId": "s1", "tool": "run_command", "input": { "CommandLine": "cargo test" } }));
+        tracker.observe(&json!({ "type": "toolFinished", "callId": "s1", "tool": "run_command", "ok": true, "output": "ok" }));
+        // Succeeded model edit_file on chat_a.txt.
+        tracker.observe(&json!({ "type": "toolStarted", "callId": "e1", "tool": "edit_file", "input": { "Path": root.join("chat_a.txt").to_string_lossy() } }));
+        tracker.observe(&json!({ "type": "toolFinished", "callId": "e1", "tool": "edit_file", "ok": true, "output": "ok" }));
+        // Succeeded nested call_mcp_tool write on mcp_a.txt.
+        tracker.observe(&json!({
+            "type": "toolStarted",
+            "callId": "e2",
+            "tool": "call_mcp_tool",
+            "input": { "ServerName": "task-x", "ToolName": "create_file", "Arguments": { "path": "mcp_a.txt" } }
+        }));
+        tracker.observe(&json!({ "type": "toolFinished", "callId": "e2", "tool": "call_mcp_tool", "ok": true, "output": "ok" }));
+        // Denied write_file on denied.txt (must NOT be tracked even if the user later edits it).
+        tracker.observe(&json!({ "type": "toolStarted", "callId": "e3", "tool": "write_file", "input": { "Path": "denied.txt" } }));
+        tracker.observe(&json!({ "type": "toolFinished", "callId": "e3", "tool": "write_file", "ok": false, "output": "denied" }));
+
+        // Simulate model writes + user copy-paste + user manual edit + another VS Code window's write.
+        std::fs::write(root.join("chat_a.txt"), "after a\n").unwrap();
+        std::fs::write(root.join("mcp_a.txt"), "created by chat a\n").unwrap();
+        std::fs::write(root.join("pasted_by_user.txt"), "copied by user\n").unwrap();
+        std::fs::write(root.join("manual.txt"), "edited by user\n").unwrap();
+        std::fs::write(root.join("denied.txt"), "edited by user after denial\n").unwrap();
+        std::fs::write(root.join("other_window.txt"), "written by chat b\n").unwrap();
+
+        let (changed, ops) = record_changes(&host, "chat-a", &before, "agy_cli", &tracker).await.unwrap();
+        assert_eq!(changed, vec!["chat_a.txt".to_string(), "mcp_a.txt".to_string()]);
+        assert_eq!(ops.len(), 1);
+
+        let log = edits.lock().unwrap();
+        let pending_a: Vec<String> = crate::tools::pending_for(&log, Some("chat-a")).into_iter().map(|p| p.path).collect();
+        let pending_b: Vec<String> = crate::tools::pending_for(&log, Some("chat-b")).into_iter().map(|p| p.path).collect();
+        assert_eq!(pending_a, vec!["chat_a.txt".to_string(), "mcp_a.txt".to_string()]);
+        assert!(pending_b.is_empty(), "other chat tab/window sees none of chat-a's edits");
 
         let _ = std::fs::remove_dir_all(&root);
     }

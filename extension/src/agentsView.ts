@@ -137,7 +137,7 @@ export class AgentsView implements vscode.TreeDataProvider<Node>, vscode.Disposa
       item.id = `chat:${chat.tabId}`;
       item.iconPath = chat.running
         ? new vscode.ThemeIcon('loading~spin', new vscode.ThemeColor('charts.blue'))
-        : new vscode.ThemeIcon('comment-discussion');
+        : new vscode.ThemeIcon('task-x');
       item.description = chat.lanes.length
         ? running
           ? `${running} running · ${chat.lanes.length} subtask${chat.lanes.length === 1 ? '' : 's'}`
