@@ -1441,6 +1441,8 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     }
     let agents = crate::agent::agents::load(Some(&root), &crate::agent::agents::user_dirs(), &[]);
     let instructions = crate::cli_common::instruction_note(&host, &["CLAUDE.md"]);
+    #[cfg(unix)]
+    cmd.process_group(0);
     let mut child = cmd
         .args(args(&p, exe.as_deref().map(|e| (e, root.as_path())), &instructions, approval.as_deref()))
         .args(agent_args(&p, &agents))
@@ -1451,6 +1453,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("could not start Claude Code: {e}"))?;
+    let _tree_guard = crate::tools::exec::ProcessTreeGuard(child.id());
     // The prompt goes through stdin so it can never be read as a CLI flag. Stdin stays open for steering.
     let mut stdin = child.stdin.take();
     let context = crate::cli_common::repo_context(&host, &p.prompt, p.session_id.is_some(), CONTEXT_BUDGET_TOKENS);
@@ -1505,6 +1508,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     loop {
         tokio::select! {
             _ = cancel.cancelled() => {
+                if let Some(pid) = pid {
+                    crate::tools::exec::kill_pid_tree(pid);
+                }
                 let _ = child.kill().await;
                 cancelled = true;
                 break;
@@ -1522,7 +1528,11 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
                     (host.emit)(&p.task_id, json!({ "type": "warning", "message": message }));
                     // Its shells first, with everything under them, so no dev server outlives the task.
                     if let Some(pid) = pid {
-                        let _ = tokio::task::spawn_blocking(move || kill_new_shells(pid, &HashSet::new())).await;
+                        let _ = tokio::task::spawn_blocking(move || {
+                            kill_new_shells(pid, &HashSet::new());
+                            crate::tools::exec::kill_pid_tree(pid);
+                        })
+                        .await;
                     }
                     // Its output ends when it exits, which ends this loop.
                     let _ = child.start_kill();
@@ -1693,6 +1703,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     drop(stdin);
     drop(inbox);
     let status = child.wait().await.ok();
+    if let Some(pid) = pid {
+        crate::tools::exec::kill_pid_tree(pid);
+    }
     // Background shells it left (a dev server) end with the task, as the prompt told Claude.
     if !shells_at_close.is_empty() {
         let _ = tokio::task::spawn_blocking(move || kill_orphans(&shells_at_close)).await;

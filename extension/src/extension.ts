@@ -11,7 +11,7 @@ import { DiagramPanel } from './diagramView.js';
 import { GraphPanel } from './graphView.js';
 import { claudeSignIn, claudeSignOut } from './claudeCode.js';
 import { LogView, levelOf } from './logView.js';
-import { runtimeMcpServers, setExtensionServers } from './mcpSources.js';
+import { agyDisabledMcp, runtimeMcpServers, setExtensionServers } from './mcpSources.js';
 import { type LmToolsHost, lmToolsServer, startLmToolsHost } from './lmToolsMcp.js';
 import { addMarketplace, installPlugin, plugins, setLocalPluginMcp } from './catalog.js';
 import { type McpServerStatus, signIn, signOut, wireMcpAuth, withTokens } from './mcpAuth.js';
@@ -98,7 +98,12 @@ export function activate(ctx: vscode.ExtensionContext): void {
       // Remote servers get the tokens of earlier OAuth sign-ins (kept in SecretStorage).
       wireMcpAuth(rt.client, ctx.secrets, (m) => out.info(m));
       const servers = await withTokens(found as Record<string, { url?: string }>, ctx.secrets);
-      const m = await rt.client.request<{ servers: McpServerStatus[] }>('mcp/configure', { servers, workspaceTrusted, lazy: !eagerMcp });
+      const m = await rt.client.request<{ servers: McpServerStatus[] }>('mcp/configure', {
+        servers,
+        disabled: agyDisabledMcp(ctx),
+        workspaceTrusted,
+        lazy: !eagerMcp,
+      });
       for (const sv of m.servers) {
         if (sv.error) out.warn(`MCP ${sv.name}: ${sv.error}`);
         else if (sv.onDemand && !sv.running) out.info(`MCP ${sv.name}: standby (starts on demand)`);

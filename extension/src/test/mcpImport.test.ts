@@ -76,9 +76,11 @@ test('keeps only valid pasted images', () => {
 
 test('deduplicates identical MCP servers under vendor aliases across Claude plugins and Gemini CLI', () => {
   const geminiCfg = join(home, '.gemini', 'config', 'mcp_config.json');
+  const flutterPluginCfg = join(home, '.gemini', 'config', 'plugins', 'flutter', 'mcp_config.json');
   const r = importServers(
     opts({
       sources: ['claude', 'gemini'],
+      listDir: (d) => (d === join(home, '.gemini', 'config', 'plugins') ? ['flutter'] : []),
       pluginServers: [
         {
           plugin: 'chrome-devtools@chrome-devtools-plugins',
@@ -89,21 +91,27 @@ test('deduplicates identical MCP servers under vendor aliases across Claude plug
           servers: { firebase: { command: 'npx', args: ['-y', 'firebase-tools@latest', 'mcp'] } },
         },
       ],
-      read: (p) =>
-        p === geminiCfg
-          ? JSON.stringify({
-              mcpServers: {
-                'google-chrome-devtools': { command: '/opt/homebrew/bin/npx', args: ['--yes', 'chrome-devtools-mcp@latest'] },
-                'google-firebase': { command: 'npm', args: ['exec', '--yes', 'firebase-tools@latest', '--', 'mcp'] },
-                'fs-a': { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/dirA'] },
-                'fs-b': { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/dirB'] },
-              },
-            })
-          : undefined,
+      read: (p) => {
+        if (p === flutterPluginCfg) return JSON.stringify({ mcpServers: { 'dart-mcp-server': { command: 'dart', args: ['mcp-server'] } } });
+        if (p === geminiCfg) {
+          return JSON.stringify({
+            mcpServers: {
+              'google-chrome-devtools': { command: '/opt/homebrew/bin/npx', args: ['--yes', 'chrome-devtools-mcp@latest'] },
+              'google-firebase': { command: 'npm', args: ['exec', '--yes', 'firebase-tools@latest', '--', 'mcp'] },
+              'flutter_dart-mcp-server': { disabled: true },
+              'fs-a': { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/dirA'] },
+              'fs-b': { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '/dirB'] },
+            },
+          });
+        }
+        return undefined;
+      },
     }),
   );
-  assert.deepEqual(Object.keys(r.servers).sort(), ['chrome-devtools', 'firebase', 'fs-a', 'fs-b']);
-  assert.deepEqual(Object.keys(r.nonClaude).sort(), ['fs-a', 'fs-b'], 'Claude plugin duplicates from Gemini are never re-passed to claude/run');
+  assert.deepEqual(Object.keys(r.servers).sort(), ['chrome-devtools', 'firebase', 'flutter_dart-mcp-server', 'fs-a', 'fs-b']);
+  assert.equal(r.servers['flutter_dart-mcp-server'].disabled, true, 'stub disabled override in mcp_config.json disables plugin server');
+  assert.deepEqual(r.aliases, { 'chrome-devtools': ['google-chrome-devtools'], firebase: ['google-firebase'] });
+  assert.deepEqual(Object.keys(r.nonClaude).sort(), ['fs-a', 'fs-b'], 'Claude plugin duplicates and disabled plugin servers are not passed to claude/run');
   assert.equal(serverFingerprint({ command: 'npx', args: ['-y', 'chrome-devtools-mcp@0.23.0'] }), 'pkg:chrome-devtools-mcp');
   assert.equal(serverFingerprint({ command: 'npm', args: ['exec', '--yes', 'firebase-tools@latest', '--', 'mcp'] }), 'pkg:firebase-tools mcp');
   assert.ok(r.notes.some((n) => n.includes('skipped "google-chrome-devtools" (duplicate of "chrome-devtools")')));

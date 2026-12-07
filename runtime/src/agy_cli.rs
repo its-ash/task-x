@@ -69,6 +69,9 @@ pub struct Params {
     /// Task-x tool names disabled in the Tools chip for this window.
     #[serde(default)]
     pub disabled_tools: Vec<String>,
+    /// MCP server names turned off in `task-x.mcp.disabled` (synced to Antigravity's `mcp_config.json`).
+    #[serde(default)]
+    pub disabled_mcp: Vec<String>,
     /// Chrome mode: drive the user's Chrome via the task-x `browser` MCP tool.
     #[serde(default)]
     pub chrome: bool,
@@ -112,6 +115,13 @@ pub fn validate(p: &Params) -> Result<(), String> {
             .any(|n| n.is_empty() || n.len() > 64 || !n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
     {
         return Err("disabledTools: names must be 1-64 letters, digits, '.', '_', or '-'".into());
+    }
+    if p.disabled_mcp.len() > 200
+        || p.disabled_mcp
+            .iter()
+            .any(|n| n.is_empty() || n.len() > 64 || !n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
+    {
+        return Err("disabledMcp: names must be 1-64 letters, digits, '.', '_', or '-'".into());
     }
     crate::provider::types::image_parts(&p.images)?;
     Ok(())
@@ -704,7 +714,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
             prompt.push_str(&format!("\n- {}", path.display()));
         }
     }
-    crate::cli_common::ensure_agy_mcp(p.use_task_tools);
+    crate::cli_common::sync_agy_mcp(p.use_task_tools, &p.disabled_mcp, p.chrome);
     let bridge = crate::claude_cli::spawn_bridge(&host, &root, &p.task_id, cancel.clone(), !p.chrome, p.chrome).await.ok();
     let mut cmd = Command::new(&p.cli_path);
     cmd.args(&cli_args)
@@ -735,7 +745,8 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         cmd.env(crate::mcp_server::DISABLED_TOOLS_ENV, p.disabled_tools.join(","));
     }
     let mut child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
-    let _tree_guard = crate::tools::exec::ProcessTreeGuard(child.id());
+    let pid = child.id();
+    let _tree_guard = crate::tools::exec::ProcessTreeGuard(pid);
     let mut stdin = child.stdin.take();
     if !write_user(&mut stdin, &prompt).await {
         if let Some(b) = bridge {
@@ -773,6 +784,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     loop {
         tokio::select! {
             _ = cancel.cancelled() => {
+                if let Some(pid) = pid {
+                    crate::tools::exec::kill_pid_tree(pid);
+                }
                 let _ = child.kill().await;
                 cancelled = true;
                 break;
@@ -782,6 +796,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
                     closed_at = None;
                     stopped_after_end = true;
                     (host.emit)(&p.task_id, json!({ "type": "warning", "message": "Antigravity did not exit after the task ended; task-x stopped it." }));
+                    if let Some(pid) = pid {
+                        crate::tools::exec::kill_pid_tree(pid);
+                    }
                     let _ = child.start_kill();
                 }
                 for ev in mapper.poll_subagents_async().await {
@@ -841,6 +858,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     drop(stdin);
     drop(inbox);
     let status = child.wait().await.ok();
+    if let Some(pid) = pid {
+        crate::tools::exec::kill_pid_tree(pid);
+    }
     if let Some(b) = bridge {
         b.wakeups.cancel_all();
         b.task.abort();
@@ -921,6 +941,9 @@ async fn query(cli: &Path, args: &[&str], cwd: Option<&Path>) -> Result<String, 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    if let Some(h) = crate::cli_common::agy_toolless_home() {
+        cmd.env("HOME", h);
+    }
     #[cfg(unix)]
     cmd.process_group(0);
     if let Some(d) = cwd {

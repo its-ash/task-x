@@ -1488,6 +1488,16 @@ impl Server {
     async fn configure_mcp(&self, p: Value) -> Result<Value, RpcError> {
         let p: McpParams = params(p)?;
         let (servers, imported) = self.mcp_servers(&p)?;
+        // Keep Antigravity's mcp_config.json disabled flags in sync when an existing config is present.
+        if home_dir().is_some_and(|h| h.join(".gemini").join("config").join("mcp_config.json").is_file()) {
+            let mut off: Vec<String> = p.disabled.clone();
+            for (name, cfg) in &servers {
+                if cfg.disabled && !off.contains(name) {
+                    off.push(name.clone());
+                }
+            }
+            crate::cli_common::sync_agy_mcp(true, &off, false);
+        }
         let mut m = self.mcp.write().await;
         m.configure_with(servers, self.root(), p.lazy).await;
         let mut status = m.status();

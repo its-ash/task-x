@@ -58,19 +58,42 @@ export function mcpOrigins(ctx: vscode.ExtensionContext): Record<string, string>
   return { ...Object.fromEntries(Object.keys(extensionServers).map((n) => [n, 'VS Code extensions'])), ...importedMcp(ctx).origins, ...Object.fromEntries(own.map((n) => [n, 'task-x settings'])) };
 }
 
+function expandDisabledAliases(off: readonly string[], aliases: Record<string, string[]>): string[] {
+  const expanded = new Set<string>(off);
+  for (const [canonical, list] of Object.entries(aliases)) {
+    if (expanded.has(canonical) || list.some((a) => expanded.has(a))) {
+      expanded.add(canonical);
+      for (const a of list) expanded.add(a);
+    }
+  }
+  return [...expanded];
+}
+
 /**
- * Names for Claude Code to block: each server the user turned off, and for a plugin's server also the
- * name Claude Code gives it (`plugin_<plugin>_<server>`, so its tools are `mcp__plugin_…__<tool>`).
+ * Names for Claude Code to block: each server the user turned off, its deduplicated aliases, and for
+ * a plugin's server also the name Claude Code gives it (`plugin_<plugin>_<server>`).
  */
 export function claudeDisabledMcp(ctx: vscode.ExtensionContext): string[] {
   const off = disabledMcp();
   if (!off.length) return [];
-  const origins = importedMcp(ctx).origins;
-  const names = off.flatMap((n) => {
+  const { origins, aliases } = importedMcp(ctx);
+  const expanded = expandDisabledAliases(off, aliases);
+  const names = expanded.flatMap((n) => {
     const plugin = /^Plugin ([\w.-]+)$/.exec(origins[n] ?? '')?.[1];
     return plugin ? [n, `plugin_${plugin}_${n}`] : [n];
   });
   return [...new Set(names)].filter((n) => /^[\w.-]{1,64}$/.test(n));
+}
+
+/**
+ * Names for Antigravity (`agy`) to disable in `~/.gemini/config/mcp_config.json`, expanding
+ * deduplicated vendor aliases (`firebase` -> `google-firebase`, `chrome-devtools` -> `google-chrome-devtools`).
+ */
+export function agyDisabledMcp(ctx: vscode.ExtensionContext): string[] {
+  const off = disabledMcp();
+  if (!off.length) return [];
+  const { aliases } = importedMcp(ctx);
+  return expandDisabledAliases(off, aliases).filter((n) => /^[\w.-]{1,64}$/.test(n));
 }
 
 /** Servers to add to a Claude Code run: Claude Code loads its own, so only the Copilot ones and `task-x.mcpServers`. */

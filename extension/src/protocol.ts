@@ -349,6 +349,8 @@ export interface AgyRunParams {
   useTaskTools?: boolean;
   /** Task-x tool names disabled in the Tools chip for this window. */
   disabledTools?: string[];
+  /** MCP server names turned off in `task-x.mcp.disabled` (synced to Antigravity's `mcp_config.json`). */
+  disabledMcp?: string[];
   /** Chrome mode: drive the user's Chrome through the task-x `browser` MCP tool. */
   chrome?: boolean;
   /** Images attached to the prompt; saved to a temp folder exposed via `--add-dir`. */

@@ -1,6 +1,6 @@
 // Reads MCP servers that Claude (Claude Code, Claude Desktop) and Copilot (VS Code, Copilot CLI)
 // already have configured, so task-x models can use them too. No `vscode` import: plain Node tests it.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** A server in the runtime's `mcp/configure` shape (the same keys Claude and VS Code use). */
@@ -43,6 +43,7 @@ export interface ImportOptions {
   sources: readonly ImportSource[];
   env: Record<string, string | undefined>;
   read?: (path: string) => string | undefined;
+  listDir?: (path: string) => string[];
   /** Servers of installed Claude Code plugins (`claude plugin list --json`), by plugin id. */
   pluginServers?: { plugin: string; servers: unknown }[];
 }
@@ -54,6 +55,8 @@ export interface Imported {
   nonClaude: Record<string, McpServer>;
   /** Where each server came from, such as "Claude Code" or "VS Code workspace". */
   origins: Record<string, string>;
+  /** Deduplicated vendor alias names per canonical server name (e.g. `firebase -> ["google-firebase"]`). */
+  aliases: Record<string, string[]>;
   /** One line per file read and per server skipped. */
   notes: string[];
 }
@@ -162,6 +165,14 @@ const readText = (p: string): string | undefined => {
   }
 };
 
+const readDir = (p: string): string[] => {
+  try {
+    return readdirSync(p).sort();
+  } catch {
+    return [];
+  }
+};
+
 const PKG_RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
 const SUB_RUNNERS: Record<string, Set<string>> = {
   npm: new Set(['exec', 'dlx']),
@@ -224,17 +235,31 @@ export function serverFingerprint(s: McpServer): string | undefined {
 /** Reads every enabled source. Missing files are skipped quietly; broken ones are noted. */
 export function importServers(o: ImportOptions): Imported {
   const read = o.read ?? readText;
+  const listDir = o.listDir ?? (o.read ? () => [] : readDir);
   const servers: Record<string, McpServer> = {};
   const nonClaude: Record<string, McpServer> = {};
   const origins: Record<string, string> = {};
+  const aliases: Record<string, string[]> = {};
   const byFingerprint = new Map<string, string>();
   const notes: string[] = [];
+  const addAlias = (canonical: string, alias: string) => {
+    if (canonical === alias) return;
+    const list = (aliases[canonical] ??= []);
+    if (!list.includes(alias)) list.push(alias);
+  };
   const take = (label: string, source: ImportSource, map: unknown) => {
     const entries = Object.entries(obj(map) ?? {});
     let n = 0;
     for (const [name, raw] of entries) {
       if (!NAME.test(name) || name === 'task-x') {
         notes.push(`${label}: skipped "${name}" (name must be 1-64 letters, digits, ".", "_", or "-", and not "task-x")`);
+        continue;
+      }
+      // Antigravity writes `{ "disabled": true }` with no command/url when disabling a plugin MCP server.
+      const rawObj = obj(raw);
+      if (rawObj && rawObj.disabled === true && !rawObj.command && !rawObj.url && !rawObj.serverUrl && name in servers) {
+        servers[name] = { ...servers[name], disabled: true };
+        delete nonClaude[name];
         continue;
       }
       const s = normalize(raw, o);
@@ -248,9 +273,14 @@ export function importServers(o: ImportOptions): Imported {
         if (existing && existing !== name) {
           if (!servers[existing]?.disabled || s.disabled) {
             if (source === 'claude') delete nonClaude[existing];
+            addAlias(existing, name);
             notes.push(`${label}: skipped "${name}" (duplicate of "${existing}")`);
             continue;
           }
+          const prevAliases = aliases[existing] ?? [];
+          delete aliases[existing];
+          addAlias(name, existing);
+          for (const a of prevAliases) addAlias(name, a);
           delete servers[existing];
           delete nonClaude[existing];
           delete origins[existing];
@@ -275,6 +305,19 @@ export function importServers(o: ImportOptions): Imported {
   };
   // Plugin servers come first, so the user's own files override them by name. Claude Code loads them itself.
   if (o.sources.includes('claude')) for (const p of o.pluginServers ?? []) take(`Plugin ${p.plugin}`, 'claude', p.servers);
+  if (o.sources.includes('gemini')) {
+    const geminiPlugins = join(o.home, '.gemini', 'config', 'plugins');
+    for (const dirName of listDir(geminiPlugins)) {
+      if (!NAME.test(dirName)) continue;
+      const text = read(join(geminiPlugins, dirName, 'mcp_config.json'));
+      if (text === undefined) continue;
+      const json = parse(text);
+      const rawMap = obj(json?.mcpServers);
+      if (!rawMap) continue;
+      const prefixed = Object.fromEntries(Object.entries(rawMap).map(([k, v]) => [`${dirName}_${k}`, v]));
+      take(`Antigravity plugin ${dirName}`, 'gemini', prefixed);
+    }
+  }
   for (const f of configFiles(o)) {
     const text = f.path === SETTING ? JSON.stringify({ servers: o.vscodeSettingServers }) : read(f.path);
     if (text === undefined) continue;
@@ -285,7 +328,7 @@ export function importServers(o: ImportOptions): Imported {
     }
     take(f.label, f.source, f.pick(json));
   }
-  return { servers, nonClaude, origins, notes };
+  return { servers, nonClaude, origins, aliases, notes };
 }
 
 /** A server in Claude Code's `mcpServers` format, for `claude/run`. Disabled servers are left out. */

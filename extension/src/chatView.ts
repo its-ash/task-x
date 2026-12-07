@@ -47,7 +47,7 @@ import { formatCost, limits, routes, runParams } from './runParams.js';
 import { exportHtml, manageApprovals, showActiveAgents, showTimeline } from './sessionTools.js';
 import { commitPaths, commitSubject } from './autoCommit.js';
 import { WorkspaceSync } from './workspace.js';
-import { claudeDisabledMcp, claudeMcpServers, disabledMcp, mcpOrigins, setMcpDisabled } from './mcpSources.js';
+import { agyDisabledMcp, claudeDisabledMcp, claudeMcpServers, disabledMcp, mcpOrigins, setMcpDisabled } from './mcpSources.js';
 import { setResourceReader, withHashContext } from './hashContext.js';
 import { activeChatMode, chatModes, setAgent, setChatMode, withAgent, withChatMode } from './chatModes.js';
 import { elicit } from './mcpElicit.js';
@@ -1068,6 +1068,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return this.tabEngine(this.reviewTab() ?? this.chat);
   }
 
+  claudeDisabledMcpList(): string[] {
+    return claudeDisabledMcp(this.ctx);
+  }
+
+  agyDisabledMcpList(): string[] {
+    return agyDisabledMcp(this.ctx);
+  }
+
   /** CLI fallback for single-turn completions (`prompt/refine`, `provider/complete`) when no API-key provider is configured. */
   cliFallback(): CliFallback | undefined {
     const tab = this.reviewTab() ?? this.chat;
@@ -1303,7 +1311,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const cliPath = findAgy();
         if (!cliPath) throw new Error('Antigravity CLI not found');
         const model = planner.model === 'default' ? undefined : planner.model;
-        summary = await client.request<AgentSummary>('agy/run', { prompt, taskId: planId, cliPath, chatMode: 'plan', model, ...agyPermissions('plan') }, { signal });
+        const offMcp = this.agyDisabledMcpList();
+        summary = await client.request<AgentSummary>('agy/run', { prompt, taskId: planId, cliPath, chatMode: 'plan', model, useTaskTools: false, ...(offMcp.length ? { disabledMcp: offMcp } : {}), ...agyPermissions('plan') }, { signal });
       } else {
         if (!isProviderRef(planner.kind)) throw new Error(`unknown provider ${planner.kind}`);
         const provider = await providerConfigWith(this.ctx.secrets, planner.kind, planner.model);
@@ -3651,7 +3660,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private async postMcp(): Promise<void> {
     const origins = mcpOrigins(this.ctx);
     const off = new Set(disabledMcp());
-    let status: { name: string; running: boolean; onDemand?: boolean; tools: string[]; error?: string; authRequired?: boolean; signedIn?: boolean }[] = [];
+    let status: { name: string; disabled?: boolean; running: boolean; onDemand?: boolean; tools: string[]; error?: string; authRequired?: boolean; signedIn?: boolean }[] = [];
     try {
       status = (await (await this.getClient()).request<{ servers: typeof status }>('mcp/status')).servers;
     } catch (e) {
@@ -3662,7 +3671,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       type: 'mcp',
       servers: names.map((name) => {
         const s = status.find((x) => x.name === name);
-        return { name, origin: origins[name] ?? 'task-x', enabled: !off.has(name), running: !!s?.running, onDemand: !!s?.onDemand, tools: s?.tools.length ?? 0, error: s?.error ?? null, authRequired: !!s?.authRequired, signedIn: !!s?.signedIn };
+        return { name, origin: origins[name] ?? 'task-x', enabled: !off.has(name) && !s?.disabled, running: !!s?.running, onDemand: !!s?.onDemand, tools: s?.tools.length ?? 0, error: s?.error ?? null, authRequired: !!s?.authRequired, signedIn: !!s?.signedIn };
       }),
     });
   }
@@ -3925,6 +3934,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     );
     const model = this.tabModel();
     const offTools = (windowChoice().offTools ?? []).filter((t) => /^[\w.-]{1,64}$/.test(t));
+    const offMcp = this.agyDisabledMcpList();
     const params: AgyRunParams = {
       prompt,
       taskId,
@@ -3935,6 +3945,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       effort: effort(),
       useTaskTools,
       ...(offTools.length ? { disabledTools: offTools } : {}),
+      ...(offMcp.length ? { disabledMcp: offMcp } : {}),
       ...(chromeOn ? { chrome: true } : {}),
       images,
       ...perms,
