@@ -367,7 +367,7 @@ mod tests {
         assert_eq!(model_for("haiku", Anthropic).as_deref(), Some("claude-haiku-5-5"));
         assert_eq!(model_for("haiku", Ollama), None, "a Claude alias means nothing to Ollama");
         assert_eq!(model_for("qwen3:8b", Ollama).as_deref(), Some("qwen3:8b"));
-        let base = crate::provider::ProviderConfig { kind: Ollama, model: "llama3".into(), base_url: None, api_key: None, timeout_ms: None };
+        let base = crate::provider::ProviderConfig { kind: Ollama, model: "llama3".into(), base_url: None, api_key: None, timeout_ms: None, context_window: None };
         let a = parse("---\nmodel: qwen3:8b\n---\nx", "a", "mem").unwrap();
         assert_eq!(provider_for(&base, Some(&a)).model, "qwen3:8b");
         let b = parse("---\nmodel: opus\n---\nx", "b", "mem").unwrap();

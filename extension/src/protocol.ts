@@ -40,6 +40,7 @@ export interface ProviderConfig {
   baseUrl?: string;
   apiKey?: string;
   timeoutMs?: number;
+  contextWindow?: number;
 }
 
 export type ContentPart =

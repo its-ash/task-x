@@ -296,7 +296,7 @@ These fields are additive, so the protocol version is unchanged.
 
 ### Context compression
 
-`limits.contextWindowTokens` sets the model's window. Without it the runtime asks the provider for the model's window and caches the answer for 5 minutes: Ollama from `/api/show` (`model_info.*.context_length`), Anthropic from `/v1/models` (`max_input_tokens`), OpenAI-compatible endpoints from `/v1/models` (`context_length`, `context_window`, or `max_token_size`). When the endpoint does not report one, it falls back to the built-in estimate for the model (Anthropic: 1M for Claude 4.6 and later, otherwise 200K; OpenAI: 1M for gpt-4.1, 272K for gpt-5, otherwise 128K; Ollama and OpenAI-compatible: 32768). `ChatRequest.contextWindow` passes the window to APIs that take one (Ollama `num_ctx`).
+`limits.contextWindowTokens` sets the model's window. Without it, `provider.contextWindow` applies when set; otherwise the runtime asks the provider for the model's window and caches the answer for 5 minutes: Ollama from `/api/show` (`model_info.*.context_length`), Anthropic from `/v1/models` (`max_input_tokens`), OpenAI-compatible endpoints from `/v1/models` (`context_length`, `context_window`, or `max_token_size`). When the endpoint does not report one, it falls back to the built-in estimate for the model (Anthropic: 1M for Claude 4.6 and later, otherwise 200K; OpenAI: 1M for gpt-4.1, 272K for gpt-5, otherwise 128K; Ollama and OpenAI-compatible: 32768). `ChatRequest.contextWindow` (falling back to `provider.contextWindow`) passes the window to APIs that take one (Ollama `num_ctx`).
 
 `limits.effort` (`"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`; unset is each model's default) sets the reasoning effort of every model call in the task (`ChatRequest.effort`). Each provider sends it only to models that take it: Anthropic as `output_config.effort` (Claude 4.6 and later, and Opus 4.5; a level the model lacks is lowered, `xhigh` to `high` on the 4.6 models, anything above `high` on Opus 4.5), OpenAI-compatible endpoints as `reasoning_effort` for `gpt-5*` and `o<digit>*` models, and Ollama as `think` for `gpt-oss`. The two upper levels become `high` where the API has only three. Other models ignore it.
 
@@ -429,6 +429,7 @@ See [Lifecycle](#lifecycle).
 | `baseUrl`   | string | optional, except for `openaiCompatible`. Must be `http` or `https` and contain no credentials |
 | `apiKey`    | string | required for `anthropic`, `openai`, and `openaiCompatible`; optional for `ollama`. Never logged. Rejected over plain `http` unless the host is loopback |
 | `timeoutMs` | number | default 120000, clamped to 1000–600000. Applies to the wait for headers and to each idle gap in a stream |
+| `contextWindow` | number | optional, 512–10000000. Context window size in tokens (used for Ollama `num_ctx` and context sizing instead of querying the model API) |
 
 Unknown fields are rejected.
 

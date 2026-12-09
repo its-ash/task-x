@@ -3539,6 +3539,7 @@ mod tests {
                 base_url: Some(base.into()),
                 api_key: Some("k".into()),
                 timeout_ms: Some(5_000),
+                context_window: None,
             },
             chat_mode: mode,
             policy: PolicyConfig { mode: policy, ..Default::default() },
@@ -4429,6 +4430,7 @@ mod tests {
             base_url: Some(format!("http://{dead}/v1")),
             api_key: Some("k".into()),
             timeout_ms: Some(5_000),
+            context_window: None,
         };
         p.fallbacks = vec![params(&base, ChatMode::Ask, Mode::ReadOnly).provider];
         p.task_id = Some("t-big".into());
@@ -5032,6 +5034,7 @@ mod tests {
             base_url: Some(helper.0),
             api_key: Some("k".into()),
             timeout_ms: Some(5_000),
+            context_window: None,
         });
         let r = run(host(&root, ApprovalDecision::Allow, Arc::default()), p, CancellationToken::new()).await.unwrap();
         assert_eq!(r.status, Status::Completed, "{:?}", r.error);

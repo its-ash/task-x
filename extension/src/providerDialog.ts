@@ -6,6 +6,7 @@ import {
   type ProviderRef,
   activeRef,
   baseUrlFor,
+  contextWindowFor,
   getApiKey,
   hasApiKey,
   isProviderKind,
@@ -58,8 +59,11 @@ function parseDraft(raw: unknown): Target | undefined {
     baseUrl: str(d.baseUrl).replace(/\/+$/, ''),
     model: str(d.model),
     apiKey: str(d.apiKey),
+    contextWindow: str(d.contextWindow),
   };
 }
+
+const parseCtx = (s?: string): number | undefined => (s && /^\d+$/.test(s) ? Number(s) : undefined);
 
 /** A model row for the webview: the context size is formatted here, so the page has no number logic. */
 const row = (m: ModelInfo) => ({ id: m.id, ctx: formatTokens(m.contextWindow), caps: m.capabilities, details: m.details ?? '' });
@@ -113,13 +117,14 @@ export class ProviderDialog {
             defaultBaseUrl: DEFAULT_BASE_URLS[kind],
             requiresKey: requiresApiKey(kind),
             baseUrl: baseUrlFor(ref),
+            contextWindow: contextWindowFor(ref) ? String(contextWindowFor(ref)) : '',
             model: modelFor(ref),
             hasKey: await hasApiKey(this.ctx.secrets, ref),
             active: ref === active,
           };
         }),
     );
-    kinds.push({ ref: NEW, label: 'New endpoint', named: true, local: false, defaultBaseUrl: '', requiresKey: true, baseUrl: '', model: '', hasKey: false, active: false });
+    kinds.push({ ref: NEW, label: 'New endpoint', named: true, local: false, defaultBaseUrl: '', requiresKey: true, baseUrl: '', contextWindow: '', model: '', hasKey: false, active: false });
     this.post({ type: 'init', kinds, selected: kinds.some((k) => k.ref === selected) ? selected : kinds[0].ref });
     void this.detectOllama();
   }
@@ -177,7 +182,8 @@ export class ProviderDialog {
 
   private async providerConfig(d: Target): Promise<ProviderConfig> {
     const apiKey = d.apiKey || (d.ref ? await getApiKey(this.ctx.secrets, d.ref) : undefined);
-    return { kind: d.kind, model: d.model || PROBE_MODEL, baseUrl: d.baseUrl || undefined, apiKey, timeoutMs: settings().timeoutMs };
+    const contextWindow = parseCtx(d.contextWindow);
+    return { kind: d.kind, model: d.model || PROBE_MODEL, baseUrl: d.baseUrl || undefined, apiKey, timeoutMs: settings().timeoutMs, ...(contextWindow ? { contextWindow } : {}) };
   }
 
   private async fetchModels(d: Target): Promise<void> {
@@ -196,7 +202,7 @@ export class ProviderDialog {
   }
 
   private async save(d: Target): Promise<void> {
-    const ref = await saveProvider(d.ref, d.kind, d.baseUrl, d.model, d.named ? d.name : undefined);
+    const ref = await saveProvider(d.ref, d.kind, d.baseUrl, d.model, d.named ? d.name : undefined, parseCtx(d.contextWindow));
     if (d.apiKey) await storeApiKey(this.ctx.secrets, ref, d.apiKey);
     vscode.window.showInformationMessage(`task-x now uses ${refLabel(ref)} · ${d.model}.`);
     this.panel.dispose();
@@ -331,6 +337,12 @@ export class ProviderDialog {
           <input id="apiKey" type="password" autocomplete="off" spellcheck="false" aria-describedby="apiKeyHint apiKeyErr">
           <div class="err" id="apiKeyErr" role="alert"></div>
         </div>
+        <div class="field" id="contextWindowRow" hidden>
+          <label class="title" for="contextWindow">Context size (tokens)</label>
+          <p class="desc" id="contextWindowHint">Override Ollama's context window (num_ctx). Leave empty to use the model's reported size (default 32768).</p>
+          <input id="contextWindow" type="number" min="512" max="10000000" step="1024" placeholder="Auto (e.g. 32768)" autocomplete="off" aria-describedby="contextWindowHint contextWindowErr">
+          <div class="err" id="contextWindowErr" role="alert"></div>
+        </div>
       </div>
       <section aria-labelledby="modelsTitle">
         <div class="models-head">
@@ -367,7 +379,7 @@ export class ProviderDialog {
   const $ = (id) => document.getElementById(id);
   const NEW = 'new';
   const CAPS = { tools: ['tools', 'Tools'], vision: ['eye', 'Vision'], thinking: ['lightbulb', 'Thinking'], embedding: ['symbol-array', 'Embedding'] };
-  const f = { name: $('name'), baseUrl: $('baseUrl'), apiKey: $('apiKey'), model: $('model') };
+  const f = { name: $('name'), baseUrl: $('baseUrl'), apiKey: $('apiKey'), contextWindow: $('contextWindow'), model: $('model') };
   const buttons = ['fetch', 'test', 'cancel', 'save', 'remove'].map($);
   const providers = $('providers'), list = $('modelList'), filter = $('filter');
   let kinds = [], kind = null, models = [];
@@ -376,7 +388,7 @@ export class ProviderDialog {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const icon = (name) => { const i = el('span', 'codicon codicon-' + name); i.setAttribute('aria-hidden', 'true'); return i; };
   const meta = () => kinds.find((k) => k.ref === kind);
-  const draft = () => ({ ref: kind, name: f.name.value, baseUrl: f.baseUrl.value, apiKey: f.apiKey.value, model: f.model.value });
+  const draft = () => ({ ref: kind, name: f.name.value, baseUrl: f.baseUrl.value, apiKey: f.apiKey.value, contextWindow: f.contextWindow.value, model: f.model.value });
   const setResult = (ok, msg, running) => {
     const r = $('result');
     r.replaceChildren();
@@ -464,8 +476,8 @@ export class ProviderDialog {
     if (kind) drafts[kind] = draft();
     kind = k;
     const m = meta();
-    const d = drafts[k] || { name: m.named && k !== NEW ? m.label : '', baseUrl: m.baseUrl, apiKey: '', model: m.model };
-    f.name.value = d.name; f.baseUrl.value = d.baseUrl; f.apiKey.value = d.apiKey; f.model.value = d.model;
+    const d = drafts[k] || { name: m.named && k !== NEW ? m.label : '', baseUrl: m.baseUrl, apiKey: '', contextWindow: m.contextWindow || '', model: m.model };
+    f.name.value = d.name; f.baseUrl.value = d.baseUrl; f.apiKey.value = d.apiKey; f.contextWindow.value = d.contextWindow || ''; f.model.value = d.model;
     $('paneIcon').className = 'codicon codicon-' + iconFor(m);
     $('paneTitle').textContent = k === NEW ? 'New OpenAI-compatible endpoint' : m.label;
     $('inUse').hidden = !m.active;
@@ -473,6 +485,7 @@ export class ProviderDialog {
       : m.local ? 'Models on this machine. task-x finds the installed models through the Ollama server, or through the ollama command when the server is not running.'
       : 'API keys go to the OS keychain through VS Code SecretStorage, never to your settings.';
     $('nameRow').hidden = !m.named;
+    $('contextWindowRow').hidden = !m.local;
     $('remove').hidden = !m.named || k === NEW;
     const needsUrl = !m.defaultBaseUrl;
     $('baseUrlLabel').className = needsUrl ? 'title req' : 'title';

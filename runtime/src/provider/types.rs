@@ -6,6 +6,8 @@ use std::time::Duration;
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 pub const MIN_TIMEOUT_MS: u64 = 1_000;
 pub const MAX_TIMEOUT_MS: u64 = 600_000;
+pub const MIN_CONTEXT_WINDOW: u32 = 512;
+pub const MAX_CONTEXT_WINDOW: u32 = 10_000_000;
 pub const DEFAULT_MAX_TOKENS: u32 = 4_096;
 const MAX_MODEL_LEN: usize = 256;
 /// Images one prompt may carry, and the base64 size of each (about 5 MB of image data).
@@ -85,6 +87,9 @@ pub struct ProviderConfig {
     pub api_key: Option<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// Context window override in tokens (used for Ollama `num_ctx` and context sizing).
+    #[serde(default)]
+    pub context_window: Option<u32>,
 }
 
 impl fmt::Debug for ProviderConfig {
@@ -95,6 +100,7 @@ impl fmt::Debug for ProviderConfig {
             .field("base_url", &self.base_url)
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("timeout_ms", &self.timeout_ms)
+            .field("context_window", &self.context_window)
             .finish()
     }
 }
@@ -107,6 +113,7 @@ pub struct ResolvedConfig {
     pub base_url: url::Url,
     pub api_key: Option<String>,
     pub timeout: Duration,
+    pub context_window: Option<u32>,
 }
 
 impl ProviderConfig {
@@ -141,8 +148,20 @@ impl ProviderConfig {
         } else if self.kind.requires_api_key() {
             return Err(ProviderError::new(ErrorKind::Auth, "an API key is required for this provider"));
         }
+        if let Some(n) = self.context_window {
+            if !(MIN_CONTEXT_WINDOW..=MAX_CONTEXT_WINDOW).contains(&n) {
+                return Err(invalid(&format!("contextWindow must be between {MIN_CONTEXT_WINDOW} and {MAX_CONTEXT_WINDOW}")));
+            }
+        }
         let ms = self.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
-        Ok(ResolvedConfig { kind: self.kind, model: model.to_owned(), base_url, api_key, timeout: Duration::from_millis(ms) })
+        Ok(ResolvedConfig {
+            kind: self.kind,
+            model: model.to_owned(),
+            base_url,
+            api_key,
+            timeout: Duration::from_millis(ms),
+            context_window: self.context_window,
+        })
     }
 }
 

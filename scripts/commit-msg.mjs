@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 
-const BASE = process.env.COMMIT_LLM_URL ?? 'http://127.0.0.1:9694/v1';
+const BASE = process.env.COMMIT_LLM_URL ?? 'http://127.0.0.1:11434/v1';
 const MODEL = process.env.COMMIT_MODEL ?? '';
 const MAX_DIFF = 60_000;
 const TIMEOUT_MS = 120_000;
@@ -29,7 +29,8 @@ const clean = (s) =>
 try {
   const diff = execFileSync('git', ['diff', '--cached', '--stat', '--patch'], { encoding: 'utf8', maxBuffer: 1 << 28 });
   if (!diff.trim()) throw new Error('no staged changes');
-  const model = MODEL || (await req('/models')).data?.[0]?.id;
+  const models = MODEL ? [] : (await req('/models')).data ?? [];
+  const model = MODEL || models.find((m) => m.id?.endsWith(':cloud'))?.id || models[0]?.id;
   if (!model) throw new Error(`no model available at ${BASE}`);
   const res = await req('/chat/completions', {
     model,

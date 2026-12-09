@@ -38,6 +38,7 @@ Options:
   --provider <anthropic|openai|openaiCompatible|ollama>   Model provider (env TASK_X_PROVIDER)
   --model <id>              Model id (env TASK_X_MODEL)
   --base-url <url>          Endpoint for openaiCompatible or a non-default host (env TASK_X_BASE_URL)
+  --context-window <tokens> Context window size in tokens, e.g. Ollama num_ctx (env TASK_X_CONTEXT_WINDOW)
   --api-key-env <NAME>      Environment variable that holds the API key
   --mode <ask|plan|agent|team>   Chat mode (default agent)
   --edit <safe|auto|ask>    What runs without asking (default safe)
@@ -63,6 +64,7 @@ pub struct Options {
     pub provider: Option<String>,
     pub model: Option<String>,
     pub base_url: Option<String>,
+    pub context_window: Option<u32>,
     pub api_key_env: Option<String>,
     pub mode: ChatMode,
     pub edit: EditMode,
@@ -94,6 +96,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         provider: None,
         model: None,
         base_url: None,
+        context_window: None,
         api_key_env: None,
         mode: ChatMode::Agent,
         edit: EditMode::Safe,
@@ -118,6 +121,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--provider" => o.provider = Some(value(a)?),
             "--model" => o.model = Some(value(a)?),
             "--base-url" => o.base_url = Some(value(a)?),
+            "--context-window" => o.context_window = Some(value(a)?.parse().map_err(|_| "--context-window needs a number")?),
             "--api-key-env" => o.api_key_env = Some(value(a)?),
             "--mode" => {
                 let v = value(a)?;
@@ -186,7 +190,21 @@ pub fn provider(o: &Options, env: &dyn Fn(&str) -> Option<String>) -> Result<Pro
     if model.is_empty() {
         return Err("give a model with --model (or TASK_X_MODEL)".into());
     }
-    let cfg = ProviderConfig { kind, model, base_url: o.base_url.clone().or_else(|| env("TASK_X_BASE_URL")), api_key: env(&key_var), timeout_ms: None };
+    let context_window = match o.context_window {
+        Some(n) => Some(n),
+        None => match env("TASK_X_CONTEXT_WINDOW").filter(|s| !s.trim().is_empty()) {
+            Some(s) => Some(s.trim().parse().map_err(|_| "TASK_X_CONTEXT_WINDOW needs a number")?),
+            None => None,
+        },
+    };
+    let cfg = ProviderConfig {
+        kind,
+        model,
+        base_url: o.base_url.clone().or_else(|| env("TASK_X_BASE_URL")),
+        api_key: env(&key_var),
+        timeout_ms: None,
+        context_window,
+    };
     cfg.resolve().map_err(|e| format!("{}{}", e.message, if kind.requires_api_key() { format!(" (set {key_var})") } else { String::new() }))?;
     // The key the agent runs on stays out of the commands and MCP servers it starts.
     if cfg.api_key.is_some() {
@@ -1249,6 +1267,10 @@ mod tests {
         assert_eq!((a.kind, a.model.as_str()), (ProviderKind::Anthropic, "claude-sonnet-5-5"));
         let l = provider(&o, &env(&[])).unwrap();
         assert_eq!(l.kind, ProviderKind::Ollama, "no key: a local model");
+        let with_ctx = parse_args(&args("chat --provider ollama --context-window 65536")).unwrap();
+        assert_eq!(provider(&with_ctx, &env(&[])).unwrap().context_window, Some(65_536));
+        assert_eq!(provider(&o, &env(&[("TASK_X_CONTEXT_WINDOW", "16384")])).unwrap().context_window, Some(16_384));
+        assert!(provider(&parse_args(&args("chat --provider ollama --context-window 100")).unwrap(), &env(&[])).is_err());
         let missing = parse_args(&args("chat --provider openai")).unwrap();
         assert!(provider(&missing, &env(&[])).unwrap_err().contains("OPENAI_API_KEY"));
         let custom = parse_args(&args("chat --provider openaiCompatible --model m --base-url http://127.0.0.1:9/v1 --api-key-env MY_KEY")).unwrap();

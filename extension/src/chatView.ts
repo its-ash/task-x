@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { EDIT_MODES, type EditMode, type ProviderRef, activeRef, editMode, effort, sandboxOn, setSandbox, useTaskXTools, windowChoice, hasApiKey, isProviderKind, isProviderRef, modelFor, nightModels, setEditMode, toolModels, providerConfig, providerConfigWith, providerRefs, refKind, refLabel, refNeedsKey, setWindowChoice, settings, SECTION } from './config.js';
+import { EDIT_MODES, type EditMode, type ProviderRef, activeRef, contextWindowFor, editMode, effort, sandboxOn, setSandbox, useTaskXTools, windowChoice, hasApiKey, isProviderKind, isProviderRef, modelFor, nightModels, setEditMode, toolModels, providerConfig, providerConfigWith, providerRefs, refKind, refLabel, refNeedsKey, setWindowChoice, settings, SECTION } from './config.js';
 import {
   type AgentEvent,
   type AgentEventParams,
@@ -1675,6 +1675,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private windowFor(kind: string, model: string | undefined): number | undefined {
     const set = limits().contextWindowTokens;
     if (set || !model || !isProviderRef(kind)) return set;
+    const prov = contextWindowFor(kind);
+    if (prov) return prov;
     const listed = this.listed.get(kind)?.models.find((m) => m.id === model)?.contextWindow;
     if (listed) return listed;
     const key = `${kind}:${model}`;

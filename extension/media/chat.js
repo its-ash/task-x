@@ -2731,7 +2731,7 @@
     tokChips.cached.c.hidden = !want.cached;
     tokChips.input.c.title = `${want.input.toLocaleString()} input tokens sent to the model in this chat.`;
     tokChips.output.c.title = `${tokBase.output.toLocaleString()} output tokens the model wrote in this chat${live ? `, plus about ${live.toLocaleString()} in the reply that streams now` : ''}.`;
-    tokChips.cached.c.title = `${want.cached.toLocaleString()} input tokens (${Math.round((want.cached / Math.max(1, want.input)) * 100)}%) came from the prompt cache.`;
+    tokChips.cached.c.title = `${want.cached.toLocaleString()} input tokens (${Math.min(100, Math.round((want.cached / Math.max(1, want.input)) * 100))}%) came from the prompt cache.`;
     tokChips.total.c.title = `${want.total.toLocaleString()} tokens in total.`;
     tokenBar.setAttribute('aria-label', `Tokens: ${fmtCount(want.input)} input, ${fmtCount(want.output)} output${want.cached ? `, ${fmtCount(want.cached)} cached` : ''}`);
     // Count up from the numbers on screen to the new ones.
@@ -3840,7 +3840,7 @@
         // The running total for the task, from the runtime: input and output tokens, never a price.
         const cached = m.cached ? ` (${fmtCount(m.cached)} cached)` : '';
         const note = el('div', 'usage-note', `↑${fmtCount(m.input)}${cached} ↓${fmtCount(m.output)} tokens`);
-        if (m.cached) note.title = `${Math.round((m.cached / Math.max(1, m.input)) * 100)}% of the prompt came from the provider's prompt cache, which costs less.`;
+        if (m.cached) note.title = `${Math.min(100, Math.round((m.cached / Math.max(1, m.input)) * 100))}% of the prompt came from the provider's prompt cache, which costs less.`;
         response().append(note);
         scroll();
         break;

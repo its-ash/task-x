@@ -292,7 +292,13 @@ impl Mapper {
                     self.conversation_id = Some(c.to_owned());
                 }
                 let u = &r["usage"];
-                let (in_tok, out_tok, cache_tok) = (u["input_tokens"].as_u64(), u["output_tokens"].as_u64(), u["cache_read_tokens"].as_u64());
+                let cache_tok = u["cache_read_tokens"].as_u64();
+                // Antigravity reports cached prompt tokens apart from `input_tokens`; all of them were sent.
+                let in_tok = ["input_tokens", "cache_read_tokens", "cache_creation_tokens"]
+                    .into_iter()
+                    .filter_map(|k| u[k].as_u64())
+                    .reduce(|a, b| a + b);
+                let out_tok = u["output_tokens"].as_u64();
                 add(&mut self.input_tokens, in_tok);
                 add(&mut self.output_tokens, out_tok);
                 add(&mut self.cached_tokens, cache_tok);
@@ -1123,11 +1129,12 @@ mod tests {
         assert_eq!(events[3]["output"], "2 lines");
         assert_eq!(events[5]["ok"], false);
         assert_eq!(events[5]["output"], "user denied permission");
-        assert_eq!(events[8]["usage"]["inputTokens"], 100);
+        assert_eq!(events[8]["usage"]["inputTokens"], 140);
+        assert_eq!(events[8]["usage"]["cachedTokens"], 40);
         assert!(events[9]["message"].as_str().unwrap().contains("Edit"));
         assert_eq!(m.conversation_id.as_deref(), Some("c1"));
         assert_eq!(m.model.as_deref(), Some("gemini-3.8-flash-low"));
-        assert_eq!((m.input_tokens, m.output_tokens, m.cached_tokens), (Some(100), Some(5), Some(40)));
+        assert_eq!((m.input_tokens, m.output_tokens, m.cached_tokens), (Some(140), Some(5), Some(40)));
         assert_eq!((m.results, m.tool_calls, m.turns), (1, 2, 1));
         // Transcript: two calls with results, then the reply.
         assert_eq!(m.transcript.len(), 5);

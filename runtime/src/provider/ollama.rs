@@ -54,7 +54,7 @@ fn messages(req: &ChatRequest) -> Vec<Value> {
 pub fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
     let mut options = json!({ "num_predict": req.max_tokens() });
     // Without num_ctx, Ollama uses its small default window and silently cuts long prompts.
-    if let Some(n) = req.context_window {
+    if let Some(n) = req.context_window.or(cfg.context_window) {
         options["num_ctx"] = json!(n);
     }
     if let Some(t) = req.temperature {
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn builds_chat_request_without_key_against_default_host() {
-        let cfg = ProviderConfig { kind: ProviderKind::Ollama, model: "qwen3".into(), base_url: None, api_key: None, timeout_ms: None }
+        let cfg = ProviderConfig { kind: ProviderKind::Ollama, model: "qwen3".into(), base_url: None, api_key: None, timeout_ms: None, context_window: None }
             .resolve()
             .unwrap();
         let req = ChatRequest {
@@ -249,6 +249,17 @@ mod tests {
         assert_eq!(b["messages"][3]["tool_name"], "f");
         assert!((b["options"]["temperature"].as_f64().unwrap() - 0.2).abs() < 1e-6);
         assert_eq!(b["options"]["num_ctx"], 32_768, "the window is asked for, not Ollama's small default");
+    }
+
+    #[test]
+    fn uses_provider_context_window_as_num_ctx_when_request_omits_it() {
+        let cfg = ProviderConfig { kind: ProviderKind::Ollama, model: "qwen3".into(), base_url: None, api_key: None, timeout_ms: None, context_window: Some(16_384) }
+            .resolve()
+            .unwrap();
+        let req = ChatRequest { messages: vec![Message { role: Role::User, content: vec![ContentPart::Text { text: "q".into() }] }], ..Default::default() };
+        assert_eq!(chat_request(&cfg, &req).body.unwrap()["options"]["num_ctx"], 16_384);
+        let req_override = ChatRequest { context_window: Some(65_536), ..req };
+        assert_eq!(chat_request(&cfg, &req_override).body.unwrap()["options"]["num_ctx"], 65_536);
     }
 
     #[test]

@@ -1073,6 +1073,13 @@
           "default": "",
           "description": "Override the Ollama base URL. Empty uses http://127.0.0.1:11434."
         },
+        "task-x.ollama.contextWindow": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 10000000,
+          "description": "Context window size in tokens for Ollama (num_ctx). 0 uses the model's reported context length (or 32768 when unavailable)."
+        },
         "task-x.requestTimeoutMs": {
           "type": "number",
           "default": 120000,

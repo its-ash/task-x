@@ -18,6 +18,7 @@ export interface CustomProvider {
   kind: ProviderKind;
   baseUrl: string;
   model: string;
+  contextWindow?: number;
 }
 
 /** A built-in provider kind, or `custom:<id>` for a named endpoint. */
@@ -36,7 +37,8 @@ export function customProviders(): CustomProvider[] {
     if (typeof c?.id !== 'string' || !/^[\w-]{1,40}$/.test(c.id) || seen.has(c.id) || !isProviderKind(c.kind)) continue;
     seen.add(c.id);
     const s = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-    out.push({ id: c.id, name: s(c.name).slice(0, MAX_NAME) || c.id, kind: c.kind, baseUrl: s(c.baseUrl), model: s(c.model) });
+    const cw = typeof c.contextWindow === 'number' && Number.isFinite(c.contextWindow) && c.contextWindow >= 512 && c.contextWindow <= 10_000_000 ? Math.floor(c.contextWindow) : undefined;
+    out.push({ id: c.id, name: s(c.name).slice(0, MAX_NAME) || c.id, kind: c.kind, baseUrl: s(c.baseUrl), model: s(c.model), ...(cw ? { contextWindow: cw } : {}) });
   }
   return out.slice(0, MAX_CUSTOM);
 }
@@ -59,6 +61,15 @@ export const refNeedsKey = (ref: ProviderRef) => requiresApiKey(refKind(ref));
 
 export function baseUrlFor(ref: ProviderRef): string {
   return isProviderKind(ref) ? cfg().get<string>(`${ref}.baseUrl`, '').trim() : (customOf(ref)?.baseUrl ?? '');
+}
+
+export function contextWindowFor(ref: ProviderRef): number | undefined {
+  if (isProviderKind(ref)) {
+    if (ref !== 'ollama') return undefined;
+    const v = cfg().get<number>('ollama.contextWindow', 0);
+    return Number.isFinite(v) && v >= 512 && v <= 10_000_000 ? Math.floor(v) : undefined;
+  }
+  return customOf(ref)?.contextWindow;
 }
 
 /** What this window picked: provider, model per provider, engine. Kept per window, not in global settings. */
@@ -135,15 +146,16 @@ async function updateCustom(fn: (list: CustomProvider[]) => CustomProvider[]): P
 }
 
 /** Saves a provider. `name` set on a built-in ref, or `ref` empty, adds a new named endpoint. Returns its ref. */
-export async function saveProvider(ref: ProviderRef | undefined, kind: ProviderKind, baseUrl: string, model: string, name?: string): Promise<ProviderRef> {
+export async function saveProvider(ref: ProviderRef | undefined, kind: ProviderKind, baseUrl: string, model: string, name?: string, contextWindow?: number): Promise<ProviderRef> {
   if (ref && isProviderKind(ref) && !name) {
     await cfg().update(`${ref}.baseUrl`, baseUrl, vscode.ConfigurationTarget.Global);
+    if (ref === 'ollama') await cfg().update('ollama.contextWindow', contextWindow ?? 0, vscode.ConfigurationTarget.Global);
     await setProvider(ref, model);
     return ref;
   }
   const existing = ref ? customOf(ref) : undefined;
   const id = existing?.id ?? randomBytes(4).toString('hex');
-  const entry: CustomProvider = { id, name: (name || existing?.name || refLabel(kind)).slice(0, MAX_NAME), kind, baseUrl, model };
+  const entry: CustomProvider = { id, name: (name || existing?.name || refLabel(kind)).slice(0, MAX_NAME), kind, baseUrl, model, ...(contextWindow ? { contextWindow } : {}) };
   await updateCustom((list) => (existing ? list.map((c) => (c.id === id ? entry : c)) : [...list, entry]));
   await setWindowChoice({ provider: CUSTOM + id, models: { ...choice.models, [CUSTOM + id]: model } });
   return CUSTOM + id;
@@ -217,7 +229,8 @@ export async function providerConfig(secrets: vscode.SecretStorage, ref: Provide
 /** A provider's endpoint and key with an explicit model (Night mode picks its own models). */
 export async function providerConfigWith(secrets: vscode.SecretStorage, ref: ProviderRef, model: string): Promise<ProviderConfig> {
   const apiKey = (await secrets.get(secretKey(ref))) || undefined;
-  return { kind: refKind(ref), model, baseUrl: baseUrlFor(ref) || undefined, apiKey, timeoutMs: settings().timeoutMs };
+  const contextWindow = contextWindowFor(ref);
+  return { kind: refKind(ref), model, baseUrl: baseUrlFor(ref) || undefined, apiKey, timeoutMs: settings().timeoutMs, ...(contextWindow ? { contextWindow } : {}) };
 }
 
 export async function setProvider(ref: ProviderRef, model: string): Promise<void> {

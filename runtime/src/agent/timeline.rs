@@ -213,7 +213,13 @@ impl Timeline {
             .iter()
             .filter(|p| std::fs::symlink_metadata(self.root.join(p)).is_ok_and(|m| m.is_file() && m.len() > MAX_FILE_BYTES))
             .collect();
-        self.git(&["add", "-A", "--", "."])?;
+        // `ls-files --others` emits nested git repositories with a trailing `/`. Exclude them so
+        // `git add` never warns on embedded repos or fails on one without a commit checked out.
+        let embedded: Vec<String> =
+            changed.iter().filter_map(|p| p.strip_suffix('/')).map(|p| format!(":(top,literal,exclude){p}")).collect();
+        let mut add_args = vec!["add", "-A", "--", "."];
+        add_args.extend(embedded.iter().map(String::as_str));
+        self.git(&add_args)?;
         for chunk in big.chunks(200) {
             let mut args = vec!["rm", "--cached", "-q", "--ignore-unmatch", "--"];
             args.extend(chunk.iter().map(|s| s.as_str()));
@@ -485,6 +491,46 @@ mod tests {
         fs::write(root.join("a.txt"), "again\n").unwrap();
         t.snapshot("task02", "Step 1").unwrap().unwrap();
         assert_eq!(t.tasks().unwrap()[0].task_id, "task02");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn embedded_git_repos_are_skipped_without_failing() {
+        let root = temp_repo(&[("a.txt", "a\n")]);
+        // Unborn embedded repo (no commits checked out) and committed embedded repo.
+        let unborn = root.join("fxmover");
+        let committed = root.join("fxhub");
+        fs::create_dir_all(&unborn).unwrap();
+        fs::create_dir_all(&committed).unwrap();
+        let git_ok = Command::new("git").args(["init", "-q"]).current_dir(&unborn).status().is_ok_and(|s| s.success());
+        if !git_ok {
+            fs::remove_dir_all(root).ok();
+            return;
+        }
+        assert!(Command::new("git").args(["init", "-q"]).current_dir(&committed).status().unwrap().success());
+        fs::write(committed.join("f.txt"), "hi\n").unwrap();
+        assert!(Command::new("git").args(["add", "f.txt"]).current_dir(&committed).status().unwrap().success());
+        assert!(
+            Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "init"])
+                .current_dir(&committed)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::write(unborn.join("u.txt"), "u\n").unwrap();
+
+        let t = Timeline::open(&root).unwrap();
+        let base = t.snapshot("t", "Before").unwrap().unwrap();
+        let tree = t.git(&["ls-tree", "-r", "--name-only", &base.id]).unwrap();
+        assert!(tree.contains("a.txt"), "{tree}");
+        assert!(!tree.contains("fxmover") && !tree.contains("fxhub"), "embedded repos must be skipped: {tree}");
+
+        fs::write(root.join("a.txt"), "b\n").unwrap();
+        t.snapshot("t", "Step 1").unwrap().unwrap();
+        t.restore("t", &base.id).unwrap();
+        assert_eq!(read(&root, "a.txt").as_deref(), Some("a\n"));
+        assert!(unborn.join("u.txt").exists() && committed.join("f.txt").exists());
         fs::remove_dir_all(root).ok();
     }
 

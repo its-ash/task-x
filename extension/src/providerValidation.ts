@@ -8,6 +8,8 @@ export interface Draft {
   /** Display name; required for a named endpoint. */
   name?: string;
   named?: boolean;
+  /** Optional context window override in tokens (string from input field). */
+  contextWindow?: string;
 }
 
 export type Errors = Partial<Record<keyof Draft, string>>;
@@ -34,6 +36,11 @@ export function validateDraft(d: Draft, storedKey: boolean, needModel: boolean):
   }
   if (/\s/.test(d.apiKey)) e.apiKey = 'The API key must not contain spaces.';
   else if (requiresApiKey(d.kind) && !d.apiKey && !storedKey) e.apiKey = 'An API key is required for this provider.';
+  if (d.contextWindow) {
+    const n = Number(d.contextWindow);
+    if (!/^\d+$/.test(d.contextWindow) || !Number.isSafeInteger(n) || n < 512 || n > 10_000_000)
+      e.contextWindow = 'Enter a whole number between 512 and 10000000, or leave empty for automatic.';
+  }
   if (needModel && !d.model) e.model = 'Enter or select a model.';
   else if (/[\u0000-\u001f]/.test(d.model) || d.model.length > 256) e.model = 'Enter a valid model id.';
   return e;

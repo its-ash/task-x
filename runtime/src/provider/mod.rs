@@ -321,6 +321,10 @@ async fn read_bounded(res: reqwest::Response, limit: usize) -> String {
 /// The window the provider reports for `p.model` (cached for 5 minutes), or the built-in estimate
 /// when the API does not say. Errors only for an invalid provider config.
 pub async fn context_window_dynamic(providers: &Providers, p: &ProviderConfig, cancel: &CancellationToken) -> Result<usize, ProviderError> {
+    if let Some(n) = p.context_window {
+        p.resolve()?;
+        return Ok(n as usize);
+    }
     const TTL: std::time::Duration = std::time::Duration::from_secs(300);
     let cache_key = format!("{:?}:{}:{:?}", p.kind, p.model, p.base_url);
     if let Some((window, at)) = providers.model_info_cache.read().await.get(&cache_key) {
@@ -363,6 +367,9 @@ pub fn output_tokens(p: &ProviderConfig) -> u32 {
 
 /// Legacy context window function (static fallback)
 pub fn context_window(p: &ProviderConfig) -> usize {
+    if let Some(n) = p.context_window.filter(|&n| n > 0) {
+        return n as usize;
+    }
     match p.kind {
         ProviderKind::Anthropic => anthropic::context_window(&p.model),
         ProviderKind::OpenAi => openai::context_window(&p.model),
@@ -385,7 +392,7 @@ mod output_tests {
 
     #[test]
     fn agent_turns_get_room_to_write() {
-        let p = |kind, model: &str| output_tokens(&ProviderConfig { kind, model: model.into(), base_url: None, api_key: None, timeout_ms: None });
+        let p = |kind, model: &str| output_tokens(&ProviderConfig { kind, model: model.into(), base_url: None, api_key: None, timeout_ms: None, context_window: None });
         assert_eq!(p(ProviderKind::Anthropic, "claude-opus-5-5"), 64_000);
         assert_eq!(p(ProviderKind::Anthropic, "claude-haiku-4-5"), 64_000);
         assert_eq!(p(ProviderKind::Anthropic, "claude-opus-4-1-20250805"), 32_000);
@@ -405,7 +412,7 @@ mod tests {
     use super::*;
 
     fn cfg(kind: ProviderKind, base: Option<&str>, key: Option<&str>) -> ProviderConfig {
-        ProviderConfig { kind, model: "m".into(), base_url: base.map(Into::into), api_key: key.map(Into::into), timeout_ms: Some(5) }
+        ProviderConfig { kind, model: "m".into(), base_url: base.map(Into::into), api_key: key.map(Into::into), timeout_ms: Some(5), context_window: None }
     }
 
     #[test]
@@ -493,6 +500,17 @@ mod tests {
         );
         assert_eq!(ollama::model_info("x", &json!({}), None), ModelInfo::new("x", None, &[]), "a failed /api/show leaves it unknown");
         assert_eq!(serde_json::to_value(&l).unwrap()["contextWindow"], 40_960);
+    }
+
+    #[tokio::test]
+    async fn provider_context_window_overrides_dynamic_lookup_and_validates() {
+        let mut p = cfg(ProviderKind::Ollama, Some("http://127.0.0.1:1"), None);
+        p.context_window = Some(65_536);
+        assert_eq!(context_window(&p), 65_536);
+        let dyn_w = context_window_dynamic(&Providers::new().unwrap(), &p, &CancellationToken::new()).await.unwrap();
+        assert_eq!(dyn_w, 65_536);
+        p.context_window = Some(100);
+        assert_eq!(p.resolve().err().unwrap().kind, ErrorKind::InvalidConfig);
     }
 
     #[test]

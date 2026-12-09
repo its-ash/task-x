@@ -67,7 +67,7 @@ mod tests {
     use super::*;
 
     fn p(kind: ProviderKind, model: &str) -> ProviderConfig {
-        ProviderConfig { kind, model: model.into(), base_url: None, api_key: None, timeout_ms: None }
+        ProviderConfig { kind, model: model.into(), base_url: None, api_key: None, timeout_ms: None, context_window: None }
     }
 
     #[test]

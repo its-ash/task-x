@@ -289,6 +289,7 @@ mod tests {
             base_url: None,
             api_key: Some("sk-test".into()),
             timeout_ms: None,
+            context_window: None,
         }
         .resolve()
         .unwrap()

@@ -29,3 +29,11 @@ test('model is required only when saving or testing', () => {
   assert.deepEqual(validateDraft(d({ model: '' }), false, false), {});
   assert.match(validateDraft(d({ apiKey: 'a b' }), false, true).apiKey!, /spaces/);
 });
+
+test('contextWindow accepts empty or 512..10000000 integers', () => {
+  assert.deepEqual(validateDraft(d({ kind: 'ollama', baseUrl: '', apiKey: '', contextWindow: '' }), false, true), {});
+  assert.deepEqual(validateDraft(d({ kind: 'ollama', baseUrl: '', apiKey: '', contextWindow: '32768' }), false, true), {});
+  assert.match(validateDraft(d({ kind: 'ollama', baseUrl: '', apiKey: '', contextWindow: '100' }), false, true).contextWindow!, /512/);
+  assert.match(validateDraft(d({ kind: 'ollama', baseUrl: '', apiKey: '', contextWindow: 'abc' }), false, true).contextWindow!, /512/);
+  assert.match(validateDraft(d({ kind: 'ollama', baseUrl: '', apiKey: '', contextWindow: '20000000' }), false, true).contextWindow!, /10000000/);
+});

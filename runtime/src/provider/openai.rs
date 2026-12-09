@@ -419,7 +419,7 @@ mod tests {
     use super::*;
 
     fn cfg(kind: ProviderKind, base: Option<&str>) -> ResolvedConfig {
-        ProviderConfig { kind, model: "m".into(), base_url: base.map(Into::into), api_key: Some("k".into()), timeout_ms: None }
+        ProviderConfig { kind, model: "m".into(), base_url: base.map(Into::into), api_key: Some("k".into()), timeout_ms: None, context_window: None }
             .resolve()
             .unwrap()
     }
