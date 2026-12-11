@@ -37,6 +37,15 @@ const STEER_POLL: Duration = Duration::from_millis(250);
 const EXIT_GRACE: Duration = Duration::from_secs(30);
 /// Time limit of `agy models`, `/usage`, and `/credits`.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
+/// Automatic resume attempts after a transient mid-session `NOT_FOUND (code 404)` from `agy`.
+const MAX_NOT_FOUND_RETRIES: u32 = 2;
+const RESUME_PROMPT: &str = "The previous request was interrupted by a transient 404 error. Continue from where you left off.";
+
+/// Whether `err` is the transient upstream `NOT_FOUND (code 404)` transport error that `agy` does
+/// not retry on its own.
+fn is_transient_not_found(err: &str) -> bool {
+    err.contains("NOT_FOUND") && (err.contains("404") || err.contains("Requested entity was not found"))
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -251,6 +260,8 @@ pub struct Mapper {
     denied: HashSet<String>,
     /// Subagents spawned via `invoke_subagent`, keyed by subagent conversation id.
     subagents: HashMap<String, Subagent>,
+    /// Whether `started` was already emitted (suppressed on automatic resume retries).
+    started: bool,
 }
 
 fn add(sum: &mut Option<u64>, n: Option<u64>) {
@@ -260,6 +271,17 @@ fn add(sum: &mut Option<u64>, n: Option<u64>) {
 }
 
 impl Mapper {
+    fn prepare_retry(&mut self) {
+        self.result = None;
+        self.replies.clear();
+        self.tools.clear();
+    }
+
+    fn can_auto_resume(&self, had_initial_conversation: bool) -> bool {
+        self.conversation_id.is_some()
+            && (self.tool_calls > 0 || self.turns > 0 || !self.transcript.is_empty() || had_initial_conversation)
+    }
+
     fn note(&mut self, role: Role, part: ContentPart) {
         match self.transcript.last_mut() {
             Some(m) if m.role == role => m.content.push(part),
@@ -274,15 +296,18 @@ impl Mapper {
             Some("init") => {
                 self.conversation_id = v["conversation_id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
                 self.model = v["init"]["model"].as_str().map(str::to_owned);
-                out.push(json!({
-                    "type": "started",
-                    "chatMode": chat_mode,
-                    "engine": KIND,
-                    "enrichment": { "kind": "Antigravity", "plan": [], "instructions": [], "sources": [], "ambiguity": null },
-                    "tools": v["init"]["tools"],
-                }));
-                if let Some(m) = &self.model {
-                    out.push(json!({ "type": "model", "kind": KIND, "model": m, "reason": "Antigravity CLI" }));
+                if !self.started {
+                    self.started = true;
+                    out.push(json!({
+                        "type": "started",
+                        "chatMode": chat_mode,
+                        "engine": KIND,
+                        "enrichment": { "kind": "Antigravity", "plan": [], "instructions": [], "sources": [], "ambiguity": null },
+                        "tools": v["init"]["tools"],
+                    }));
+                    if let Some(m) = &self.model {
+                        out.push(json!({ "type": "model", "kind": KIND, "model": m, "reason": "Antigravity CLI" }));
+                    }
                 }
             }
             Some("step_update") => out.extend(self.step(&v["step_update"])),
@@ -726,163 +751,206 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     }
     crate::cli_common::sync_agy_mcp(p.use_task_tools, &p.disabled_mcp, p.chrome);
     let bridge = crate::claude_cli::spawn_bridge(&host, &root, &p.task_id, cancel.clone(), !p.chrome, p.chrome).await.ok();
-    let mut cmd = Command::new(&p.cli_path);
-    cmd.args(&cli_args)
-        .current_dir(&root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    if std::env::var_os("PROJECT_ROOT").is_none() {
-        cmd.env("PROJECT_ROOT", &root);
-    }
-    #[cfg(unix)]
-    cmd.process_group(0);
-    for (k, v) in crate::tools::browser::bridge_env() {
-        cmd.env(k, v);
-    }
-    if let Some(ref b) = bridge {
-        cmd.env(crate::claude_cli::APPROVAL_ENV, &b.env_value);
-    }
-    if p.sandbox == Some(false) {
-        cmd.env("TASK_X_SANDBOX", "0");
-    }
-    if p.chrome {
-        cmd.env("TASK_X_CHROME", "1");
-        cmd.env("TASK_X_BROWSER", "chrome");
-    }
-    if !p.use_task_tools {
-        cmd.env("TASK_X_TOOLS", "0");
-    }
-    if !p.disabled_tools.is_empty() {
-        cmd.env(crate::mcp_server::DISABLED_TOOLS_ENV, p.disabled_tools.join(","));
-    }
-    let mut child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
-    let pid = child.id();
-    let _tree_guard = crate::tools::exec::ProcessTreeGuard(pid);
-    let mut stdin = child.stdin.take();
-    if !write_user(&mut stdin, &prompt).await {
-        if let Some(b) = bridge {
-            b.wakeups.cancel_all();
-            b.task.abort();
-        }
-        return Err("could not send the prompt to Antigravity".into());
-    }
-    let inbox = Inbox::open(host.steers.clone(), &p.task_id);
-    let stderr = child.stderr.take();
-    let stderr_task = tokio::spawn(async move {
-        let mut s = String::new();
-        if let Some(e) = stderr {
-            let mut lines = BufReader::new(e).lines();
-            while let Ok(Some(l)) = lines.next_line().await {
-                if s.len() < 8_000 {
-                    s.push_str(&l);
-                    s.push('\n');
-                }
-            }
-        }
-        s
-    });
-    let mut lines = BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
     let mut mapper = Mapper::default();
     let mut proc_tracker = ProcTracker::new(&p.task_id, &root);
     let mut change_tracker = ChangeTracker::with_start_op(&p.task_id, &root, start_op);
     let chat_mode = p.chat_mode.clone().unwrap_or_else(|| "agent".into());
     let mut cancelled = false;
-    let mut stopped_after_end = false;
-    // User messages sent without a result yet.
-    let mut pending = 1u32;
-    let mut closed_at: Option<Instant> = None;
-    let mut tick = tokio::time::interval(STEER_POLL);
-    loop {
-        tokio::select! {
-            _ = cancel.cancelled() => {
-                if let Some(pid) = pid {
-                    crate::tools::exec::kill_pid_tree(pid);
-                }
-                let _ = child.kill().await;
-                cancelled = true;
-                break;
+    let mut attempt = 0u32;
+    let (status, stderr_text, stopped_after_end) = loop {
+        let attempt_args = if attempt == 0 {
+            cli_args.clone()
+        } else {
+            let mut retry_p = p.clone();
+            retry_p.conversation_id = mapper.conversation_id.clone();
+            args(&retry_p)
+        };
+        let attempt_prompt = if attempt == 0 { prompt.as_str() } else { RESUME_PROMPT };
+        let mut cmd = Command::new(&p.cli_path);
+        cmd.args(&attempt_args)
+            .current_dir(&root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if std::env::var_os("PROJECT_ROOT").is_none() {
+            cmd.env("PROJECT_ROOT", &root);
+        }
+        #[cfg(unix)]
+        cmd.process_group(0);
+        for (k, v) in crate::tools::browser::bridge_env() {
+            cmd.env(k, v);
+        }
+        if let Some(ref b) = bridge {
+            cmd.env(crate::claude_cli::APPROVAL_ENV, &b.env_value);
+        }
+        if p.sandbox == Some(false) {
+            cmd.env("TASK_X_SANDBOX", "0");
+        }
+        if p.chrome {
+            cmd.env("TASK_X_CHROME", "1");
+            cmd.env("TASK_X_BROWSER", "chrome");
+        }
+        if !p.use_task_tools {
+            cmd.env("TASK_X_TOOLS", "0");
+        }
+        if !p.disabled_tools.is_empty() {
+            cmd.env(crate::mcp_server::DISABLED_TOOLS_ENV, p.disabled_tools.join(","));
+        }
+        let mut child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
+        let pid = child.id();
+        let _tree_guard = crate::tools::exec::ProcessTreeGuard(pid);
+        let mut stdin = child.stdin.take();
+        if !write_user(&mut stdin, attempt_prompt).await {
+            if let Some(b) = bridge {
+                b.wakeups.cancel_all();
+                b.task.abort();
             }
-            _ = tick.tick(), if stdin.is_some() || closed_at.is_some() || mapper.has_active_subagents() => {
-                if closed_at.is_some_and(|t| t.elapsed() > EXIT_GRACE) {
-                    closed_at = None;
-                    stopped_after_end = true;
-                    (host.emit)(&p.task_id, json!({ "type": "warning", "message": "Antigravity did not exit after the task ended; task-x stopped it." }));
+            return Err("could not send the prompt to Antigravity".into());
+        }
+        let inbox = Inbox::open(host.steers.clone(), &p.task_id);
+        let stderr = child.stderr.take();
+        let stderr_task = tokio::spawn(async move {
+            let mut s = String::new();
+            if let Some(e) = stderr {
+                let mut lines = BufReader::new(e).lines();
+                while let Ok(Some(l)) = lines.next_line().await {
+                    if s.len() < 8_000 {
+                        s.push_str(&l);
+                        s.push('\n');
+                    }
+                }
+            }
+            s
+        });
+        let mut lines = BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
+        let mut stopped_after_end = false;
+        // User messages sent without a result yet.
+        let mut pending = 1u32;
+        let mut closed_at: Option<Instant> = None;
+        let mut tick = tokio::time::interval(STEER_POLL);
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => {
                     if let Some(pid) = pid {
                         crate::tools::exec::kill_pid_tree(pid);
                     }
-                    let _ = child.start_kill();
+                    let _ = child.kill().await;
+                    cancelled = true;
+                    break;
                 }
-                for ev in mapper.poll_subagents_async().await {
-                    proc_tracker.observe(&ev);
-                    change_tracker.observe(&ev);
-                    (host.emit)(&p.task_id, ev);
-                }
-                let texts = inbox.take();
-                let n = send_steers(&mut stdin, &texts, &host, &p.task_id).await;
-                if n > 0 {
-                    if let Some(ref b) = bridge {
-                        b.sent.fetch_add(u64::from(n), std::sync::atomic::Ordering::SeqCst);
+                _ = tick.tick(), if stdin.is_some() || closed_at.is_some() || mapper.has_active_subagents() => {
+                    if closed_at.is_some_and(|t| t.elapsed() > EXIT_GRACE) {
+                        closed_at = None;
+                        stopped_after_end = true;
+                        (host.emit)(&p.task_id, json!({ "type": "warning", "message": "Antigravity did not exit after the task ended; task-x stopped it." }));
+                        if let Some(pid) = pid {
+                            crate::tools::exec::kill_pid_tree(pid);
+                        }
+                        let _ = child.start_kill();
                     }
-                }
-                pending += n;
-            }
-            l = lines.next_line() => match l {
-                Ok(Some(line)) => {
-                    let results = mapper.results;
-                    for ev in mapper.map(&line, &chat_mode) {
+                    for ev in mapper.poll_subagents_async().await {
                         proc_tracker.observe(&ev);
                         change_tracker.observe(&ev);
-                        if ev["type"] == "toolFinished" {
-                            if let Some(ref b) = bridge {
-                                b.delivered.store(b.sent.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
-                            }
-                        }
                         (host.emit)(&p.task_id, ev);
                     }
-                    if mapper.results == results {
-                        continue;
+                    let texts = inbox.take();
+                    let n = send_steers(&mut stdin, &texts, &host, &p.task_id).await;
+                    if n > 0 {
+                        if let Some(ref b) = bridge {
+                            b.sent.fetch_add(u64::from(n), std::sync::atomic::Ordering::SeqCst);
+                        }
                     }
-                    if let Some(ref b) = bridge {
-                        b.delivered.store(b.sent.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
-                    }
-                    pending = pending.saturating_sub(1);
-                    if pending == 0 && stdin.is_some() {
-                        // Every message has its answer: closing stdin ends the run, unless more wait.
-                        let texts = inbox.close_or_take();
-                        let n = send_steers(&mut stdin, &texts, &host, &p.task_id).await;
-                        if n > 0 {
-                            if let Some(ref b) = bridge {
-                                b.sent.fetch_add(u64::from(n), std::sync::atomic::Ordering::SeqCst);
+                    pending += n;
+                }
+                l = lines.next_line() => match l {
+                    Ok(Some(line)) => {
+                        let results = mapper.results;
+                        for ev in mapper.map(&line, &chat_mode) {
+                            proc_tracker.observe(&ev);
+                            change_tracker.observe(&ev);
+                            if ev["type"] == "toolFinished" {
+                                if let Some(ref b) = bridge {
+                                    b.delivered.store(b.sent.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+                                }
+                            }
+                            (host.emit)(&p.task_id, ev);
+                        }
+                        if mapper.results == results {
+                            continue;
+                        }
+                        if let Some(ref b) = bridge {
+                            b.delivered.store(b.sent.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+                        }
+                        pending = pending.saturating_sub(1);
+                        if pending == 0 && stdin.is_some() {
+                            // Every message has its answer: closing stdin ends the run, unless more wait.
+                            let texts = inbox.close_or_take();
+                            let n = send_steers(&mut stdin, &texts, &host, &p.task_id).await;
+                            if n > 0 {
+                                if let Some(ref b) = bridge {
+                                    b.sent.fetch_add(u64::from(n), std::sync::atomic::Ordering::SeqCst);
+                                }
+                            }
+                            pending += n;
+                            if pending == 0 {
+                                stdin = None;
+                                closed_at = Some(Instant::now());
                             }
                         }
-                        pending += n;
-                        if pending == 0 {
-                            stdin = None;
-                            closed_at = Some(Instant::now());
-                        }
                     }
-                }
-                _ => break,
-            },
+                    _ => break,
+                },
+            }
         }
-    }
-    drop(stdin);
-    drop(inbox);
-    let status = child.wait().await.ok();
-    if let Some(pid) = pid {
-        crate::tools::exec::kill_pid_tree(pid);
-    }
+        drop(stdin);
+        drop(inbox);
+        let status = child.wait().await.ok();
+        if let Some(pid) = pid {
+            crate::tools::exec::kill_pid_tree(pid);
+        }
+        let stderr_text = stderr_task.await.unwrap_or_default();
+        for ev in mapper.poll_subagents_async().await {
+            proc_tracker.observe(&ev);
+            change_tracker.observe(&ev);
+            (host.emit)(&p.task_id, ev);
+        }
+        let r = mapper.result.clone().unwrap_or(Value::Null);
+        let failed = !cancelled && (r.is_null() || r["status"] == "ERROR" || (!stopped_after_end && status.is_some_and(|s| !s.success())));
+        let err_msg = failed.then(|| {
+            r["error"]
+                .as_str()
+                .filter(|e| !e.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| stderr_text.trim().lines().last().unwrap_or("Antigravity exited with an error").to_owned())
+        });
+        if let Some(ref msg) = err_msg {
+            if attempt < MAX_NOT_FOUND_RETRIES && is_transient_not_found(msg) && mapper.can_auto_resume(p.conversation_id.is_some()) {
+                attempt += 1;
+                let delay = Duration::from_secs(u64::from(attempt) * 2);
+                (host.emit)(
+                    &p.task_id,
+                    json!({
+                        "type": "warning",
+                        "message": format!("Antigravity hit a transient 404 error; resuming automatically (attempt {attempt}/{MAX_NOT_FOUND_RETRIES})…"),
+                    }),
+                );
+                tokio::select! {
+                    _ = cancel.cancelled() => {
+                        cancelled = true;
+                        break (status, stderr_text, stopped_after_end);
+                    }
+                    _ = tokio::time::sleep(delay) => {}
+                }
+                mapper.prepare_retry();
+                continue;
+            }
+        }
+        break (status, stderr_text, stopped_after_end);
+    };
     if let Some(b) = bridge {
         b.wakeups.cancel_all();
         b.task.abort();
-    }
-    let stderr_text = stderr_task.await.unwrap_or_default();
-    for ev in mapper.poll_subagents_async().await {
-        proc_tracker.observe(&ev);
-        change_tracker.observe(&ev);
-        (host.emit)(&p.task_id, ev);
     }
 
     let (changed, operations) = record_changes(&host, &p.task_id, &before, "agy_cli", &change_tracker).await?;
@@ -1247,5 +1315,33 @@ mod tests {
         assert_eq!(evs2[2]["tokens"], 21);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_transient_not_found_and_prepares_retry_without_duplicate_started() {
+        assert!(is_transient_not_found("NOT_FOUND (code 404): Requested entity was not found."));
+        assert!(is_transient_not_found("transport error (NotFound, HTTP 404): NOT_FOUND: Requested entity was not found."));
+        assert!(!is_transient_not_found("PERMISSION_DENIED (code 403)"));
+        assert!(!is_transient_not_found("file not found"));
+
+        let mut m = Mapper::default();
+        let ev1 = m.map(r#"{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-xhigh","tools":["read_file"]}}"#, "agent");
+        assert_eq!(ev1.iter().map(|e| e["type"].as_str().unwrap()).collect::<Vec<_>>(), ["started", "model"]);
+        // Brand-new session with no progress yet should not auto-resume (e.g. bad model id).
+        assert!(!m.can_auto_resume(false));
+        // Existing conversation being resumed can auto-resume even before a tool call.
+        assert!(m.can_auto_resume(true));
+
+        let _ = m.map(r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"name":"read_file","parameters":{"Path":"/a.rs"}}}}"#, "agent");
+        let _ = m.map(r#"{"event":"result","result":{"conversation_id":"c1","status":"ERROR","error":"NOT_FOUND (code 404): Requested entity was not found.","usage":{"input_tokens":10,"cache_read_tokens":90,"output_tokens":5}}}"#, "agent");
+        assert!(m.can_auto_resume(false));
+
+        m.prepare_retry();
+        assert!(m.result.is_none());
+        assert_eq!(m.conversation_id.as_deref(), Some("c1"));
+        assert_eq!((m.input_tokens, m.cached_tokens, m.output_tokens), (Some(100), Some(90), Some(5)));
+        // Second init on retry must not emit duplicate started/model headers.
+        let ev2 = m.map(r#"{"event":"init","conversation_id":"c1","init":{"model":"gemini-4-neon-xhigh","tools":["read_file"]}}"#, "agent");
+        assert!(ev2.is_empty(), "expected no duplicate started/model on retry init: {ev2:?}");
     }
 }

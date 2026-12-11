@@ -698,6 +698,7 @@ impl Server {
             | "agy/usage"
             | "agy/models"
             | "mcp/configure"
+            | "mcp/start"
             | "worktrees/apply"
             | "worktrees/discard"
             | "agent/bestOf"
