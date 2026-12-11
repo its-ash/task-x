@@ -1,5 +1,6 @@
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
@@ -47,7 +48,8 @@ import { formatCost, limits, routes, runParams } from './runParams.js';
 import { exportHtml, manageApprovals, showActiveAgents, showTimeline } from './sessionTools.js';
 import { commitPaths, commitSubject } from './autoCommit.js';
 import { WorkspaceSync } from './workspace.js';
-import { agyDisabledMcp, claudeDisabledMcp, claudeMcpServers, disabledMcp, mcpOrigins, setMcpDisabled } from './mcpSources.js';
+import { agyDisabledMcp, claudeDisabledMcp, claudeMcpServers, disabledMcp, mcpOrigins, runtimeMcpServers, setMcpDisabled } from './mcpSources.js';
+import { checkCliMcpAuth, cliAuthLaunch, type CliTarget } from './mcpCliSync.js';
 import { setResourceReader, withHashContext } from './hashContext.js';
 import { activeChatMode, chatModes, setAgent, setChatMode, withAgent, withChatMode } from './chatModes.js';
 import { elicit } from './mcpElicit.js';
@@ -3696,6 +3698,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private async postMcp(): Promise<void> {
     const origins = mcpOrigins(this.ctx);
     const off = new Set(disabledMcp());
+    const { servers: configured } = runtimeMcpServers(this.ctx);
+    const cliAuthMap = checkCliMcpAuth(configured, { root: WorkspaceSync.root() });
     let status: { name: string; disabled?: boolean; running: boolean; onDemand?: boolean; tools: string[]; error?: string; authRequired?: boolean; signedIn?: boolean }[] = [];
     try {
       status = (await (await this.getClient()).request<{ servers: typeof status }>('mcp/status')).servers;
@@ -3707,15 +3711,62 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       type: 'mcp',
       servers: names.map((name) => {
         const s = status.find((x) => x.name === name);
-        return { name, origin: origins[name] ?? 'task-x', enabled: !off.has(name) && !s?.disabled, running: !!s?.running, onDemand: !!s?.onDemand, tools: s?.tools.length ?? 0, error: s?.error ?? null, authRequired: !!s?.authRequired, signedIn: !!s?.signedIn };
+        return { name, origin: origins[name] ?? 'task-x', enabled: !off.has(name) && !s?.disabled, running: !!s?.running, onDemand: !!s?.onDemand, tools: s?.tools.length ?? 0, error: s?.error ?? null, authRequired: !!s?.authRequired, signedIn: !!s?.signedIn, cliAuth: cliAuthMap[name] ?? [] };
       }),
     });
   }
 
-  /** The MCP chip's actions: turn a server on or off, connect or disconnect it, reload all, add one, or show the details. */
-  private async mcpAction(m: { action: string; name?: string; enable?: boolean }): Promise<void> {
+  private findCliBin(bin: string): string | undefined {
+    const ext = process.platform === 'win32' ? '.exe' : '';
+    const dirs = [
+      ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean),
+      path.join(os.homedir(), '.local', 'bin'),
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+    ];
+    for (const d of dirs) {
+      const p = path.join(d, `${bin}${ext}`);
+      if (existsSync(p)) return p;
+    }
+    return undefined;
+  }
+
+  /** The MCP chip's actions: turn a server on or off, connect or disconnect it, authenticate in a CLI, reload all, add one, or show the details. */
+  private async mcpAction(m: { action: string; name?: string; enable?: boolean; cli?: string; cliServerName?: string }): Promise<void> {
     const name = typeof m.name === 'string' && /^[\w.-]{1,64}$/.test(m.name) ? m.name : undefined;
     switch (m.action) {
+      case 'cliAuth': {
+        const cli = m.cli === 'gemini' || m.cli === 'claude' || m.cli === 'copilot' ? (m.cli as CliTarget) : undefined;
+        const targetName = typeof m.cliServerName === 'string' && /^[\w.-]{1,64}$/.test(m.cliServerName) ? m.cliServerName : name;
+        if (!cli || !targetName) return this.postMcp();
+        const launch = cliAuthLaunch(cli, targetName, {
+          agy: findAgy(),
+          gemini: this.findCliBin('gemini'),
+          claude: findClaude(),
+          copilot: this.findCliBin('copilot'),
+        });
+        if ('error' in launch) {
+          void vscode.window.showErrorMessage(`task-x: ${launch.error}`);
+          return;
+        }
+        const term = vscode.window.createTerminal({
+          name: launch.title,
+          shellPath: launch.executable,
+          shellArgs: launch.args,
+          cwd: WorkspaceSync.root(),
+        });
+        term.show();
+        if (launch.sendCommand) {
+          const cmd = launch.sendCommand;
+          setTimeout(() => term.sendText(cmd, true), 1200);
+        }
+        const sub = vscode.window.onDidCloseTerminal((closed) => {
+          if (closed !== term) return;
+          sub.dispose();
+          void this.postMcp();
+        });
+        return;
+      }
       case 'connect':
       case 'disconnect': {
         if (!name) return this.postMcp();

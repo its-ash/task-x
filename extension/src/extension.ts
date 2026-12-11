@@ -12,6 +12,7 @@ import { GraphPanel } from './graphView.js';
 import { claudeSignIn, claudeSignOut } from './claudeCode.js';
 import { LogView, levelOf } from './logView.js';
 import { agyDisabledMcp, runtimeMcpServers, setExtensionServers } from './mcpSources.js';
+import { syncMcpToClis } from './mcpCliSync.js';
 import { type LmToolsHost, lmToolsServer, startLmToolsHost } from './lmToolsMcp.js';
 import { addMarketplace, installPlugin, plugins, setLocalPluginMcp } from './catalog.js';
 import { type McpServerStatus, signIn, signOut, wireMcpAuth, withTokens } from './mcpAuth.js';
@@ -25,6 +26,7 @@ import { TerminalsView } from './terminalsView.js';
 import { SECTION, type ProviderRef, activeRef, deleteApiKey, hasApiKey, initChoice, isProviderRef, migrateSettings, modelFor, providerConfig, providerRefs, refLabel, refNeedsKey, sandboxOn, setProvider, settings, storeApiKey } from './config.js';
 import { ProviderDialog } from './providerDialog.js';
 import type { PluginInfo, TestReport } from './protocol.js';
+import type { McpServer } from './mcpImport.js';
 import type { JsonRpcClient } from './rpc.js';
 import { RuntimeProcess, findRuntime } from './runtime.js';
 import { DEFAULT_CDP_ENDPOINT, findBrowser, launchBrowser, normalizeCdpEndpoint } from './browserBridge.js';
@@ -93,6 +95,13 @@ export function activate(ctx: vscode.ExtensionContext): void {
       setExtensionServers(lmToolsServer(lmHost));
       // Refreshes the MCP servers of installed Claude Code plugins (empty without the CLI).
       await plugins();
+      // Inject user-added task-x.mcpServers into Gemini (Antigravity/Gemini CLI), Claude, and Copilot.
+      const ownMcp = c.get<Record<string, McpServer>>('mcpServers', {});
+      const cliSync = syncMcpToClis(ownMcp);
+      for (const [cli, list] of Object.entries(cliSync.synced)) {
+        if (list.length) out.info(`MCP sync → ${cli}: ${list.join(', ')}`);
+      }
+      for (const err of cliSync.errors) out.warn(`MCP sync failed: ${err}`);
       const { servers: found, notes } = runtimeMcpServers(ctx);
       for (const n of notes) out.info(`MCP import: ${n}`);
       // Remote servers get the tokens of earlier OAuth sign-ins (kept in SecretStorage).

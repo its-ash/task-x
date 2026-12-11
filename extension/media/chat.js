@@ -548,7 +548,10 @@
     for (const [origin, list] of groups) {
       menuHeader(pane, origin);
       for (const s of list) {
-        const st = !s.enabled ? 'Off' : s.authRequired ? 'Needs sign-in' : s.error ? 'Failed' : s.running ? `${s.tools} tool${s.tools === 1 ? '' : 's'}` : s.onDemand ? (s.tools ? `${s.tools} tool${s.tools === 1 ? '' : 's'} · standby` : 'Standby (on demand)') : 'Starting…';
+        const cliAuth = Array.isArray(s.cliAuth) ? s.cliAuth : [];
+        const needCli = s.enabled ? cliAuth.filter((a) => a.state === 'needsAuth') : [];
+        const baseSt = !s.enabled ? 'Off' : s.authRequired ? 'Needs sign-in' : s.error ? 'Failed' : s.running ? `${s.tools} tool${s.tools === 1 ? '' : 's'}` : s.onDemand ? (s.tools ? `${s.tools} tool${s.tools === 1 ? '' : 's'} · standby` : 'Standby (on demand)') : 'Starting…';
+        const st = needCli.length ? `${baseSt} · ${needCli.map((a) => a.label).join(', ')} needs auth` : baseSt;
         const line = el('div', 'mcp-line');
         pane.append(line);
         toggleRow(line, {
@@ -560,6 +563,24 @@
         row.classList.add('mcp-row');
         row.dataset.state = !s.enabled ? 'off' : s.error ? 'bad' : s.running ? 'ok' : 'idle';
         line.append(mcpConnect(s));
+        if (needCli.length) {
+          const authBar = el('div', 'mcp-cli-auth-row');
+          for (const a of cliAuth) {
+            if (a.state === 'needsAuth') {
+              const btn = button('mcp-cli-auth', [icon('key'), el('span', null, `${a.label} authenticate`)], () => {
+                vscode.postMessage({ type: 'mcpAction', action: 'cliAuth', name: s.name, cli: a.cli, cliServerName: a.serverName });
+              }, `Authenticate ${s.name} in ${a.label}`);
+              btn.dataset.key = `mcpauth-${s.name}-${a.cli}`;
+              authBar.append(btn);
+            } else {
+              const ok = el('span', 'mcp-cli-ok');
+              ok.append(icon('check'), el('span', null, a.label));
+              ok.title = `${s.name} is authenticated in ${a.label}`;
+              authBar.append(ok);
+            }
+          }
+          pane.append(authBar);
+        }
       }
     }
   }

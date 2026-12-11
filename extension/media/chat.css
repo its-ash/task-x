@@ -1196,6 +1196,11 @@ textarea::placeholder { color: var(--on-surface-variant); opacity: .82; }
 .mcp-connect:disabled { opacity: .6; cursor: default; }
 .mcp-connect:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
 @media (forced-colors: active) { .mcp-connect { border-color: ButtonText; color: ButtonText; background: ButtonFace; } }
+.mcp-cli-auth-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 8px 6px 34px; }
+.mcp-cli-auth { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px; border: 1px solid var(--warn, var(--accent)); border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--warn, var(--accent)); background: transparent; cursor: pointer; }
+.mcp-cli-auth:hover { background: color-mix(in srgb, var(--warn, var(--accent)) 14%, transparent); }
+.mcp-cli-auth:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+.mcp-cli-ok { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--ok, var(--muted)); opacity: .85; }
 .caps-head { justify-content: space-between; min-height: 30px; margin-bottom: 2px; }
 .caps-title { font-weight: 600; color: var(--on-surface); }
 .skill-row .title { font-family: var(--mono); font-size: 12px; }
