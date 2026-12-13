@@ -132,13 +132,13 @@ test('ports/list leaves out the client, and ports/stop refuses a process it does
   await assert.rejects(rt.client.request('ports/stop', {}), (e: unknown) => e instanceof RpcError && e.code === -32602);
 });
 
-test('ENV_ALLOWLIST forwards cross-platform, SSH, Vertex/Bedrock, and Chrome socket variables', () => {
-  for (const key of ['TASKX_LOG', 'TASK_X_CHROME_SOCKET', 'SSH_AUTH_SOCK', 'APPDATA', 'LOCALAPPDATA', 'CLAUDE_CODE_USE_VERTEX', 'GOOGLE_CLOUD_PROJECT']) {
+test('ENV_ALLOWLIST forwards macOS, SSH, Vertex/Bedrock, and Chrome socket variables', () => {
+  for (const key of ['TASKX_LOG', 'TASK_X_CHROME_SOCKET', 'SSH_AUTH_SOCK', 'HOME', 'TMPDIR', 'CLAUDE_CODE_USE_VERTEX', 'GOOGLE_CLOUD_PROJECT']) {
     assert.ok(ENV_ALLOWLIST.includes(key), `missing ${key} in ENV_ALLOWLIST`);
   }
 });
 
-test('provider/complete and prompt/refine accept cliFallback without an API provider', { skip: (!binary || process.platform === 'win32') && 'runtime not built or Windows' }, async () => {
+test('provider/complete and prompt/refine accept cliFallback without an API provider', { skip: !binary && 'runtime not built' }, async () => {
   const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const dir = mkdtempSync(path.join(tmpdir(), 'taskx-cli-fb-e2e-'));

@@ -81,10 +81,44 @@ pub fn tools() -> Vec<ToolDef> {
         ),
         tool(
             "apply_patch",
-            "Apply a unified diff (one or more files, '--- a/x' / '+++ b/x' headers). Context lines must match exactly. All files change or none.",
+            "Apply a unified diff ('--- a/x' / '+++ b/x') or a line-number-free patch envelope ('*** Begin Patch' / '*** Update File: x' / '@@ scope' / '*** End Patch'). Uses 4-pass lenient whitespace/Unicode matching with strict uniqueness. All files change or none.",
             Write,
-            || object(json!({ "patch": { "type": "string", "description": "Unified diff text" } }), &["patch"]),
+            || object(json!({ "patch": { "type": "string", "description": "Unified diff or *** Begin Patch envelope" } }), &["patch"]),
             apply_patch,
+        ),
+        tool(
+            "replace_symbol_body",
+            "Replace an entire function, method, class, or struct definition by symbol name using Tree-sitter (no need to repeat the old code). Validates syntax before writing.",
+            Write,
+            || {
+                object(
+                    json!({
+                        "path": path("File path"),
+                        "symbol": { "type": "string", "description": "Exact symbol name to replace" },
+                        "newCode": { "type": "string", "description": "Complete replacement definition source" },
+                        "line": int("Optional 1-based start line to disambiguate overloaded symbols", 1)
+                    }),
+                    &["path", "symbol", "newCode"],
+                )
+            },
+            replace_symbol_body,
+        ),
+        tool(
+            "insert_after_symbol",
+            "Insert new code immediately after a symbol's definition using Tree-sitter. Validates syntax before writing.",
+            Write,
+            || {
+                object(
+                    json!({
+                        "path": path("File path"),
+                        "symbol": { "type": "string", "description": "Exact symbol name to insert after" },
+                        "code": { "type": "string", "description": "Code to insert after the symbol" },
+                        "line": int("Optional 1-based start line to disambiguate", 1)
+                    }),
+                    &["path", "symbol", "code"],
+                )
+            },
+            insert_after_symbol,
         ),
         tool(
             "create_file",
@@ -268,6 +302,82 @@ pub fn record(c: &ToolCtx, op: &str, changes: &[Change]) -> Value {
     let id = log.push(op, c.task_id.clone(), records);
     log.save();
     json!({ "changed": summary, "operation": id })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceSymbolIn {
+    path: String,
+    symbol: String,
+    new_code: String,
+    line: Option<u32>,
+}
+
+fn pick_span(rel: &str, abs: &Path, text: &str, symbol: &str, line: Option<u32>) -> Result<(crate::context::symbols::Lang, crate::context::symbols::SymbolSpan), ToolError> {
+    let lang = crate::context::symbols::parser_lang(abs)
+        .ok_or_else(|| ToolError::invalid(format!("no Tree-sitter parser for {rel}; use replace_text or apply_patch")))?;
+    let mut spans = crate::context::symbols::symbol_spans(lang, text, symbol);
+    if let Some(l) = line {
+        spans.retain(|s| s.start_line == l);
+    }
+    match spans.len() {
+        0 => Err(ToolError::new(ToolErrorKind::NotFound, format!("symbol '{symbol}' not found in {rel}"))),
+        1 => Ok((lang, spans.remove(0))),
+        n => {
+            let lines: Vec<String> = spans.iter().map(|s| s.start_line.to_string()).collect();
+            Err(ToolError::invalid(format!(
+                "symbol '{symbol}' matched {n} definitions in {rel} (lines {}); pass `line` to disambiguate",
+                lines.join(", ")
+            )))
+        }
+    }
+}
+
+fn replace_symbol_body(c: &ToolCtx, input: Value) -> ToolResult {
+    let i: ReplaceSymbolIn = parse(input)?;
+    let (abs, rel, before) = load(c, &i.path)?;
+    let (lang, span) = pick_span(&rel, &abs, &before, &i.symbol, i.line)?;
+    let had_err = crate::context::symbols::has_syntax_error(lang, &before);
+    let mut after = String::with_capacity(before.len() + i.new_code.len());
+    after.push_str(&before[..span.start_byte]);
+    after.push_str(&i.new_code);
+    after.push_str(&before[span.end_byte..]);
+    if !had_err && crate::context::symbols::has_syntax_error(lang, &after) {
+        return Err(ToolError::invalid(format!(
+            "replacement for '{}' in {rel} introduced a syntax error; file not modified",
+            i.symbol
+        )));
+    }
+    commit(c, "replace_symbol_body", vec![Change { abs, rel, before: Some(before), after: Some(after) }])
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InsertAfterSymbolIn {
+    path: String,
+    symbol: String,
+    code: String,
+    line: Option<u32>,
+}
+
+fn insert_after_symbol(c: &ToolCtx, input: Value) -> ToolResult {
+    let i: InsertAfterSymbolIn = parse(input)?;
+    let (abs, rel, before) = load(c, &i.path)?;
+    let (lang, span) = pick_span(&rel, &abs, &before, &i.symbol, i.line)?;
+    let had_err = crate::context::symbols::has_syntax_error(lang, &before);
+    let sep = if before[..span.end_byte].ends_with('\n') { "\n" } else { "\n\n" };
+    let mut after = String::with_capacity(before.len() + i.code.len() + 2);
+    after.push_str(&before[..span.end_byte]);
+    after.push_str(sep);
+    after.push_str(&i.code);
+    after.push_str(&before[span.end_byte..]);
+    if !had_err && crate::context::symbols::has_syntax_error(lang, &after) {
+        return Err(ToolError::invalid(format!(
+            "code inserted after '{}' in {rel} introduced a syntax error; file not modified",
+            i.symbol
+        )));
+    }
+    commit(c, "insert_after_symbol", vec![Change { abs, rel, before: Some(before), after: Some(after) }])
 }
 
 #[derive(Deserialize)]

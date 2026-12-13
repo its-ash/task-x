@@ -19,6 +19,7 @@ const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/we
 #[serde(rename_all = "camelCase")]
 pub enum ProviderKind {
     Anthropic,
+    Gemini,
     #[serde(rename = "openai")]
     OpenAi,
     #[serde(rename = "openaiCompatible")]
@@ -27,11 +28,12 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
-    pub const ALL: [Self; 4] = [Self::Anthropic, Self::OpenAi, Self::OpenAiCompatible, Self::Ollama];
+    pub const ALL: [Self; 5] = [Self::Anthropic, Self::Gemini, Self::OpenAi, Self::OpenAiCompatible, Self::Ollama];
 
     pub fn default_base_url(self) -> Option<&'static str> {
         match self {
             Self::Anthropic => Some("https://api.anthropic.com"),
+            Self::Gemini => Some("https://generativelanguage.googleapis.com/v1beta"),
             Self::OpenAi => Some("https://api.openai.com/v1"),
             Self::Ollama => Some("http://127.0.0.1:11434"),
             Self::OpenAiCompatible => None,
@@ -51,6 +53,7 @@ impl ProviderKind {
             system_prompt: true,
             message_format: match self {
                 Self::Anthropic => MessageFormat::AnthropicMessages,
+                Self::Gemini => MessageFormat::GeminiGenerateContent,
                 Self::OpenAi | Self::OpenAiCompatible => MessageFormat::OpenAiChat,
                 Self::Ollama => MessageFormat::OllamaChat,
             },
@@ -62,6 +65,7 @@ impl ProviderKind {
 #[serde(rename_all = "camelCase")]
 pub enum MessageFormat {
     AnthropicMessages,
+    GeminiGenerateContent,
     OpenAiChat,
     OllamaChat,
 }
@@ -215,6 +219,17 @@ pub enum ContentPart {
         media_type: String,
         data: String,
     },
+    /// Provider-tagged reasoning block (e.g. Gemini `thoughtSignature`, Anthropic `thinking.signature`).
+    /// Replayed verbatim only to the originating `(provider, model)` and stripped on model switches.
+    #[serde(rename_all = "camelCase")]
+    Reasoning {
+        provider: ProviderKind,
+        model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signature: Option<String>,
+    },
 }
 
 /// One model an endpoint offers, with what it reports (or what is known) about it.
@@ -315,6 +330,9 @@ pub struct ChatRequest {
     /// How hard the model thinks, for models that take a level. Unset: the model's default.
     #[serde(default)]
     pub effort: Option<Effort>,
+    /// Stable session identifier for provider sticky cache routing (e.g. OpenRouter `x-session-id`).
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 /// Reasoning effort, lowest to highest. Each provider maps it to what the model takes.
@@ -468,11 +486,11 @@ impl StopReason {
     /// Maps every provider's native stop/finish reason onto the internal enum.
     pub fn from_provider(s: &str) -> Self {
         match s {
-            "end_turn" | "stop" => Self::EndTurn,
-            "max_tokens" | "length" => Self::MaxTokens,
+            "end_turn" | "stop" | "STOP" => Self::EndTurn,
+            "max_tokens" | "length" | "MAX_TOKENS" => Self::MaxTokens,
             "tool_use" | "tool_calls" | "function_call" => Self::ToolUse,
             "stop_sequence" => Self::StopSequence,
-            "content_filter" | "refusal" => Self::ContentFilter,
+            "content_filter" | "refusal" | "SAFETY" | "RECITATION" => Self::ContentFilter,
             _ => Self::Unknown,
         }
     }
@@ -493,6 +511,7 @@ pub struct Usage {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum StreamEvent {
     TextDelta { text: String },
+    Reasoning { text: Option<String>, signature: Option<String> },
     ToolCall { id: String, name: String, input: Value },
     Usage { usage: Usage },
     Done { stop_reason: StopReason },
@@ -502,6 +521,8 @@ pub enum StreamEvent {
 #[serde(rename_all = "camelCase")]
 pub struct ChatOutcome {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning: Vec<(Option<String>, Option<String>)>,
     pub tool_calls: Vec<ToolCall>,
     pub stop_reason: StopReason,
     pub usage: Usage,
@@ -518,6 +539,7 @@ impl ChatOutcome {
     pub fn apply(&mut self, ev: &StreamEvent) {
         match ev {
             StreamEvent::TextDelta { text } => self.text.push_str(text),
+            StreamEvent::Reasoning { text, signature } => self.reasoning.push((text.clone(), signature.clone())),
             StreamEvent::ToolCall { id, name, input } => {
                 self.tool_calls.push(ToolCall { id: id.clone(), name: name.clone(), input: input.clone() })
             }

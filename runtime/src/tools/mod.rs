@@ -504,7 +504,7 @@ impl ToolCtx {
     /// Returns the real path and a label: relative in the workspace, absolute elsewhere.
     pub fn resolve_read(&self, raw: &str) -> Result<(PathBuf, String), ToolError> {
         let raw = raw.trim();
-        let home = raw.strip_prefix("~/").and_then(|rest| std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join(rest)));
+        let home = raw.strip_prefix("~/").and_then(|rest| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)));
         if home.is_none() {
             match self.resolve_existing(raw) {
                 Err(e) if e.kind == ToolErrorKind::Forbidden => {}

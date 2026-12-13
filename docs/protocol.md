@@ -492,3 +492,23 @@ Unknown fields are rejected.
 ## Compatibility
 
 The client and runtime must agree on `protocolVersion`. Additive changes (new optional fields, new methods, new event types) do not change the version. Clients must ignore unknown event types and unknown result fields.
+
+## Editor LSP & Diagnostics Bridge (runtime → client)
+
+When connected to a VS Code client, the runtime can query the editor's live language servers and Problems diagnostics directly without spawning duplicate LSP processes:
+
+### `editor/diagnostics` (request, runtime → client)
+
+Params: `{ "paths": string[] }` (workspace-relative paths just modified by an edit tool).
+Result: `{ "diagnostics": [{ "path", "line", "col", "severity": "error"|"warning", "source", "message" }] }`.
+The runtime calls this automatically after file-mutating tool calls (1.5 s timeout) and appends any returned errors/warnings to the tool result (TOON-encoded when ≥3 rows).
+
+### `editor/lsp` (request, runtime → client)
+
+Params: `{ "kind": "references"|"definition"|"implementation"|"callHierarchy", "path": string, "line": number, "character": number }` (`line` and `character` are 0-based).
+Result: `{ "locations": [{ "path", "line", "col" }], "callers"?: [...], "callees"?: [...], "error"?: string }`.
+The `lsp_query` agent tool accepts a `symbol` name, resolves its 0-based coordinates in Rust via Tree-sitter, and invokes `editor/lsp`.
+
+### Native Gemini provider (`kind: "gemini"`)
+
+Default base URL: `https://generativelanguage.googleapis.com/v1beta`, authenticated with `x-goog-api-key`. Supports `streamGenerateContent?alt=sse`, `thinkingLevel`, and canonical `thoughtSignature` preservation via `ContentPart::Reasoning` (foreign reasoning signatures are automatically stripped when switching models mid-session).

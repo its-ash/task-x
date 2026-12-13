@@ -281,7 +281,7 @@ fn segment_deletes(words: &[String]) -> bool {
     let mut i = 0;
     while let Some(w) = words.get(i) {
         let base = w.rsplit(['/', '\\']).next().unwrap_or(w).to_ascii_lowercase();
-        let base = base.strip_suffix(".exe").unwrap_or(&base);
+        let base = base.as_str();
         // Before the command: `X=1`, a wrapper, or a wrapper's option.
         if (w.contains('=') && !w.starts_with('-')) || WRAPPERS.contains(&base) || (i > 0 && w.starts_with('-')) {
             i += 1;

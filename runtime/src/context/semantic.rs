@@ -57,6 +57,67 @@ pub struct Piece {
     pub text: String,
 }
 
+fn tokenize_bm25(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| w.len() >= 2)
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+/// Zero-API-cost Okapi BM25 fallback over code/doc pieces when no embedding model is configured.
+pub fn bm25_search<'a>(pieces: &'a [Piece], query: &str, limit: usize, filter: impl Fn(&str) -> bool) -> Vec<(f32, &'a Piece)> {
+    let q_terms: Vec<String> = tokenize_bm25(query);
+    if q_terms.is_empty() || pieces.is_empty() {
+        return Vec::new();
+    }
+    let mut docs: Vec<(&Piece, HashMap<String, usize>, usize)> = Vec::new();
+    let mut df: HashMap<String, usize> = HashMap::new();
+    let mut total_len = 0usize;
+    for p in pieces {
+        if !filter(&p.source) {
+            continue;
+        }
+        let mut tf: HashMap<String, usize> = HashMap::new();
+        let toks = tokenize_bm25(&p.text);
+        let len = toks.len();
+        total_len += len;
+        for t in toks {
+            *tf.entry(t).or_insert(0) += 1;
+        }
+        for qt in &q_terms {
+            if tf.contains_key(qt) {
+                *df.entry(qt.clone()).or_insert(0) += 1;
+            }
+        }
+        docs.push((p, tf, len));
+    }
+    let n = docs.len() as f32;
+    if n == 0.0 {
+        return Vec::new();
+    }
+    let avgdl = (total_len as f32 / n).max(1.0);
+    let (k1, b) = (1.5_f32, 0.75_f32);
+    let mut scored: Vec<(f32, &'a Piece)> = docs
+        .into_iter()
+        .filter_map(|(p, tf, dl)| {
+            let mut score = 0.0_f32;
+            for qt in &q_terms {
+                let f = *tf.get(qt).unwrap_or(&0) as f32;
+                if f == 0.0 {
+                    continue;
+                }
+                let d = *df.get(qt).unwrap_or(&0) as f32;
+                let idf = ((n - d + 0.5) / (d + 0.5) + 1.0).ln();
+                score += idf * (f * (k1 + 1.0)) / (f + k1 * (1.0 - b + b * (dl as f32 / avgdl)));
+            }
+            (score > 0.0).then_some((score, p))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    scored.truncate(limit);
+    scored
+}
+
 /// Code files in overlapping windows of lines; binary and very large files are skipped.
 pub fn code_pieces(rel: &str, content: &str) -> Vec<Piece> {
     if content.len() > MAX_FILE_BYTES || content.contains('\0') {

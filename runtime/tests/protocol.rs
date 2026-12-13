@@ -247,7 +247,7 @@ async fn protocol_errors_and_lifecycle() {
     assert_eq!((r["error"]["code"].clone(), r["error"]["data"]["serverProtocolVersion"].clone()), (json!(-32002), json!(1)));
 
     rt.send(json!({"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":1}})).await;
-    assert_eq!(rt.recv().await["result"]["providers"].as_array().unwrap().len(), 4);
+    assert_eq!(rt.recv().await["result"]["providers"].as_array().unwrap().len(), 5);
 
     rt.stdin.write_all(b"{not json\n").await.unwrap();
     assert_eq!(rt.recv().await["error"]["code"], -32700);

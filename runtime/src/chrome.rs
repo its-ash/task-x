@@ -233,32 +233,22 @@ async fn serve_client(stream: tokio::net::UnixStream, state: Shared, to_ext: mps
 
 /// Entry point when Chrome starts the binary: serve the hub on stdio until Chrome closes it.
 pub async fn host_main() -> ExitCode {
-    #[cfg(unix)]
-    {
-        let Some(path) = socket_path() else {
-            eprintln!("[task-x chrome host] no HOME, so there is no place for the socket; set {SOCKET_ENV}");
-            return ExitCode::FAILURE;
-        };
-        match hub(tokio::io::stdin(), tokio::io::stdout(), &path).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("[task-x chrome host] {e}");
-                ExitCode::FAILURE
-            }
+    let Some(path) = socket_path() else {
+        eprintln!("[task-x chrome host] no HOME, so there is no place for the socket; set {SOCKET_ENV}");
+        return ExitCode::FAILURE;
+    };
+    match hub(tokio::io::stdin(), tokio::io::stdout(), &path).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("[task-x chrome host] {e}");
+            ExitCode::FAILURE
         }
-    }
-    #[cfg(not(unix))]
-    {
-        eprintln!("[task-x chrome host] the Chrome bridge needs a Unix socket (macOS or Linux)");
-        ExitCode::FAILURE
     }
 }
 
 /// A runtime's connection to the hub: requests go out one per line, replies are matched by id.
 pub struct Conn {
-    #[cfg(unix)]
     lines: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
-    #[cfg(unix)]
     write: tokio::net::unix::OwnedWriteHalf,
     next_id: u64,
 }
@@ -269,7 +259,6 @@ impl Conn {
         Self::connect_to(&socket_path()?).await.ok()
     }
 
-    #[cfg(unix)]
     pub async fn connect_to(path: &Path) -> io::Result<Self> {
         let stream = tokio::time::timeout(Duration::from_secs(2), tokio::net::UnixStream::connect(path))
             .await
@@ -278,13 +267,7 @@ impl Conn {
         Ok(Self { lines: BufReader::new(read).lines(), write, next_id: 1 })
     }
 
-    #[cfg(not(unix))]
-    pub async fn connect_to(_path: &Path) -> io::Result<Self> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "the Chrome bridge needs a Unix socket"))
-    }
-
     /// Sends one request and waits for its reply; events in between are skipped.
-    #[cfg(unix)]
     pub async fn call(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
@@ -307,12 +290,6 @@ impl Conn {
             }
         };
         tokio::time::timeout(timeout, wait).await.map_err(|_| format!("{method} timed out"))?
-    }
-
-    #[cfg(not(unix))]
-    pub async fn call(&mut self, method: &str, _params: Value, _timeout: Duration) -> Result<Value, String> {
-        let _ = self.next_id;
-        Err(format!("{method}: the Chrome bridge needs a Unix socket"))
     }
 }
 

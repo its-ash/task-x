@@ -143,7 +143,7 @@ pub fn workspace_disabled(root: &Path) -> Vec<String> {
 }
 
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+    std::env::var_os("HOME").map(PathBuf::from)
 }
 
 /// Every plugin found. `extra` are folders the client named; `disabled` names apply to all sources.

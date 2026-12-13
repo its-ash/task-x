@@ -15,7 +15,7 @@ const WEB_TOOLS = ['WebFetch', 'WebSearch'];
 const isExec = (p: string) => {
   try {
     if (!statSync(p).isFile()) return false;
-    accessSync(p, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+    accessSync(p, constants.X_OK);
     return true;
   } catch {
     return false;
@@ -26,7 +26,7 @@ const isExec = (p: string) => {
 export function findClaude(): string | undefined {
   const configured = vscode.workspace.getConfiguration(SECTION).get<string>('claudeCode.path', '').trim();
   if (configured) return path.isAbsolute(configured) && isExec(configured) ? configured : undefined;
-  const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const names = ['claude'];
   const home = homedir();
   const dirs = [...(process.env.PATH ?? '').split(path.delimiter), path.join(home, '.local', 'bin'), path.join(home, '.claude', 'local'), '/opt/homebrew/bin', '/usr/local/bin'];
   for (const d of dirs.filter(Boolean)) for (const n of names) if (isExec(path.join(d, n))) return path.join(d, n);

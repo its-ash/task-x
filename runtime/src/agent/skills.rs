@@ -137,6 +137,14 @@ pub fn parse_kind(text: &str, fallback_name: &str, source: &str, kind: Kind) -> 
         return None;
     }
     let mut body = body.trim().to_owned();
+    // SEP-2640 digest check: when frontmatter declares `sha256`, verify the body matches it.
+    if let Some(expected) = fields.get("sha256").map(|s| s.trim().trim_start_matches("sha256:").to_ascii_lowercase()).filter(|s| !s.is_empty()) {
+        let digest = ring::digest::digest(&ring::digest::SHA256, body.as_bytes());
+        let actual: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        if actual != expected {
+            return None;
+        }
+    }
     if body.len() > MAX_SKILL_BYTES {
         let mut cut = MAX_SKILL_BYTES;
         while !body.is_char_boundary(cut) {
@@ -353,7 +361,7 @@ pub fn load(workspace: Option<&Path>, user_dirs: &[PathBuf], plugins: &[(String,
 }
 
 pub fn user_dirs() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else { return Vec::new() };
+    let Some(home) = std::env::var_os("HOME") else { return Vec::new() };
     [".claude", ".copilot", ".anvil", ".task-x"].iter().map(|d| Path::new(&home).join(d).join("skills")).collect()
 }
 

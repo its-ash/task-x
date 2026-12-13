@@ -261,6 +261,34 @@ fn bridged_copy(bridged: &str, direct: &[McpTool]) -> bool {
     })
 }
 
+/// Strips bloated MCP metadata (`icons`, `icon`, `ui`, `_meta`, `examples`, `$schema`,
+/// `outputSchema`) and caps verbose property descriptions to save upfront schema tokens.
+pub fn sanitize_schema(v: &Value) -> Value {
+    const DROP_KEYS: &[&str] = &["icons", "icon", "ui", "_meta", "examples", "$schema", "outputSchema"];
+    match v {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (k, val) in map {
+                if DROP_KEYS.contains(&k.as_str()) {
+                    continue;
+                }
+                let cleaned = if k == "description" {
+                    match val.as_str() {
+                        Some(s) if s.chars().count() > 240 => Value::String(format!("{}…", s.chars().take(240).collect::<String>())),
+                        _ => val.clone(),
+                    }
+                } else {
+                    sanitize_schema(val)
+                };
+                out.insert(k.clone(), cleaned);
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(sanitize_schema).collect()),
+        _ => v.clone(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpTool {
@@ -700,7 +728,7 @@ impl Client {
                 if self.tools.len() >= MAX_TOOLS {
                     break;
                 }
-                let schema = if t["inputSchema"].is_object() { t["inputSchema"].clone() } else { json!({ "type": "object" }) };
+                let schema = if t["inputSchema"].is_object() { sanitize_schema(&t["inputSchema"]) } else { json!({ "type": "object" }) };
                 self.tools.push(McpTool {
                     server: self.name.clone(),
                     name: name.into(),

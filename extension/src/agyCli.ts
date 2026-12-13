@@ -20,7 +20,7 @@ const QUERY_TIMEOUT_MS = 90_000;
 const isExec = (p: string) => {
   try {
     if (!statSync(p).isFile()) return false;
-    accessSync(p, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+    accessSync(p, constants.X_OK);
     return true;
   } catch {
     return false;
@@ -31,7 +31,7 @@ const isExec = (p: string) => {
 export function findAgy(): string | undefined {
   const configured = vscode.workspace.getConfiguration(SECTION).get<string>('agy.path', '').trim();
   if (configured) return path.isAbsolute(configured) && isExec(configured) ? configured : undefined;
-  const names = process.platform === 'win32' ? ['agy.exe', 'agy.cmd'] : ['agy'];
+  const names = ['agy'];
   const home = homedir();
   const dirs = [...(process.env.PATH ?? '').split(path.delimiter), path.join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
   for (const d of dirs.filter(Boolean)) for (const n of names) if (isExec(path.join(d, n))) return path.join(d, n);

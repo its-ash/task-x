@@ -60,7 +60,7 @@ pub fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
     if let Some(t) = req.temperature {
         options["temperature"] = json!(t);
     }
-    let mut body = json!({ "model": cfg.model, "messages": messages(req), "stream": true, "options": options });
+    let mut body = json!({ "model": cfg.model, "messages": messages(req), "stream": true, "keep_alive": "60m", "options": options });
     // gpt-oss takes a thinking level; other models only on or off, so they keep their default.
     if let Some(e) = req.effort.filter(|_| cfg.model.starts_with("gpt-oss")) {
         body["think"] = json!(e.three_level());

@@ -50,15 +50,25 @@ pub fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
             let content: Vec<Value> = m
                 .content
                 .iter()
-                .map(|p| match p {
-                    ContentPart::Text { text } => json!({ "type": "text", "text": text }),
-                    ContentPart::ToolUse { id, name, input } => json!({ "type": "tool_use", "id": id, "name": name, "input": input }),
+                .filter_map(|p| match p {
+                    ContentPart::Text { text } => Some(json!({ "type": "text", "text": text })),
+                    ContentPart::ToolUse { id, name, input } => Some(json!({ "type": "tool_use", "id": id, "name": name, "input": input })),
                     ContentPart::ToolResult { tool_use_id, content, is_error, .. } => {
-                        json!({ "type": "tool_result", "tool_use_id": tool_use_id, "content": content, "is_error": is_error })
+                        Some(json!({ "type": "tool_result", "tool_use_id": tool_use_id, "content": content, "is_error": is_error }))
                     }
                     ContentPart::Image { media_type, data } => {
-                        json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } })
+                        Some(json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } }))
                     }
+                    ContentPart::Reasoning { provider, model, text, signature }
+                        if *provider == ProviderKind::Anthropic && model == &cfg.model =>
+                    {
+                        let mut b = json!({ "type": "thinking", "thinking": text.as_deref().unwrap_or("") });
+                        if let Some(sig) = signature {
+                            b["signature"] = json!(sig);
+                        }
+                        Some(b)
+                    }
+                    ContentPart::Reasoning { .. } => None,
                 })
                 .collect();
             json!({ "role": m.role, "content": content })
@@ -73,6 +83,9 @@ pub fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
     }
     if let Some(e) = req.effort.and_then(|e| effort(&cfg.model, e)) {
         body["output_config"] = json!({ "effort": e });
+        if is_adaptive_thinking(&cfg.model) {
+            body["thinking"] = json!({ "type": "adaptive" });
+        }
     }
     if !req.tools.is_empty() {
         body["tools"] =
@@ -84,6 +97,13 @@ pub fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
 
 /// `output_config.effort` for the models that take it, else `None` (older models reject it). Opus 4.5
 /// takes `low` to `high` and the 4.6 models have no `xhigh`, so a level they lack is lowered.
+fn is_adaptive_thinking(model: &str) -> bool {
+    let m = model.trim_start_matches("anthropic.");
+    ["claude-fable", "claude-mythos", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-opus-4-7", "claude-opus-4-8"]
+        .iter()
+        .any(|p| m.starts_with(p))
+}
+
 fn effort(model: &str, e: Effort) -> Option<&'static str> {
     let m = model.trim_start_matches("anthropic.");
     let all = ["claude-fable", "claude-mythos", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-opus-4-7", "claude-opus-4-8"];
@@ -167,9 +187,16 @@ struct ToolBlock {
 }
 
 #[derive(Default)]
+struct ThinkingBlock {
+    text: String,
+    signature: String,
+}
+
+#[derive(Default)]
 pub struct Decoder {
     sse: SseParser,
     tools: BTreeMap<u64, ToolBlock>,
+    thinking: BTreeMap<u64, ThinkingBlock>,
     stop: Option<StopReason>,
     done: bool,
 }
@@ -194,6 +221,9 @@ impl Decoder {
                         let name = b["name"].as_str().unwrap_or_default().to_owned();
                         self.tools.insert(idx, ToolBlock { id, name, json: String::new() });
                     }
+                    Some("thinking") => {
+                        self.thinking.insert(idx, ThinkingBlock::default());
+                    }
                     _ => {}
                 }
             }
@@ -210,12 +240,28 @@ impl Decoder {
                             tb.json.push_str(p);
                         }
                     }
+                    Some("thinking_delta") => {
+                        if let (Some(th), Some(t)) = (self.thinking.get_mut(&idx), d["thinking"].as_str()) {
+                            th.text.push_str(t);
+                        }
+                    }
+                    Some("signature_delta") => {
+                        if let (Some(th), Some(s)) = (self.thinking.get_mut(&idx), d["signature"].as_str()) {
+                            th.signature.push_str(s);
+                        }
+                    }
                     _ => {}
                 }
             }
             "content_block_stop" => {
                 if let Some(tb) = self.tools.remove(&idx) {
                     out.push(finish_tool(tb)?);
+                }
+                if let Some(th) = self.thinking.remove(&idx) {
+                    out.push(StreamEvent::Reasoning {
+                        text: (!th.text.is_empty()).then_some(th.text),
+                        signature: (!th.signature.is_empty()).then_some(th.signature),
+                    });
                 }
             }
             "message_delta" => {
@@ -334,6 +380,7 @@ mod tests {
             temperature: None,
             context_window: None,
             effort: Some(Effort::Xhigh),
+            session_id: None,
         };
         let r = chat_request(&cfg(), &req);
         assert_eq!(r.url, "https://api.anthropic.com/v1/messages");

@@ -90,7 +90,7 @@ impl Event {
 pub fn claude_tool_name(tool: &str) -> &str {
     match tool {
         "run_command" | "run_tests" | "check_build" | "run_linter" | "format_code" => "Bash",
-        "replace_text" | "edit_files" | "apply_patch" | "insert_at_line" | "delete_range" | "replace_all" => "Edit",
+        "replace_text" | "edit_files" | "apply_patch" | "insert_at_line" | "delete_range" | "replace_all" | "replace_symbol_body" | "insert_after_symbol" => "Edit",
         "create_file" => "Write",
         "read_file" | "read_range" | "read_symbol" | "read_multiple_files" | "get_file_outline" => "Read",
         "search_text" | "search_regex" | "multi_search" | "find_symbol" | "find_references" => "Grep",
@@ -269,12 +269,7 @@ pub fn load_workspace(root: &Path) -> Result<Vec<Hook>, String> {
 /// The shell expands `$CLAUDE_PLUGIN_ROOT` from the environment, so a folder with spaces stays one word.
 fn shell(command: &str, root: &Path) -> Vec<String> {
     let root = root.to_string_lossy();
-    if cfg!(windows) {
-        let line = command.replace("${CLAUDE_PLUGIN_ROOT}", "%CLAUDE_PLUGIN_ROOT%").replace("$CLAUDE_PLUGIN_ROOT", "%CLAUDE_PLUGIN_ROOT%");
-        vec!["cmd".into(), "/C".into(), format!("set \"CLAUDE_PLUGIN_ROOT={root}\" && {line}")]
-    } else {
-        vec!["env".into(), format!("CLAUDE_PLUGIN_ROOT={root}"), "sh".into(), "-c".into(), command.to_owned()]
-    }
+    vec!["env".into(), format!("CLAUDE_PLUGIN_ROOT={root}"), "sh".into(), "-c".into(), command.to_owned()]
 }
 
 /// Hooks in Claude Code's format: `{ "hooks": { "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "…", "timeout": 30 }] }] } }`.

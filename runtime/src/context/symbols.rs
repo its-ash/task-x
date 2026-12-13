@@ -122,6 +122,72 @@ pub struct FileSymbols {
     pub direct: BTreeSet<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolSpan {
+    pub name: String,
+    pub kind: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+    /// 1-based inclusive.
+    pub start_line: u32,
+    pub end_line: u32,
+    /// 0-based position of the identifier token (for VS Code LSP queries).
+    pub name_line: u32,
+    pub name_col: u32,
+}
+
+/// Returns true when Tree-sitter reports any syntax error node in `source`.
+pub fn has_syntax_error(lang: Lang, source: &str) -> bool {
+    let mut parser = Parser::new();
+    if parser.set_language(&lang.grammar()).is_err() {
+        return false;
+    }
+    parser.parse(source, None).is_some_and(|t| t.root_node().has_error())
+}
+
+/// Exact byte ranges and identifier coordinates for all definitions matching `target` in `source`.
+pub fn symbol_spans(lang: Lang, source: &str, target: &str) -> Vec<SymbolSpan> {
+    let Some(query) = lang.query() else { return Vec::new() };
+    let mut parser = Parser::new();
+    if parser.set_language(&lang.grammar()).is_err() {
+        return Vec::new();
+    }
+    let Some(tree) = parser.parse(source, None) else { return Vec::new() };
+    let names = query.capture_names();
+    let mut out = Vec::new();
+    let mut cursor = QueryCursor::new();
+    let mut matches = cursor.matches(query, tree.root_node(), source.as_bytes());
+    while let Some(m) = matches.next() {
+        let mut name_node = None;
+        let mut def_node = None;
+        for c in m.captures() {
+            let cap = names[c.index as usize];
+            if cap == "name" {
+                name_node = Some(c.node);
+            } else if let Some(kind) = cap.strip_prefix("definition.") {
+                def_node = Some((kind, c.node));
+            }
+        }
+        let (Some(n_node), Some((kind, d_node))) = (name_node, def_node) else { continue };
+        let Ok(sym) = n_node.utf8_text(source.as_bytes()) else { continue };
+        if sym != target {
+            continue;
+        }
+        let p = n_node.start_position();
+        out.push(SymbolSpan {
+            name: sym.to_owned(),
+            kind: kind.to_owned(),
+            start_byte: d_node.start_byte(),
+            end_byte: d_node.end_byte(),
+            start_line: d_node.start_position().row as u32 + 1,
+            end_line: d_node.end_position().row as u32 + 1,
+            name_line: p.row as u32,
+            name_col: p.column as u32,
+        });
+    }
+    out
+}
+
 /// Parent node kinds that make a name a member access in the supported grammars.
 const MEMBER_PARENTS: &[&str] = &["field_expression", "member_expression", "attribute", "selector_expression"];
 

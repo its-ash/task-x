@@ -4,7 +4,7 @@ import path from 'node:path';
 import { type InitializeResult, PROTOCOL_VERSION } from './protocol.js';
 import { JsonRpcClient } from './rpc.js';
 
-const BINARY = process.platform === 'win32' ? 'task-x-runtime.exe' : 'task-x-runtime';
+const BINARY = 'task-x-runtime';
 const INIT_TIMEOUT_MS = 10_000;
 const SHUTDOWN_TIMEOUT_MS = 3_000;
 // Only these variables reach the runtime; it needs network/proxy/locale settings, not the full host env.
@@ -16,16 +16,6 @@ export const ENV_ALLOWLIST = [
   'LOGNAME',
   'CLAUDE_CONFIG_DIR',
   'XDG_CONFIG_HOME',
-  'USERPROFILE',
-  'SYSTEMROOT',
-  'SYSTEMDRIVE',
-  'HOMEDRIVE',
-  'HOMEPATH',
-  'APPDATA',
-  'LOCALAPPDATA',
-  'PROGRAMFILES',
-  'COMSPEC',
-  'PATHEXT',
   'TMPDIR',
   'TEMP',
   'TMP',
@@ -58,7 +48,7 @@ export const runtimeEnv = (): NodeJS.ProcessEnv => Object.fromEntries(ENV_ALLOWL
 function isExecutable(p: string): boolean {
   try {
     if (!statSync(p).isFile()) return false;
-    accessSync(p, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+    accessSync(p, constants.X_OK);
     return true;
   } catch {
     return false;

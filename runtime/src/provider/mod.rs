@@ -2,6 +2,7 @@
 //! normalized `StreamEvent`s. Everything provider-specific stays in the adapter modules.
 
 pub mod anthropic;
+pub mod gemini;
 pub mod ollama;
 pub mod openai;
 pub mod stream;
@@ -23,7 +24,7 @@ const MAX_LISTED_MODELS: usize = 500;
 /// Ollama models asked about with `/api/show`, and how many of those requests run at once.
 const MAX_SHOWN_MODELS: usize = 100;
 const SHOW_BATCH: usize = 8;
-const SENSITIVE_HEADERS: [&str; 2] = ["authorization", "x-api-key"];
+const SENSITIVE_HEADERS: [&str; 3] = ["authorization", "x-api-key", "x-goog-api-key"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -52,6 +53,7 @@ impl HttpRequest {
 fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
     match cfg.kind {
         ProviderKind::Anthropic => anthropic::chat_request(cfg, req),
+        ProviderKind::Gemini => gemini::chat_request(cfg, req),
         ProviderKind::OpenAi | ProviderKind::OpenAiCompatible => openai::chat_request(cfg, req),
         ProviderKind::Ollama => ollama::chat_request(cfg, req),
     }
@@ -60,6 +62,7 @@ fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
 fn decoder(kind: ProviderKind) -> Box<dyn StreamDecoder> {
     match kind {
         ProviderKind::Anthropic => Box::<anthropic::Decoder>::default(),
+        ProviderKind::Gemini => Box::<gemini::Decoder>::default(),
         ProviderKind::OpenAi | ProviderKind::OpenAiCompatible => Box::<openai::Decoder>::default(),
         ProviderKind::Ollama => Box::<ollama::Decoder>::default(),
     }
@@ -208,10 +211,10 @@ impl Providers {
         }
         type Parse = fn(&Value) -> Vec<Vec<f32>>;
         let (req, parse): (_, Parse) = match cfg.kind {
-            ProviderKind::Anthropic => {
+            ProviderKind::Anthropic | ProviderKind::Gemini => {
                 return Err(ProviderError::new(
                     ErrorKind::InvalidConfig,
-                    "Anthropic has no embeddings API: pick an Ollama embedding model (for example nomic-embed-text) or an OpenAI one (text-embedding-3-small)",
+                    "This provider has no embeddings adapter here: pick an Ollama embedding model (for example nomic-embed-text) or an OpenAI one (text-embedding-3-small)",
                 ));
             }
             ProviderKind::OpenAi | ProviderKind::OpenAiCompatible => (openai::embed_request(&cfg, texts), openai::parse_embeddings),
@@ -228,6 +231,7 @@ impl Providers {
         let cfg = cfg.resolve()?;
         let (req, parse): (_, fn(&Value) -> Vec<String>) = match cfg.kind {
             ProviderKind::Anthropic => (anthropic::models_request(&cfg), anthropic::parse_models),
+            ProviderKind::Gemini => (gemini::models_request(&cfg), gemini::parse_models),
             ProviderKind::OpenAi | ProviderKind::OpenAiCompatible => (openai::models_request(&cfg), openai::parse_models),
             ProviderKind::Ollama => (ollama::models_request(&cfg), ollama::parse_models),
         };
@@ -245,6 +249,9 @@ impl Providers {
         let mut out = match r.kind {
             ProviderKind::Anthropic => {
                 anthropic::parse_model_infos(&self.get_json(anthropic::models_request(&r), r.timeout, cancel).await?)
+            }
+            ProviderKind::Gemini => {
+                gemini::parse_model_infos(&self.get_json(gemini::models_request(&r), r.timeout, cancel).await?)
             }
             ProviderKind::OpenAi | ProviderKind::OpenAiCompatible => {
                 openai::parse_model_infos(r.kind, &self.get_json(openai::models_request(&r), r.timeout, cancel).await?)
@@ -343,6 +350,10 @@ pub async fn context_window_dynamic(providers: &Providers, p: &ProviderConfig, c
             let res = providers.get_json(anthropic::models_request(&cfg), cfg.timeout, cancel).await;
             res.ok().and_then(|v| anthropic::parse_context_window(&p.model, &v))
         }
+        ProviderKind::Gemini => {
+            let res = providers.get_json(gemini::models_request(&cfg), cfg.timeout, cancel).await;
+            res.ok().and_then(|v| gemini::parse_context_window(&p.model, &v))
+        }
         ProviderKind::Ollama => {
             let res = providers.get_json(ollama::show_request(&cfg), cfg.timeout, cancel).await;
             res.ok().and_then(|v| ollama::parse_context_window(&v))
@@ -359,6 +370,7 @@ pub async fn context_window_dynamic(providers: &Providers, p: &ProviderConfig, c
 pub fn output_tokens(p: &ProviderConfig) -> u32 {
     match p.kind {
         ProviderKind::Anthropic => anthropic::output_tokens(&p.model),
+        ProviderKind::Gemini => gemini::output_tokens(&p.model),
         ProviderKind::OpenAi => openai::output_tokens(&p.model),
         ProviderKind::Ollama => 16_384,
         ProviderKind::OpenAiCompatible => 8_192,
@@ -372,6 +384,7 @@ pub fn context_window(p: &ProviderConfig) -> usize {
     }
     match p.kind {
         ProviderKind::Anthropic => anthropic::context_window(&p.model),
+        ProviderKind::Gemini => gemini::context_window(&p.model).unwrap_or(1_048_576),
         ProviderKind::OpenAi => openai::context_window(&p.model),
         ProviderKind::Ollama => ollama::DEFAULT_CONTEXT_WINDOW,
         // Unknown servers: a common size that most hosted and local models support.

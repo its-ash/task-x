@@ -14,11 +14,12 @@ export const ErrorCode = {
   RequestCancelled: -32800,
 } as const;
 
-export const PROVIDER_KINDS = ['anthropic', 'openai', 'openaiCompatible', 'ollama'] as const;
+export const PROVIDER_KINDS = ['anthropic', 'gemini', 'openai', 'openaiCompatible', 'ollama'] as const;
 export type ProviderKind = (typeof PROVIDER_KINDS)[number];
 
 export const PROVIDER_LABELS: Record<ProviderKind, string> = {
   anthropic: 'Anthropic Claude',
+  gemini: 'Google Gemini',
   openai: 'OpenAI',
   openaiCompatible: 'OpenAI-compatible',
   ollama: 'Ollama (local)',
@@ -29,10 +30,49 @@ export const requiresApiKey = (kind: ProviderKind) => kind !== 'ollama';
 
 export const DEFAULT_BASE_URLS: Record<ProviderKind, string> = {
   anthropic: 'https://api.anthropic.com',
+  gemini: 'https://generativelanguage.googleapis.com/v1beta',
   openai: 'https://api.openai.com/v1',
   openaiCompatible: '',
   ollama: 'http://127.0.0.1:11434',
 };
+
+export interface EditorDiagnosticsParams {
+  paths: string[];
+}
+
+export interface EditorDiagnosticItem {
+  path: string;
+  line: number;
+  col: number;
+  severity: 'error' | 'warning';
+  source: string;
+  message: string;
+}
+
+export interface EditorDiagnosticsResult {
+  diagnostics: EditorDiagnosticItem[];
+}
+
+export interface EditorLspParams {
+  kind: 'references' | 'definition' | 'implementation' | 'callHierarchy';
+  path: string;
+  /** 0-based line and character. */
+  line: number;
+  character: number;
+}
+
+export interface LspLocation {
+  path: string;
+  line: number;
+  col: number;
+}
+
+export interface EditorLspResult {
+  locations: LspLocation[];
+  callers?: { name: string; path: string; line: number }[];
+  callees?: { name: string; path: string; line: number }[];
+  error?: string;
+}
 
 export interface ProviderConfig {
   kind: ProviderKind;

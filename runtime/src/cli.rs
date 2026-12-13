@@ -173,6 +173,7 @@ pub fn provider(o: &Options, env: &dyn Fn(&str) -> Option<String>) -> Result<Pro
     let key_var = o.api_key_env.clone().unwrap_or_else(|| {
         match kind {
             ProviderKind::Anthropic => "ANTHROPIC_API_KEY",
+            ProviderKind::Gemini => "GEMINI_API_KEY",
             ProviderKind::OpenAi => "OPENAI_API_KEY",
             _ => "TASK_X_API_KEY",
         }
@@ -181,6 +182,7 @@ pub fn provider(o: &Options, env: &dyn Fn(&str) -> Option<String>) -> Result<Pro
     let model = o.model.clone().or_else(|| env("TASK_X_MODEL")).unwrap_or_else(|| {
         match kind {
             ProviderKind::Anthropic => "claude-sonnet-5-5",
+            ProviderKind::Gemini => "gemini-4-neon",
             ProviderKind::OpenAi => "gpt-5",
             ProviderKind::OpenAiCompatible => "",
             ProviderKind::Ollama => "qwen3",
@@ -507,7 +509,7 @@ pub fn render(event: &Value, quiet: bool) -> Option<(bool, String)> {
 }
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+    std::env::var_os("HOME").map(PathBuf::from)
 }
 
 /// Asks a yes/no question on the terminal. No terminal: the default.
@@ -812,6 +814,7 @@ impl Session {
             steers: Arc::default(),
             tool_cancels: Arc::default(),
             plugins: Arc::new(RwLock::new(agent::plugins::Settings { workspace_trusted: trusted, ..Default::default() })),
+            client_rpc: None,
         };
         let mut task_id = o.resume.clone();
         if o.continue_last && task_id.is_none() {

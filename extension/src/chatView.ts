@@ -3717,7 +3717,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   private findCliBin(bin: string): string | undefined {
-    const ext = process.platform === 'win32' ? '.exe' : '';
+    const ext = '';
     const dirs = [
       ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean),
       path.join(os.homedir(), '.local', 'bin'),

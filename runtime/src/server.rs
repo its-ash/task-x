@@ -301,7 +301,7 @@ struct McpParams {
 
 /// The home folder, for reading other tools' MCP settings.
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+    std::env::var_os("HOME").map(PathBuf::from)
 }
 
 #[derive(Deserialize)]
@@ -1077,6 +1077,7 @@ impl Server {
         let out = self.clone();
         let ask = self.clone();
         let asker = self.clone();
+        let rpc_srv = self.clone();
         Host {
             providers: self.providers.clone(),
             workspace: self.workspace.clone(),
@@ -1110,6 +1111,10 @@ impl Server {
                     serde_json::from_value(v).ok()
                 })
             }),
+            client_rpc: Some(Arc::new(move |method: &'static str, params: Value, cancel| {
+                let rpc_srv = rpc_srv.clone();
+                Box::pin(async move { rpc_srv.request_client(method, params, &cancel).await.ok() })
+            })),
         }
     }
 
@@ -1725,6 +1730,7 @@ impl Server {
                 temperature: None,
                 context_window: None,
                 effort: None,
+                session_id: None,
             };
             let out = self.providers.stream_chat(&provider, &req, cancel, |_| {}).await.map_err(provider_error)?;
             if out.text.trim().is_empty() {
@@ -1781,6 +1787,7 @@ impl Server {
                 temperature: Some(0.2),
                 context_window: None,
                 effort: None,
+                session_id: None,
             };
             let out = self.providers.stream_chat(&provider, &req, cancel, |_| {}).await.map_err(provider_error)?;
             let refined = clean_refined(&out.text);

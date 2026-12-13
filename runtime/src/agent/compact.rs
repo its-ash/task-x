@@ -33,6 +33,8 @@ const WRITE_TOOLS: &[&str] = &[
     "replace_text",
     "replace_all",
     "insert_at_line",
+    "replace_symbol_body",
+    "insert_after_symbol",
     "delete_range",
     "create_file",
     "delete_file",
@@ -58,6 +60,9 @@ pub fn estimate_tokens(system: &str, messages: &[Message]) -> usize {
                 ContentPart::ToolResult { content, .. } => content.len(),
                 // Providers bill an image at roughly 1600 tokens, whatever its base64 size.
                 ContentPart::Image { .. } => 1_600 * CHARS_PER_TOKEN,
+                ContentPart::Reasoning { text, signature, .. } => {
+                    text.as_deref().map_or(0, str::len) + signature.as_deref().map_or(0, str::len)
+                }
             };
         }
     }
@@ -127,6 +132,15 @@ pub fn prune(messages: &mut [Message]) -> Pruned {
     }
     let calls: HashMap<String, (String, Vec<String>, usize)> =
         calls.into_iter().map(|(k, (n, f, i))| (k.to_owned(), (n.to_owned(), f, i))).collect();
+    // Exempt files the agent re-fetched twice or more so masking does not trigger a re-fetch loop.
+    let mut read_counts: HashMap<String, usize> = HashMap::new();
+    for (name, files, _) in calls.values() {
+        if READ_TOOLS.contains(&name.as_str()) {
+            for f in files {
+                *read_counts.entry(f.clone()).or_insert(0) += 1;
+            }
+        }
+    }
     let mut out = Pruned::default();
     for (i, m) in messages.iter_mut().enumerate().take(recent).skip(1) {
         for p in &mut m.content {
@@ -135,12 +149,13 @@ pub fn prune(messages: &mut [Message]) -> Pruned {
                 continue;
             }
             let (name, files, at) = calls.get(tool_use_id).cloned().unwrap_or_default();
+            let frequently_reread = READ_TOOLS.contains(&name.as_str()) && files.iter().any(|f| read_counts.get(f).copied().unwrap_or(0) >= 2);
             let superseded = READ_TOOLS.contains(&name.as_str()) && files.iter().any(|f| last_touch.get(f).is_some_and(|&j| j > at));
             let replacement = if superseded {
                 Some(format!("{MARK} {name} of {}: a later read or edit of this file replaced it.", files.join(", ")))
             } else if content.len() >= MIN_DUPLICATE_CHARS && last_same.get(&hash(content)).is_some_and(|&j| j > i) {
                 Some(format!("{MARK} same output as a later {name} call."))
-            } else if content.len() > MAX_OLD_RESULT_CHARS {
+            } else if !frequently_reread && content.len() > MAX_OLD_RESULT_CHARS {
                 Some(head_tail(&name, content))
             } else {
                 None

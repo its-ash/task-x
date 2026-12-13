@@ -183,6 +183,8 @@ fn is_write_tool(tool: &str) -> bool {
             | "replace_all"
             | "edit_files"
             | "insert_at_line"
+            | "replace_symbol_body"
+            | "insert_after_symbol"
             | "delete_range"
             | "apply_patch"
             | "create_file"
@@ -426,7 +428,7 @@ fn already_recorded_in_run(log: &EditLog, task_id: &str, start_op: usize, path: 
 }
 
 pub fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).filter(|h| !h.is_empty()).map(PathBuf::from)
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
 fn should_disable_agy_server(key: &str, disabled_lower: &HashSet<String>, chrome: bool) -> bool {
@@ -640,10 +642,7 @@ pub fn agy_toolless_home() -> Option<PathBuf> {
                 let _ = std::fs::remove_file(dst);
             }
         }
-        #[cfg(unix)]
         let _ = std::os::unix::fs::symlink(src, dst);
-        #[cfg(not(unix))]
-        let _ = std::fs::copy(src, dst);
     };
     for name in ["antigravity-oauth-token", "installation_id", "settings.json", "jetski_state.pbtxt"] {
         link_file(&real_agy.join(name), &dst_agy.join(name));

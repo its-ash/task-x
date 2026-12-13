@@ -36,11 +36,10 @@ impl Env {
         Self { home, root, trusted, vars: std::env::vars().collect(), os: std::env::consts::OS, list: list_dir }
     }
 
-    /// `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `~/.config` elsewhere.
+    /// `~/Library/Application Support` on macOS, `~/.config` elsewhere.
     fn app_dir(&self) -> PathBuf {
         match self.os {
             "macos" => self.home.join("Library").join("Application Support"),
-            "windows" => self.vars.get("APPDATA").map_or_else(|| self.home.join("AppData").join("Roaming"), PathBuf::from),
             _ => self.vars.get("XDG_CONFIG_HOME").map_or_else(|| self.home.join(".config"), PathBuf::from),
         }
     }
@@ -329,15 +328,9 @@ pub fn server_fingerprint(s: &ServerConfig) -> Option<String> {
         return (!u.is_empty()).then(|| format!("url:{u}"));
     }
     let base = cmd
-        .rsplit(['/', '\\'])
+        .rsplit('/')
         .next()
         .unwrap_or(cmd)
-        .trim_end_matches(".cmd")
-        .trim_end_matches(".CMD")
-        .trim_end_matches(".exe")
-        .trim_end_matches(".EXE")
-        .trim_end_matches(".bat")
-        .trim_end_matches(".BAT")
         .to_ascii_lowercase();
     let cwd = s
         .cwd

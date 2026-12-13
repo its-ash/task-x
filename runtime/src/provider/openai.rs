@@ -6,8 +6,15 @@ use super::types::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
-fn headers(cfg: &ResolvedConfig) -> Vec<(&'static str, String)> {
-    cfg.api_key.iter().map(|k| ("authorization", format!("Bearer {k}"))).collect()
+fn headers(cfg: &ResolvedConfig, session_id: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut h: Vec<(&'static str, String)> = cfg.api_key.iter().map(|k| ("authorization", format!("Bearer {k}"))).collect();
+    // OpenRouter sticky worker routing activates on Turn 1 when x-session-id is supplied.
+    if cfg.base_url.host_str().is_some_and(|host| host.contains("openrouter.ai")) {
+        if let Some(sid) = session_id.filter(|s| !s.is_empty() && s.len() <= 256) {
+            h.push(("x-session-id", sid.to_owned()));
+        }
+    }
+    h
 }
 
 pub fn tool_specs(tools: &[ToolSpec]) -> Vec<Value> {
@@ -89,7 +96,12 @@ pub fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
     if !req.tools.is_empty() {
         body["tools"] = json!(tool_specs(&req.tools));
     }
-    HttpRequest::post(cfg.endpoint("/chat/completions"), headers(cfg), body)
+    if cfg.base_url.host_str().is_some_and(|host| host.contains("openrouter.ai")) {
+        if let Some(sid) = req.session_id.as_deref().filter(|s| !s.is_empty() && s.len() <= 256) {
+            body["session_id"] = json!(sid);
+        }
+    }
+    HttpRequest::post(cfg.endpoint("/chat/completions"), headers(cfg, req.session_id.as_deref()), body)
 }
 
 /// `gpt-5*` and `o1`, `o3`, `o4`, … (also behind a `vendor/` prefix): the models that reason before
@@ -129,7 +141,7 @@ pub fn context_window(model: &str) -> usize {
 
 /// `POST /embeddings` for a batch of texts.
 pub fn embed_request(cfg: &ResolvedConfig, texts: &[String]) -> HttpRequest {
-    HttpRequest::post(cfg.endpoint("/embeddings"), headers(cfg), json!({ "model": cfg.model, "input": texts }))
+    HttpRequest::post(cfg.endpoint("/embeddings"), headers(cfg, None), json!({ "model": cfg.model, "input": texts }))
 }
 
 /// The vectors of an embeddings response, in input order.
@@ -140,7 +152,7 @@ pub fn parse_embeddings(v: &Value) -> Vec<Vec<f32>> {
 }
 
 pub fn models_request(cfg: &ResolvedConfig) -> HttpRequest {
-    HttpRequest::get(cfg.endpoint("/models"), headers(cfg))
+    HttpRequest::get(cfg.endpoint("/models"), headers(cfg, None))
 }
 
 pub fn parse_models(v: &Value) -> Vec<String> {

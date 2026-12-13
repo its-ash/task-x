@@ -155,7 +155,7 @@ fn d_depth() -> u32 {
 /// The deepest subagent nesting `limits.maxDepth` allows.
 const MAX_DEPTH: u32 = 3;
 fn d_compact_percent() -> u32 {
-    70
+    80
 }
 const MIN_WINDOW: usize = 4_000;
 fn d_iter() -> u32 {
@@ -521,6 +521,8 @@ impl Answers {
 /// The answers, or `None` when the user dismissed the questions.
 pub type AskFn = Arc<dyn Fn(AskRequest, CancellationToken) -> BoxFuture<'static, Option<Answers>> + Send + Sync>;
 pub type EmitFn = Arc<dyn Fn(&str, Value) + Send + Sync>;
+/// Optional reverse JSON-RPC call into the editor client (e.g. `editor/diagnostics`, `editor/lsp`).
+pub type ClientRpcFn = Arc<dyn Fn(&'static str, Value, CancellationToken) -> BoxFuture<'static, Option<Value>> + Send + Sync>;
 
 /// Messages waiting for each running top-level task, by task id (`agent/steer`).
 pub type Steers = Arc<Mutex<HashMap<String, Vec<String>>>>;
@@ -551,6 +553,8 @@ pub struct Host {
     pub tool_cancels: Arc<Mutex<HashMap<String, CancellationToken>>>,
     /// Extra plugin folders and disabled plugins (`plugins/configure`).
     pub plugins: Arc<RwLock<plugins::Settings>>,
+    /// Reverse RPC into the editor client (VS Code LSP + live Problems diagnostics), when connected.
+    pub client_rpc: Option<ClientRpcFn>,
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -617,6 +621,18 @@ fn preview(name: &str, input: &Value) -> Option<String> {
             input["end"].as_u64().unwrap_or(1)
         )),
         "apply_patch" => input["patch"].as_str().map(|p| truncate(p, 6_000)),
+        "replace_symbol_body" => Some(format!(
+            "{}: replace symbol {}\n{}",
+            input["path"].as_str()?,
+            input["symbol"].as_str()?,
+            truncate(input["newCode"].as_str()?, 2_000)
+        )),
+        "insert_after_symbol" => Some(format!(
+            "{}: insert after symbol {}\n{}",
+            input["path"].as_str()?,
+            input["symbol"].as_str()?,
+            truncate(input["code"].as_str()?, 2_000)
+        )),
         "create_file" => Some(format!("create {} ({} bytes)", input["path"].as_str()?, input["content"].as_str()?.len())),
         "delete_file" => Some(format!("delete {}", input["path"].as_str()?)),
         "run_command" => {
@@ -745,6 +761,8 @@ struct Run {
     isolated: bool,
     /// `RunParams::chrome`: `browser` uses only the user's Chrome and asks before every call.
     chrome: bool,
+    /// Iteration number of the last batched observation-masking pass ("mask late, not often").
+    last_prune_turn: u32,
 }
 
 /// Whether a call may change files, so the timeline takes a snapshot after its step. Unknown and
@@ -792,6 +810,7 @@ const CORE_TOOLS: &[&str] = &[
     "todo_write",
 ];
 const FIND_TOOL: &str = "find_tool";
+const LSP_QUERY: &str = "lsp_query";
 const SUMMARIZE: &str = "summarize_file";
 const SEMANTIC: &str = "semantic_search";
 const DOCS_SEARCH: &str = "docs_search";
@@ -842,6 +861,20 @@ fn find_tool_spec(deferred: &[crate::provider::ToolSpec]) -> crate::provider::To
             "names": { "type": "array", "items": { "type": "string" } },
             "query": { "type": "string" }
         }, "additionalProperties": false }),
+    }
+}
+
+fn lsp_spec() -> crate::provider::ToolSpec {
+    crate::provider::ToolSpec {
+        name: LSP_QUERY.into(),
+        description: "Query VS Code's live Language Server Protocol (LSP) for type-checked references, definitions, implementations, or call hierarchy without spawning extra language servers. Pass `symbol` (resolved via Tree-sitter) or 1-based `line` and `col`.".into(),
+        input_schema: json!({ "type": "object", "properties": {
+            "kind": { "type": "string", "enum": ["references", "definition", "implementation", "callHierarchy"] },
+            "path": { "type": "string", "description": "Workspace-relative file path" },
+            "symbol": { "type": "string", "description": "Exact symbol name in `path` (resolved to line/col automatically)" },
+            "line": { "type": "integer", "minimum": 1, "description": "1-based line (optional when `symbol` is given)" },
+            "col": { "type": "integer", "minimum": 1, "description": "1-based column (optional)" }
+        }, "required": ["kind", "path"], "additionalProperties": false }),
     }
 }
 
@@ -948,6 +981,8 @@ enum Target {
     FindTool,
     /// `summarize_file`: a helper model reads the file and returns a summary.
     Summarize,
+    /// `lsp_query`: live VS Code LSP bridge (`editor/lsp`).
+    Lsp,
     /// `semantic_search` over the project, and `docs_search` over indexed docs.
     Semantic,
     Docs,
@@ -1189,7 +1224,7 @@ impl Target {
         match self {
             Self::Builtin(d) => d.permission,
             Self::Mcp(..) => Permission::Network,
-            Self::Skill | Self::Ask(_) | Self::FindTool | Self::Summarize | Self::Semantic | Self::Docs | Self::Recall | Self::Wakeup(_) => {
+            Self::Skill | Self::Ask(_) | Self::FindTool | Self::Summarize | Self::Lsp | Self::Semantic | Self::Docs | Self::Recall | Self::Wakeup(_) => {
                 Permission::Read
             }
             Self::Subagent(r, _) => {
@@ -1291,13 +1326,24 @@ impl Run {
     /// names and argument fields, which is far more expensive than the tokens they cost.
     async fn compress(&mut self, window: usize) {
         let limit = window * self.limits.compact_percent.clamp(30, 95) as usize / 100;
+        let critical = window * 95 / 100;
         let before = self.used_tokens();
         if before <= limit {
+            return;
+        }
+        // Mask late, not often: batch observation masking in 10-turn blocks to avoid invalidating
+        // the KV prefix cache on every single turn once history crosses the threshold, unless
+        // context pressure is critical (>= 95% of window).
+        const PRUNE_BLOCK_TURNS: u32 = 10;
+        if before < critical && self.last_prune_turn > 0 && self.rec.iterations.saturating_sub(self.last_prune_turn) < PRUNE_BLOCK_TURNS {
             return;
         }
         let note = json!({ "taskId": self.rec.id, "trigger": "auto", "beforeTokens": before, "windowTokens": window });
         let _ = self.hook_event(hooks::Event::PreCompact, None, note, None).await;
         let pruned = compact::prune(&mut self.rec.messages);
+        if pruned.parts > 0 {
+            self.last_prune_turn = self.rec.iterations;
+        }
         let mut folded = 0;
         if self.used_tokens() > limit {
             let files: Vec<String> = self.rec.changed_files.iter().cloned().collect();
@@ -1343,6 +1389,7 @@ impl Run {
                 temperature: None,
                 context_window: u32::try_from(window).ok(),
                 effort: self.limits.effort,
+                session_id: Some(self.rec.id.clone()),
             };
             debug!(estimate = estimate, window = window, model = %self.provider.model, "Starting model turn");
             let started = Instant::now();
@@ -1506,15 +1553,10 @@ impl Run {
         // Bad input is the model's to fix: a UserError tells it so instead of "the same call fails again".
         let invalid = |m: &str| tools::ToolError::new(ToolErrorKind::InvalidInput, m);
         let blocked = |m: &str| tools::ToolError::new(ToolErrorKind::Forbidden, m);
-        // The tool list is fixed for the task, so a tool that is not in it is out of reach whatever
-        // the model sends: say so as Blocked rather than as a failing call it should keep trying.
-        // A deferred tool called by name is loaded on the spot: the model knew its name from the
-        // find_tool list, so making it ask first would only cost a turn.
-        if let Some(i) = self.deferred.iter().position(|s| s.name == call.name) {
-            let spec = self.deferred.remove(i);
-            self.tool_specs.push(spec);
-        }
-        if !self.tool_specs.iter().any(|s| s.name == call.name) {
+        // The top-level tool list stays byte-frozen across turns to preserve the KV prefix cache.
+        // Deferred tools can still be called directly by name (or inspected via `find_tool`).
+        let available = self.tool_specs.iter().any(|s| s.name == call.name) || self.deferred.iter().any(|s| s.name == call.name);
+        if !available {
             return Err(blocked(&format!("Tool '{}' is not available in this mode.", call.name)));
         }
         let target = match tools::find(&call.name) {
@@ -1541,6 +1583,7 @@ impl Run {
             None if call.name == ASK_USER => Target::Ask(parse_questions(&call.input).map_err(|e| invalid(&e))?),
             None if call.name == FIND_TOOL => Target::FindTool,
             None if call.name == SUMMARIZE => Target::Summarize,
+            None if call.name == LSP_QUERY => Target::Lsp,
             None if call.name == SEMANTIC => Target::Semantic,
             None if call.name == DOCS_SEARCH => Target::Docs,
             None if call.name == "recall" => Target::Recall,
@@ -2104,11 +2147,26 @@ impl Run {
             Target::Ask(qs) => Ok(self.ask(call, qs).await),
             Target::FindTool => {
                 let found = match_tools(&self.deferred, &call.input);
-                Ok(
-                    json!({ "loaded": found, "note": if found.is_empty() { "No tool matched; check the names in the find_tool description." } else { "Call them from the next step." } }),
-                )
+                // Return discovered schemas inside the tool_result tail instead of mutating
+                // `self.tool_specs`, keeping the prefix KV cache byte-frozen.
+                let schemas: Vec<Value> = self
+                    .deferred
+                    .iter()
+                    .filter(|s| found.contains(&s.name))
+                    .map(|s| json!({ "name": s.name, "description": s.description, "input_schema": s.input_schema }))
+                    .collect();
+                Ok(json!({
+                    "loaded": found,
+                    "schemas": schemas,
+                    "note": if found.is_empty() {
+                        "No tool matched; check the names in the find_tool description."
+                    } else {
+                        "Call them directly by name from the next step using the schemas above."
+                    }
+                }))
             }
             Target::Summarize => self.summarize(call).await,
+            Target::Lsp => self.lsp_query(call).await,
             Target::Semantic => self.semantic_search(call).await,
             Target::Docs => self.docs_search(call).await,
             Target::Recall => {
@@ -2157,6 +2215,31 @@ impl Run {
                 .map_err(|e| tools::ToolError::new(ToolErrorKind::Failed, e)),
         };
         info!(tool = %call.name, ok = res.is_ok(), class = ?res.as_ref().err().map(|e| e.kind.class()), ms = started.elapsed().as_millis() as u64, "tool call");
+        // Closed-loop post-edit diagnostics: pull live Problems errors/warnings from VS Code
+        // immediately after file edits so the model self-heals without burning a shell turn.
+        let mut res = res;
+        if let Ok(ref mut v) = res {
+            let paths: Vec<String> = v["changed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|c| c["path"].as_str().map(str::to_owned))
+                .collect();
+            if !paths.is_empty() {
+                if let Some(rpc) = &self.host.client_rpc {
+                    let fut = rpc("editor/diagnostics", json!({ "paths": paths }), self.cancel.clone());
+                    if let Ok(Some(d)) = tokio::time::timeout(Duration::from_millis(1_500), fut).await {
+                        if let Some(arr) = d["diagnostics"].as_array().filter(|a| !a.is_empty()) {
+                            if let Some(toon) = tools::logs::to_toon("diagnostics", arr) {
+                                v["diagnosticsToon"] = json!(toon);
+                            } else {
+                                v["diagnostics"] = Value::Array(arr.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let after = json!({ "taskId": self.rec.id, "tool": call.name, "input": call.input, "ok": res.is_ok() });
         let severity = res.as_ref().err().map(|e| errors::Error::from_tool(&call.name, e).severity);
         if let Ok(o) = self.hook(hooks::Event::AfterTool, &call.name, after.clone(), severity).await {
@@ -2173,15 +2256,13 @@ impl Run {
     async fn semantic_search(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
         use crate::context::semantic;
         let fail = |m: String| tools::ToolError::new(ToolErrorKind::Failed, m);
-        let cfg = self.embeddings.clone().ok_or_else(|| fail("semantic search needs an embedding model: set task-x.embeddings.provider and task-x.embeddings.model".into()))?;
         let query = call.input["query"].as_str().map(str::trim).filter(|q| !q.is_empty()).ok_or_else(|| tools::ToolError::invalid("query is required"))?;
         let limit = call.input["limit"].as_u64().unwrap_or(8).clamp(1, 20) as usize;
         let glob = match call.input["glob"].as_str().filter(|g| !g.trim().is_empty()) {
             Some(g) => Some(globset::Glob::new(g).map_err(|e| tools::ToolError::invalid(format!("bad glob: {e}")))?.compile_matcher()),
             None => None,
         };
-        let data = self.host.store.data_dir().ok_or_else(|| fail("no data folder for the index".into()))?;
-        // The files, read once: (root, every chunk to embed, and each file's text for the hits).
+        // The files, read once: (root, every chunk to embed/rank, and each file's text for the hits).
         let (root, pieces, texts) = {
             let ws = self.host.workspace.read().expect("workspace lock");
             let w = ws.as_ref().ok_or_else(|| fail("no workspace is open".into()))?;
@@ -2195,6 +2276,23 @@ impl Run {
             }
             (w.index.root().to_path_buf(), pieces, texts)
         };
+        // Zero-API-cost BM25 fallback when no embedding model is configured.
+        let Some(cfg) = self.embeddings.clone() else {
+            let hits: Vec<Value> = semantic::bm25_search(&pieces, query, limit, |src| glob.as_ref().is_none_or(|g| g.is_match(src)))
+                .into_iter()
+                .map(|(score, p)| {
+                    json!({
+                        "path": p.source,
+                        "startLine": p.start,
+                        "endLine": p.end,
+                        "score": (score * 100.0).round() / 100.0,
+                        "text": truncate(&p.text, MAX_HIT_CHARS),
+                    })
+                })
+                .collect();
+            return Ok(json!({ "mode": "bm25", "hits": hits }));
+        };
+        let data = self.host.store.data_dir().ok_or_else(|| fail("no data folder for the index".into()))?;
         let path = semantic::code_store_path(&data, &root);
         let model = format!("{:?}:{}", cfg.kind, cfg.model);
         let _guard = SEMANTIC_LOCK.lock().await;
@@ -2250,6 +2348,48 @@ impl Run {
 
     /// A helper model (or the task's model) reads a file and returns a short summary, so the file
     /// itself never enters this conversation.
+    async fn lsp_query(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
+        let rpc = self
+            .host
+            .client_rpc
+            .as_ref()
+            .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code LSP bridge is not connected in this session"))?;
+        let kind = call.input["kind"].as_str().ok_or_else(|| tools::ToolError::invalid("kind is required"))?;
+        let raw_path = call.input["path"].as_str().ok_or_else(|| tools::ToolError::invalid("path is required"))?;
+        let ctx = self.ctx().map_err(|e| tools::ToolError::new(ToolErrorKind::Failed, e))?;
+        let (abs, rel) = ctx.resolve_existing(raw_path)?;
+        let (line, character) = if let Some(sym) = call.input["symbol"].as_str().filter(|s| !s.trim().is_empty()) {
+            let text = std::fs::read_to_string(&abs).map_err(|e| tools::ToolError::io(e, &rel))?;
+            let lang = crate::context::symbols::parser_lang(&abs)
+                .ok_or_else(|| tools::ToolError::invalid(format!("no Tree-sitter parser for {rel}; pass 1-based line and col")))?;
+            let spans = crate::context::symbols::symbol_spans(lang, &text, sym);
+            let chosen = match call.input["line"].as_u64() {
+                Some(l) => spans.iter().find(|s| s.start_line == l as u32).or_else(|| spans.first()),
+                None => spans.first(),
+            }
+            .ok_or_else(|| tools::ToolError::new(ToolErrorKind::NotFound, format!("symbol '{sym}' not found in {rel}")))?;
+            (chosen.name_line, chosen.name_col)
+        } else {
+            let l = call.input["line"].as_u64().ok_or_else(|| tools::ToolError::invalid("pass either symbol or line"))?;
+            let c = call.input["col"].as_u64().unwrap_or(1);
+            (l.saturating_sub(1) as u32, c.saturating_sub(1) as u32)
+        };
+        let mut out = tokio::time::timeout(
+            Duration::from_secs(10),
+            rpc("editor/lsp", json!({ "kind": kind, "path": rel, "line": line, "character": character }), self.cancel.clone()),
+        )
+        .await
+        .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code LSP request timed out"))?
+        .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code LSP request failed"))?;
+        if let Some(locs) = out["locations"].as_array() {
+            if let Some(toon) = tools::logs::to_toon("locations", locs) {
+                out["locationsToon"] = json!(toon);
+                out.as_object_mut().map(|m| m.remove("locations"));
+            }
+        }
+        Ok(out)
+    }
+
     async fn summarize(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
         let fail = |m: String| tools::ToolError::new(ToolErrorKind::Failed, m);
         let path = call.input["path"].as_str().unwrap_or_default();
@@ -2274,6 +2414,7 @@ impl Run {
             temperature: None,
             context_window: None,
             effort: None,
+            session_id: None,
         };
         let out = self.host.providers.stream_chat(&provider, &req, &self.cancel, |_| {}).await.map_err(|e| fail(e.message))?;
         let t = out.usage.input_tokens.unwrap_or(0) + out.usage.output_tokens.unwrap_or(0);
@@ -2315,23 +2456,6 @@ impl Run {
 
     fn record(&mut self, call: &ToolCall, res: &Result<Value, tools::ToolError>) -> ContentPart {
         let key = format!("{}:{}", call.name, call.input);
-        if call.name == FIND_TOOL {
-            let loaded: Vec<String> = res
-                .as_ref()
-                .ok()
-                .and_then(|v| v["loaded"].as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
-            for name in &loaded {
-                if let Some(i) = self.deferred.iter().position(|s| &s.name == name) {
-                    let spec = self.deferred.remove(i);
-                    self.tool_specs.push(spec);
-                }
-            }
-        }
         let (content, is_error, shown) = match res {
             Ok(v) => {
                 self.failures.remove(&key);
@@ -2706,6 +2830,14 @@ impl Run {
             self.add_usage(out.usage);
             self.emit(json!({ "type": "usage", "usage": self.rec.usage, "costUsd": self.rec.metrics.cost_usd }));
             let mut content = Vec::new();
+            for (text, signature) in &out.reasoning {
+                content.push(ContentPart::Reasoning {
+                    provider: self.provider.kind,
+                    model: self.provider.model.clone(),
+                    text: text.clone(),
+                    signature: signature.clone(),
+                });
+            }
             if !out.text.is_empty() {
                 content.push(ContentPart::Text { text: out.text.clone() });
                 self.rec.final_text = format!("{cut_text}{}", out.text);
@@ -3122,6 +3254,9 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     }
     if has_ws {
         tool_specs.push(summarize_spec());
+        if host.client_rpc.is_some() {
+            tool_specs.push(lsp_spec());
+        }
         if !p.isolated {
             tool_specs.push(recall::spec());
         }
@@ -3335,6 +3470,7 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
         timeline_warned: false,
         isolated: p.isolated,
         chrome: p.chrome,
+        last_prune_turn: 0,
     })
 }
 
@@ -3526,6 +3662,7 @@ mod tests {
             tool_cancels: Arc::default(),
             // The test repositories are the user's own: trusted, so their skills and agents load.
             plugins: Arc::new(RwLock::new(plugins::Settings { workspace_trusted: true, ..Default::default() })),
+            client_rpc: None,
         }
     }
 
@@ -5011,7 +5148,7 @@ mod tests {
         let first = names(&reqs[0]);
         assert!(first.contains(&"read_file".to_owned()) && first.contains(&FIND_TOOL.to_owned()), "{first:?}");
         assert!(!first.contains(&"get_file_tree".to_owned()), "a non-core tool waits");
-        assert!(names(&reqs[1]).contains(&"get_file_tree".to_owned()), "calling it by name loads it");
+        assert_eq!(names(&reqs[1]), first, "prefix tool list stays frozen for KV cache hygiene");
         let result = reqs[1]["messages"].as_array().unwrap().iter().find(|m| m["role"] == "tool").unwrap()["content"].to_string();
         assert!(result.contains("a.txt"), "the deferred tool ran: {result}");
         std::fs::remove_dir_all(root).ok();

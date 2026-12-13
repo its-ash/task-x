@@ -319,7 +319,6 @@ fn capture(mut r: impl Read + Send + 'static, tee: Option<Arc<crate::procs::Proc
     sink
 }
 
-#[cfg(unix)]
 pub fn kill_pid_tree(pid: u32) {
     if pid <= 1 {
         return;
@@ -359,19 +358,6 @@ pub fn kill_pid_tree(pid: u32) {
     }
 }
 
-#[cfg(not(unix))]
-pub fn kill_pid_tree(pid: u32) {
-    if pid == 0 {
-        return;
-    }
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
 /// RAII guard that reaps an external CLI or MCP server's entire process group and descendant tree on drop.
 pub struct ProcessTreeGuard(pub Option<u32>);
 
@@ -383,13 +369,6 @@ impl Drop for ProcessTreeGuard {
     }
 }
 
-#[cfg(unix)]
-fn kill_tree(child: &mut std::process::Child) {
-    kill_pid_tree(child.id());
-    let _ = child.kill();
-}
-
-#[cfg(not(unix))]
 fn kill_tree(child: &mut std::process::Child) {
     kill_pid_tree(child.id());
     let _ = child.kill();

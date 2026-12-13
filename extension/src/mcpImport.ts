@@ -68,7 +68,6 @@ const SETTING = '<mcp.servers setting>';
 
 function claudeDesktopConfig(o: ImportOptions): string {
   if (o.platform === 'darwin') return join(o.home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
-  if (o.platform === 'win32') return join(o.appData ?? join(o.home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json');
   return join(o.home, '.config', 'Claude', 'claude_desktop_config.json');
 }
 

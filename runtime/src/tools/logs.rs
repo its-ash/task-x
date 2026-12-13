@@ -89,13 +89,130 @@ fn clip(line: &str) -> String {
     format!("{cut}…")
 }
 
-/// The first lines, the error lines with a little context, and the last lines, with markers where
-/// lines were left out. Text within `KEEP_CHARS` is returned unchanged.
-pub fn shorten_text(text: &str) -> Option<String> {
-    if text.len() <= KEEP_CHARS {
+static ANSI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").expect("ansi regex"));
+static SEP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[-=*_~#]{8,}\s*$").expect("sep regex"));
+
+/// RTK-style native Rust CLI output compressor: strips ANSI codes and decorative separators,
+/// collapses blank runs, deduplicates repeated lines into `(×N)`, and groups large runs of
+/// sibling file paths (`dir/ (N files)`).
+pub fn rtk_compress(text: &str) -> String {
+    let cleaned = ANSI_RE.replace_all(text, "");
+    let mut deduped: Vec<(String, usize)> = Vec::new();
+    let mut prev_blank = false;
+    for raw in cleaned.lines() {
+        let line = raw.trim_end();
+        if SEP_RE.is_match(line) {
+            continue;
+        }
+        if line.is_empty() {
+            if prev_blank {
+                continue;
+            }
+            prev_blank = true;
+            deduped.push((String::new(), 1));
+            continue;
+        }
+        prev_blank = false;
+        if let Some(last) = deduped.last_mut() {
+            if last.0 == line {
+                last.1 += 1;
+                continue;
+            }
+        }
+        deduped.push((line.to_owned(), 1));
+    }
+    // Group runs of >8 single-token relative file paths sharing the same parent directory.
+    let mut out = String::with_capacity(cleaned.len().min(4096));
+    let mut i = 0;
+    while i < deduped.len() {
+        let (ref line, count) = deduped[i];
+        if count == 1 && !line.contains(' ') && line.contains('/') {
+            let dir = line.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            let mut j = i + 1;
+            while j < deduped.len()
+                && deduped[j].1 == 1
+                && !deduped[j].0.contains(' ')
+                && deduped[j].0.rsplit_once('/').map(|(d, _)| d) == Some(dir)
+            {
+                j += 1;
+            }
+            if j - i >= 8 {
+                let first = line.rsplit_once('/').map(|(_, f)| f).unwrap_or(line);
+                let last = deduped[j - 1].0.rsplit_once('/').map(|(_, f)| f).unwrap_or(&deduped[j - 1].0);
+                out.push_str(&format!("{dir}/ ({} files: {first} … {last})\n", j - i));
+                i = j;
+                continue;
+            }
+        }
+        out.push_str(line);
+        if count > 1 {
+            out.push_str(&format!(" (×{count})"));
+        }
+        out.push('\n');
+        i += 1;
+    }
+    out
+}
+
+/// Encodes a uniform array of flat JSON objects (>= 3 rows, primitive values only) in TOON
+/// (Token-Oriented Object Notation): `label[N]{k1,k2,...}:\n  v1,v2,...`.
+/// Returns `None` for nested/irregular arrays so callers fall back to standard JSON.
+pub fn to_toon(label: &str, rows: &[Value]) -> Option<String> {
+    if rows.len() < 3 {
         return None;
     }
-    let lines: Vec<&str> = text.lines().collect();
+    let first = rows[0].as_object()?;
+    if first.is_empty() {
+        return None;
+    }
+    let keys: Vec<&String> = first.keys().collect();
+    for r in rows {
+        let obj = r.as_object()?;
+        if obj.len() != keys.len() || !keys.iter().all(|k| obj.contains_key(*k)) {
+            return None;
+        }
+        if obj.values().any(|v| v.is_object() || v.is_array()) {
+            return None;
+        }
+    }
+    let header = keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(",");
+    let mut out = format!("{label}[{}]{{{header}}}:\n", rows.len());
+    for r in rows {
+        let obj = r.as_object()?;
+        out.push_str("  ");
+        for (idx, k) in keys.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            match &obj[*k] {
+                Value::String(s) => {
+                    let clean = s.replace(['\n', '\r'], " ");
+                    if clean.contains(',') {
+                        out.push('"');
+                        out.push_str(&clean.replace('"', "\"\""));
+                        out.push('"');
+                    } else {
+                        out.push_str(&clean);
+                    }
+                }
+                Value::Null => {}
+                v => out.push_str(&v.to_string()),
+            }
+        }
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// The first lines, the error lines with a little context, and the last lines, with markers where
+/// lines were left out. Text within `KEEP_CHARS` is still RTK-compressed if that saves >=25%.
+pub fn shorten_text(text: &str) -> Option<String> {
+    let compressed = rtk_compress(text);
+    let source = if compressed.len() < text.len() { compressed.as_str() } else { text };
+    if source.len() <= KEEP_CHARS {
+        return (compressed.len() * 4 <= text.len() * 3 && text.len() >= 400).then_some(compressed);
+    }
+    let lines: Vec<&str> = source.lines().collect();
     let n = lines.len();
     let mut keep = vec![false; n];
     for k in keep.iter_mut().take(HEAD_LINES.min(n)) {

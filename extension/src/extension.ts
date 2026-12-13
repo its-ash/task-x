@@ -11,6 +11,7 @@ import { DiagramPanel } from './diagramView.js';
 import { GraphPanel } from './graphView.js';
 import { claudeSignIn, claudeSignOut } from './claudeCode.js';
 import { LogView, levelOf } from './logView.js';
+import { registerLspBridge } from './lspBridge.js';
 import { agyDisabledMcp, runtimeMcpServers, setExtensionServers } from './mcpSources.js';
 import { syncMcpToClis } from './mcpCliSync.js';
 import { type LmToolsHost, lmToolsServer, startLmToolsHost } from './lmToolsMcp.js';
@@ -187,6 +188,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       });
       out.info(`runtime ready: ${info.serverInfo.name} ${info.serverInfo.version}, protocol ${info.protocolVersion}`);
       runtime = rt;
+      registerLspBridge(rt.client);
       chatRef?.wireClient(rt.client);
       terminals?.attach(rt.client);
       void openWorkspace(rt);

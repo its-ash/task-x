@@ -21,14 +21,13 @@ export function parseOllamaList(out: string): string[] {
 
 /** `ollama` on PATH, then the usual install folders (VS Code started from the Dock has a short PATH). */
 function ollamaCandidates(): string[] {
-  if (process.platform === 'win32') return ['ollama.exe', path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Ollama', 'ollama.exe')];
   return ['ollama', '/opt/homebrew/bin/ollama', '/usr/local/bin/ollama', path.join(homedir(), '.local', 'bin', 'ollama')];
 }
 
 type Run = (cmd: string, args: string[]) => Promise<string>;
 const run: Run = (cmd, args) =>
   new Promise((resolve, reject) =>
-    execFile(cmd, args, { timeout: CLI_TIMEOUT_MS, maxBuffer: MAX_CLI_OUTPUT, windowsHide: true }, (err, stdout) => (err ? reject(err) : resolve(stdout))),
+    execFile(cmd, args, { timeout: CLI_TIMEOUT_MS, maxBuffer: MAX_CLI_OUTPUT }, (err, stdout) => (err ? reject(err) : resolve(stdout))),
   );
 
 /** The models the Ollama CLI has installed, or undefined when the CLI is not found. */
