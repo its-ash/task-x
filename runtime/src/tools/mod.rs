@@ -1,6 +1,7 @@
 //! Provider-independent tool registry. Every tool declares a schema, permission class, timeout,
 //! and output limit; adapters translate `ToolSpec`s into each provider's tool-calling format.
 
+pub mod ast;
 pub mod browser;
 pub mod edit;
 pub mod exec;
@@ -15,6 +16,7 @@ pub mod schedule;
 pub mod search;
 pub mod shell_search;
 pub mod stream;
+pub mod system;
 pub mod validate;
 pub mod vector;
 pub mod web;
@@ -948,6 +950,8 @@ pub fn registry() -> &'static [ToolDef] {
             browser::tools(),
             vector::tools(),
             schedule::tools(),
+            system::tools(),
+            ast::tools(),
         ]
         .into_iter()
         .flatten()

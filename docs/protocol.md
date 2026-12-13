@@ -499,15 +499,25 @@ When connected to a VS Code client, the runtime can query the editor's live lang
 
 ### `editor/diagnostics` (request, runtime → client)
 
-Params: `{ "paths": string[] }` (workspace-relative paths just modified by an edit tool).
+Params: `{ "paths"?: string[], "settle"?: boolean }`. When `paths` is omitted or empty, returns workspace-wide errors and warnings (up to 80). Otherwise returns diagnostics for the given paths.
 Result: `{ "diagnostics": [{ "path", "line", "col", "severity": "error"|"warning", "source", "message" }] }`.
-The runtime calls this automatically after file-mutating tool calls (1.5 s timeout) and appends any returned errors/warnings to the tool result (TOON-encoded when ≥3 rows).
+The runtime calls this automatically after file-mutating tool calls (1.5 s timeout) and also exposes it on demand via `get_editor_diagnostics`.
 
 ### `editor/lsp` (request, runtime → client)
 
-Params: `{ "kind": "references"|"definition"|"implementation"|"callHierarchy", "path": string, "line": number, "character": number }` (`line` and `character` are 0-based).
-Result: `{ "locations": [{ "path", "line", "col" }], "callers"?: [...], "callees"?: [...], "error"?: string }`.
+Params: `{ "kind": "references"|"definition"|"implementation"|"callHierarchy"|"hover"|"rename"|"codeActions", "path": string, "line": number, "character": number, "newName"?: string, "applyTitle"?: string }` (`line` and `character` are 0-based).
+Result: `{ "locations": [{ "path", "line", "col" }], "callers"?: [...], "callees"?: [...], "hover"?: string, "renamed"?: { "applied", "files" }, "codeActions"?: string[], "appliedAction"?: string, "error"?: string }`.
 The `lsp_query` agent tool accepts a `symbol` name, resolves its 0-based coordinates in Rust via Tree-sitter, and invokes `editor/lsp`.
+
+### `editor/openEditors` (request, runtime → client)
+
+Params: `{ "includeUnsaved"?: boolean }`.
+Result: `{ "active"?: { "path", "line", "col", "dirty", "selection"? }, "tabs": [{ "path", "dirty", "active", "unsavedText"? }] }`. Exposed to the LLM as `get_open_editors`.
+
+### `editor/terminalOutput` (request, runtime → client)
+
+Params: `{}`.
+Result: `{ "available": boolean, "command"?: string, "cwd"?: string, "exitCode"?: number, "output"?: string }`. Returns the latest command captured by VS Code Terminal Shell Integration (`get_terminal_output`).
 
 ### Native Gemini provider (`kind: "gemini"`)
 

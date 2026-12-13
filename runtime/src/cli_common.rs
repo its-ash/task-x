@@ -185,6 +185,8 @@ fn is_write_tool(tool: &str) -> bool {
             | "insert_at_line"
             | "replace_symbol_body"
             | "insert_after_symbol"
+            | "ast_replace"
+            | "fast_apply_edit"
             | "delete_range"
             | "apply_patch"
             | "create_file"

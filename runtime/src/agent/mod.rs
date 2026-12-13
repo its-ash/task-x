@@ -633,8 +633,24 @@ fn preview(name: &str, input: &Value) -> Option<String> {
             input["symbol"].as_str()?,
             truncate(input["code"].as_str()?, 2_000)
         )),
+        "ast_replace" => Some(format!(
+            "{}: AST replace\n{}",
+            input["path"].as_str()?,
+            truncate(input["replacement"].as_str()?, 2_000)
+        )),
+        "fast_apply_edit" => Some(format!(
+            "{}: fast-apply sketch\n{}",
+            input["path"].as_str()?,
+            truncate(input["sketch"].as_str()?, 2_000)
+        )),
         "create_file" => Some(format!("create {} ({} bytes)", input["path"].as_str()?, input["content"].as_str()?.len())),
         "delete_file" => Some(format!("delete {}", input["path"].as_str()?)),
+        "stop_port" => Some(format!("stop listening PID {}", input["pid"].as_u64()?)),
+        "stop_process" => Some(format!("stop process {}", input["id"].as_str()?)),
+        "undo_last_edit" => Some(match input["operationId"].as_u64() {
+            Some(id) => format!("undo edit operation #{id}"),
+            None => "undo latest edit operation in this task".into(),
+        }),
         "run_command" => {
             // The command may arrive as an array or as a plain line; show either as one string.
             Some(format!("$ {}\n(in {})", command_text(&input["command"]), input["cwd"].as_str().unwrap_or(".")))
@@ -799,6 +815,8 @@ const CORE_TOOLS: &[&str] = &[
     "list_files",
     "replace_text",
     "edit_files",
+    "replace_symbol_body",
+    "insert_after_symbol",
     "create_file",
     "apply_patch",
     "run_command",
@@ -808,9 +826,16 @@ const CORE_TOOLS: &[&str] = &[
     "read_log",
     "remember",
     "todo_write",
+    "lsp_query",
+    "semantic_search",
+    "get_editor_diagnostics",
 ];
 const FIND_TOOL: &str = "find_tool";
 const LSP_QUERY: &str = "lsp_query";
+const EDITOR_DIAGS: &str = "get_editor_diagnostics";
+const OPEN_EDITORS: &str = "get_open_editors";
+const TERMINAL_OUT: &str = "get_terminal_output";
+const FAST_APPLY: &str = "fast_apply_edit";
 const SUMMARIZE: &str = "summarize_file";
 const SEMANTIC: &str = "semantic_search";
 const DOCS_SEARCH: &str = "docs_search";
@@ -867,14 +892,56 @@ fn find_tool_spec(deferred: &[crate::provider::ToolSpec]) -> crate::provider::To
 fn lsp_spec() -> crate::provider::ToolSpec {
     crate::provider::ToolSpec {
         name: LSP_QUERY.into(),
-        description: "Query VS Code's live Language Server Protocol (LSP) for type-checked references, definitions, implementations, or call hierarchy without spawning extra language servers. Pass `symbol` (resolved via Tree-sitter) or 1-based `line` and `col`.".into(),
+        description: "Query VS Code's live Language Server Protocol (LSP) for type-checked references, definitions, implementations, callHierarchy, hover types/docs, workspace-wide rename (`newName`), or codeActions (quick-fixes/auto-imports; pass `applyTitle` to apply). Pass `symbol` (resolved via Tree-sitter) or 1-based `line` and `col`.".into(),
         input_schema: json!({ "type": "object", "properties": {
-            "kind": { "type": "string", "enum": ["references", "definition", "implementation", "callHierarchy"] },
+            "kind": { "type": "string", "enum": ["references", "definition", "implementation", "callHierarchy", "hover", "rename", "codeActions"] },
             "path": { "type": "string", "description": "Workspace-relative file path" },
             "symbol": { "type": "string", "description": "Exact symbol name in `path` (resolved to line/col automatically)" },
             "line": { "type": "integer", "minimum": 1, "description": "1-based line (optional when `symbol` is given)" },
-            "col": { "type": "integer", "minimum": 1, "description": "1-based column (optional)" }
+            "col": { "type": "integer", "minimum": 1, "description": "1-based column (optional)" },
+            "newName": { "type": "string", "description": "New identifier name (required for kind='rename')" },
+            "applyTitle": { "type": "string", "description": "Optional action title substring to apply (for kind='codeActions')" }
         }, "required": ["kind", "path"], "additionalProperties": false }),
+    }
+}
+
+fn editor_diags_spec() -> crate::provider::ToolSpec {
+    crate::provider::ToolSpec {
+        name: EDITOR_DIAGS.into(),
+        description: "Query VS Code's live Problems panel for compiler/type/linter errors and warnings in milliseconds without running a shell build. Omit `paths` for workspace-wide diagnostics.".into(),
+        input_schema: json!({ "type": "object", "properties": {
+            "paths": { "type": "array", "items": { "type": "string" }, "description": "Optional workspace-relative paths to check (omit for whole workspace)" }
+        }, "additionalProperties": false }),
+    }
+}
+
+fn open_editors_spec() -> crate::provider::ToolSpec {
+    crate::provider::ToolSpec {
+        name: OPEN_EDITORS.into(),
+        description: "List currently open VS Code editor tabs, active cursor/selection, and optionally unsaved dirty buffer contents (`includeUnsaved: true`).".into(),
+        input_schema: json!({ "type": "object", "properties": {
+            "includeUnsaved": { "type": "boolean", "description": "Include unsaved buffer text of dirty tabs" }
+        }, "additionalProperties": false }),
+    }
+}
+
+fn terminal_out_spec() -> crate::provider::ToolSpec {
+    crate::provider::ToolSpec {
+        name: TERMINAL_OUT.into(),
+        description: "Read the latest command, exit code, and captured output from the user's VS Code integrated terminal (via Shell Integration).".into(),
+        input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+    }
+}
+
+fn fast_apply_spec() -> crate::provider::ToolSpec {
+    crate::provider::ToolSpec {
+        name: FAST_APPLY.into(),
+        description: "Apply a terse edit sketch (using `// ... existing code ...` placeholders around just the changed lines) to a file using the configured fast-apply / helper model (e.g. local Ollama). Saves frontier output tokens on large files and validates syntax before writing.".into(),
+        input_schema: json!({ "type": "object", "properties": {
+            "path": { "type": "string", "description": "Workspace-relative file path" },
+            "sketch": { "type": "string", "description": "Terse edit sketch using `// ... existing code ...` placeholders for unchanged code" },
+            "instruction": { "type": "string", "description": "Optional one-line description of the change" }
+        }, "required": ["path", "sketch"], "additionalProperties": false }),
     }
 }
 
@@ -981,8 +1048,14 @@ enum Target {
     FindTool,
     /// `summarize_file`: a helper model reads the file and returns a summary.
     Summarize,
-    /// `lsp_query`: live VS Code LSP bridge (`editor/lsp`).
-    Lsp,
+    /// `lsp_query`: live VS Code LSP bridge (`editor/lsp`); true when mutating (`rename` or `applyTitle`).
+    Lsp(bool),
+    /// `get_editor_diagnostics`, `get_open_editors`, `get_terminal_output`.
+    EditorDiags,
+    OpenEditors,
+    TerminalOut,
+    /// `fast_apply_edit`: two-model sketch merge via helper/Ollama model.
+    FastApply,
     /// `semantic_search` over the project, and `docs_search` over indexed docs.
     Semantic,
     Docs,
@@ -1224,9 +1297,19 @@ impl Target {
         match self {
             Self::Builtin(d) => d.permission,
             Self::Mcp(..) => Permission::Network,
-            Self::Skill | Self::Ask(_) | Self::FindTool | Self::Summarize | Self::Lsp | Self::Semantic | Self::Docs | Self::Recall | Self::Wakeup(_) => {
-                Permission::Read
-            }
+            Self::Skill
+            | Self::Ask(_)
+            | Self::FindTool
+            | Self::Summarize
+            | Self::Lsp(false)
+            | Self::EditorDiags
+            | Self::OpenEditors
+            | Self::TerminalOut
+            | Self::Semantic
+            | Self::Docs
+            | Self::Recall
+            | Self::Wakeup(_) => Permission::Read,
+            Self::Lsp(true) => Permission::Write,
             Self::Subagent(r, _) => {
                 if r.writes() {
                     Permission::Write
@@ -1238,7 +1321,7 @@ impl Target {
             // so they are edits: discarding it is the agent cleaning up its own scratch space. As
             // `delete` they needed an explicit opt-in the user never writes, which left every
             // subagent's worktree behind and failed the call.
-            Self::Worktree(_) => Permission::Write,
+            Self::Worktree(_) | Self::FastApply => Permission::Write,
             Self::Plan(true) => Permission::Write,
             Self::Plan(false) => Permission::Read,
         }
@@ -1583,7 +1666,15 @@ impl Run {
             None if call.name == ASK_USER => Target::Ask(parse_questions(&call.input).map_err(|e| invalid(&e))?),
             None if call.name == FIND_TOOL => Target::FindTool,
             None if call.name == SUMMARIZE => Target::Summarize,
-            None if call.name == LSP_QUERY => Target::Lsp,
+            None if call.name == LSP_QUERY => {
+                let writes = call.input["kind"].as_str() == Some("rename")
+                    || call.input["applyTitle"].as_str().is_some_and(|s| !s.trim().is_empty());
+                Target::Lsp(writes)
+            }
+            None if call.name == EDITOR_DIAGS => Target::EditorDiags,
+            None if call.name == OPEN_EDITORS => Target::OpenEditors,
+            None if call.name == TERMINAL_OUT => Target::TerminalOut,
+            None if call.name == FAST_APPLY => Target::FastApply,
             None if call.name == SEMANTIC => Target::Semantic,
             None if call.name == DOCS_SEARCH => Target::Docs,
             None if call.name == "recall" => Target::Recall,
@@ -2166,7 +2257,11 @@ impl Run {
                 }))
             }
             Target::Summarize => self.summarize(call).await,
-            Target::Lsp => self.lsp_query(call).await,
+            Target::Lsp(_) => self.lsp_query(call).await,
+            Target::EditorDiags => self.editor_diagnostics(call).await,
+            Target::OpenEditors => self.open_editors(call).await,
+            Target::TerminalOut => self.terminal_output().await,
+            Target::FastApply => self.fast_apply_edit(call).await,
             Target::Semantic => self.semantic_search(call).await,
             Target::Docs => self.docs_search(call).await,
             Target::Recall => {
@@ -2374,9 +2469,16 @@ impl Run {
             let c = call.input["col"].as_u64().unwrap_or(1);
             (l.saturating_sub(1) as u32, c.saturating_sub(1) as u32)
         };
+        let mut payload = json!({ "kind": kind, "path": rel, "line": line, "character": character });
+        if let Some(nn) = call.input["newName"].as_str().filter(|s| !s.trim().is_empty()) {
+            payload["newName"] = json!(nn);
+        }
+        if let Some(at) = call.input["applyTitle"].as_str().filter(|s| !s.trim().is_empty()) {
+            payload["applyTitle"] = json!(at);
+        }
         let mut out = tokio::time::timeout(
             Duration::from_secs(10),
-            rpc("editor/lsp", json!({ "kind": kind, "path": rel, "line": line, "character": character }), self.cancel.clone()),
+            rpc("editor/lsp", payload, self.cancel.clone()),
         )
         .await
         .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code LSP request timed out"))?
@@ -2388,6 +2490,104 @@ impl Run {
             }
         }
         Ok(out)
+    }
+
+    async fn editor_diagnostics(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
+        let rpc = self
+            .host
+            .client_rpc
+            .as_ref()
+            .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code editor bridge is not connected in this session"))?;
+        let paths: Vec<String> = call.input["paths"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+        let mut out = tokio::time::timeout(
+            Duration::from_secs(5),
+            rpc("editor/diagnostics", json!({ "paths": paths, "settle": false }), self.cancel.clone()),
+        )
+        .await
+        .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code diagnostics request timed out"))?
+        .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code diagnostics request failed"))?;
+        if let Some(arr) = out["diagnostics"].as_array() {
+            if let Some(toon) = tools::logs::to_toon("diagnostics", arr) {
+                out["diagnosticsToon"] = json!(toon);
+                out.as_object_mut().map(|m| m.remove("diagnostics"));
+            }
+        }
+        Ok(out)
+    }
+
+    async fn open_editors(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
+        let rpc = self
+            .host
+            .client_rpc
+            .as_ref()
+            .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code editor bridge is not connected in this session"))?;
+        let include_unsaved = call.input["includeUnsaved"].as_bool().unwrap_or(false);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            rpc("editor/openEditors", json!({ "includeUnsaved": include_unsaved }), self.cancel.clone()),
+        )
+        .await
+        .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code open editors request timed out"))?
+        .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code open editors request failed"))
+    }
+
+    async fn terminal_output(&self) -> Result<Value, tools::ToolError> {
+        let rpc = self
+            .host
+            .client_rpc
+            .as_ref()
+            .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code editor bridge is not connected in this session"))?;
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            rpc("editor/terminalOutput", json!({}), self.cancel.clone()),
+        )
+        .await
+        .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code terminal output request timed out"))?
+        .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code terminal output request failed"))
+    }
+
+    async fn fast_apply_edit(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
+        let fail = |m: String| tools::ToolError::new(ToolErrorKind::Failed, m);
+        let raw_path = call.input["path"].as_str().ok_or_else(|| tools::ToolError::invalid("path is required"))?;
+        let sketch = call.input["sketch"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| tools::ToolError::invalid("sketch is required"))?;
+        let instruction = call.input["instruction"].as_str().unwrap_or("Apply the edit sketch cleanly.");
+        let ctx = self.ctx().map_err(fail)?;
+        let (abs, rel) = ctx.resolve_existing(raw_path)?;
+        let before = std::fs::read_to_string(&abs).map_err(|e| tools::ToolError::io(e, &rel))?;
+        let provider = self.helper.clone().unwrap_or_else(|| self.provider.clone());
+        let req = ChatRequest {
+            system: Some("You are a fast code-merge engine. Merge the user's edit sketch (which uses `// ... existing code ...` placeholders) into the original file. Output ONLY the complete merged file content with no markdown fences and no explanation.".into()),
+            messages: vec![Message {
+                role: Role::User,
+                content: vec![ContentPart::Text {
+                    text: format!("Instruction: {instruction}\n\n<original path=\"{rel}\">\n{before}\n</original>\n\n<sketch>\n{sketch}\n</sketch>"),
+                }],
+            }],
+            tools: Vec::new(),
+            max_tokens: Some(crate::provider::output_tokens(&provider)),
+            temperature: Some(0.0),
+            context_window: None,
+            effort: None,
+            session_id: None,
+        };
+        let out = self.host.providers.stream_chat(&provider, &req, &self.cancel, |_| {}).await.map_err(|e| fail(e.message))?;
+        let mut merged = out.text.trim().to_owned();
+        if let Some(rest) = merged.strip_prefix("```") {
+            let body = rest.split_once('\n').map(|(_, b)| b).unwrap_or(rest);
+            merged = body.strip_suffix("```").unwrap_or(body).trim_end().to_owned();
+        }
+        if !merged.ends_with('\n') && before.ends_with('\n') {
+            merged.push('\n');
+        }
+        if merged.is_empty() {
+            return Err(fail("fast_apply_edit merger returned empty output".into()));
+        }
+        if let Some(lang) = crate::context::symbols::parser_lang(&abs) {
+            if !crate::context::symbols::has_syntax_error(lang, &before) && crate::context::symbols::has_syntax_error(lang, &merged) {
+                return Err(tools::ToolError::invalid(format!("fast_apply_edit in {rel} introduced a syntax error; file not modified")));
+            }
+        }
+        tools::edit::commit(&ctx, "fast_apply_edit", vec![tools::edit::Change { abs, rel, before: Some(before), after: Some(merged) }])
     }
 
     async fn summarize(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
@@ -3254,8 +3454,14 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     }
     if has_ws {
         tool_specs.push(summarize_spec());
+        if p.chat_mode.writes() {
+            tool_specs.push(fast_apply_spec());
+        }
         if host.client_rpc.is_some() {
             tool_specs.push(lsp_spec());
+            tool_specs.push(editor_diags_spec());
+            tool_specs.push(open_editors_spec());
+            tool_specs.push(terminal_out_spec());
         }
         if !p.isolated {
             tool_specs.push(recall::spec());

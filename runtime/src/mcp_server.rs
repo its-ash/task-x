@@ -90,11 +90,32 @@ impl McpServer {
 
     fn list(&self) -> Vec<Value> {
         let mut list: Vec<Value> = if self.tools {
-            tools::infos()
+            let mut v: Vec<Value> = tools::infos()
                 .iter()
                 .filter(|t| !self.disabled.contains(t.name))
                 .map(|t| json!({ "name": t.name, "description": t.description, "inputSchema": t.input_schema }))
-                .collect()
+                .collect();
+            if !self.disabled.contains("semantic_search") {
+                v.push(json!({
+                    "name": "semantic_search",
+                    "description": "Search the project by meaning/keywords using local Okapi BM25 ranking over overlapping code chunks.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "query": { "type": "string", "description": "What the code does, in plain words" },
+                            "limit": { "type": "integer", "minimum": 1, "maximum": 20 },
+                            "glob": { "type": "string", "description": "Only paths that match, e.g. src/**/*.rs" }
+                        },
+                        "required": ["query"],
+                        "additionalProperties": false
+                    }
+                }));
+            }
+            if !self.disabled.contains("recall") {
+                let r = crate::agent::recall::spec();
+                v.push(json!({ "name": r.name, "description": r.description, "inputSchema": r.input_schema }));
+            }
+            v
         } else {
             Vec::new()
         };
@@ -158,6 +179,48 @@ impl McpServer {
                 Ok(v) => json!({ "content": [{ "type": "text", "text": v.to_string() }], "isError": false }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": json!({ "error": e }).to_string() }], "isError": true }),
             };
+        }
+        if self.tools && name == "semantic_search" {
+            if let Err(e) = self.prepare_local(true).await {
+                return json!({ "content": [{ "type": "text", "text": json!({ "error": { "kind": "failed", "message": e } }).to_string() }], "isError": true });
+            }
+            let Some(query) = input["query"].as_str().map(str::trim).filter(|q| !q.is_empty()) else {
+                return json!({ "content": [{ "type": "text", "text": "query is required" }], "isError": true });
+            };
+            let limit = input["limit"].as_u64().unwrap_or(8).clamp(1, 20) as usize;
+            let glob = match input["glob"].as_str().filter(|g| !g.trim().is_empty()) {
+                Some(g) => match globset::Glob::new(g) {
+                    Ok(gl) => Some(gl.compile_matcher()),
+                    Err(e) => return json!({ "content": [{ "type": "text", "text": format!("bad glob: {e}") }], "isError": true }),
+                },
+                None => None,
+            };
+            let pieces = {
+                let ws = self.workspace.read().expect("workspace lock");
+                let mut pieces = Vec::new();
+                if let Some(w) = ws.as_ref() {
+                    for f in w.index.files().filter(|f| !crate::context::index::is_secret(&f.rel)) {
+                        if let Some(c) = f.content.as_deref() {
+                            pieces.extend(crate::context::semantic::code_pieces(&f.rel, c));
+                        }
+                    }
+                }
+                pieces
+            };
+            let hits: Vec<Value> = crate::context::semantic::bm25_search(&pieces, query, limit, |src| glob.as_ref().is_none_or(|g| g.is_match(src)))
+                .into_iter()
+                .map(|(score, p)| json!({ "path": p.source, "startLine": p.start, "endLine": p.end, "score": (score * 100.0).round() / 100.0, "text": p.text.chars().take(1_500).collect::<String>() }))
+                .collect();
+            return format_tool_ok(name, json!({ "mode": "bm25", "hits": hits }));
+        }
+        if self.tools && name == "recall" {
+            let Some(query) = input["query"].as_str().map(str::trim).filter(|q| !q.is_empty()) else {
+                return json!({ "content": [{ "type": "text", "text": "query is required" }], "isError": true });
+            };
+            let limit = input["limit"].as_u64().unwrap_or(5).clamp(1, 20) as usize;
+            let data_dir = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".task-x"));
+            let res = crate::agent::recall::recall(data_dir.as_deref(), &self.root, query, limit);
+            return format_tool_ok(name, res);
         }
         let Some(def) = tools::find(name).filter(|_| self.tools) else {
             return json!({ "content": [{ "type": "text", "text": format!("Unknown tool '{name}'.") }], "isError": true });

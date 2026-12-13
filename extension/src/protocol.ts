@@ -37,7 +37,8 @@ export const DEFAULT_BASE_URLS: Record<ProviderKind, string> = {
 };
 
 export interface EditorDiagnosticsParams {
-  paths: string[];
+  paths?: string[];
+  settle?: boolean;
 }
 
 export interface EditorDiagnosticItem {
@@ -54,11 +55,13 @@ export interface EditorDiagnosticsResult {
 }
 
 export interface EditorLspParams {
-  kind: 'references' | 'definition' | 'implementation' | 'callHierarchy';
+  kind: 'references' | 'definition' | 'implementation' | 'callHierarchy' | 'hover' | 'rename' | 'codeActions';
   path: string;
   /** 0-based line and character. */
   line: number;
   character: number;
+  newName?: string;
+  applyTitle?: string;
 }
 
 export interface LspLocation {
@@ -71,7 +74,28 @@ export interface EditorLspResult {
   locations: LspLocation[];
   callers?: { name: string; path: string; line: number }[];
   callees?: { name: string; path: string; line: number }[];
+  hover?: string;
+  renamed?: { applied: boolean; files: { path: string; edits: number }[] };
+  codeActions?: string[];
+  appliedAction?: string;
   error?: string;
+}
+
+export interface EditorOpenEditorsParams {
+  includeUnsaved?: boolean;
+}
+
+export interface EditorOpenEditorsResult {
+  active?: { path: string; line: number; col: number; dirty: boolean; selection?: string };
+  tabs: { path: string; dirty: boolean; active: boolean; unsavedText?: string }[];
+}
+
+export interface EditorTerminalOutputResult {
+  available: boolean;
+  command?: string;
+  cwd?: string;
+  exitCode?: number;
+  output?: string;
 }
 
 export interface ProviderConfig {

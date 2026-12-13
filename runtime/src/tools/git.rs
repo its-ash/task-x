@@ -55,6 +55,29 @@ pub fn tools() -> Vec<ToolDef> {
             || object(json!({ "path": path("File path"), "limit": int("Max commits (default 20, max 100)", 1) }), &["path"]),
             get_file_history,
         ),
+        tool(
+            "git_blame",
+            "Show commit hash, author, date, and line text for a line range of a file (git blame).",
+            Read,
+            || {
+                object(
+                    json!({
+                        "path": path("File path"),
+                        "start": int("1-based start line (default 1)", 1),
+                        "end": int("1-based end line (default start+80, max 200 lines)", 1)
+                    }),
+                    &["path"],
+                )
+            },
+            git_blame,
+        ),
+        tool(
+            "git_branch",
+            "List local branches (and optionally tags) with the current branch highlighted.",
+            Read,
+            || object(json!({ "includeTags": { "type": "boolean", "description": "Also include recent tags" } }), &[]),
+            git_branch,
+        ),
     ]
 }
 
@@ -190,6 +213,61 @@ fn get_changed_files(c: &ToolCtx, _: Value) -> ToolResult {
     Ok(json!({ "files": files }))
 }
 
+#[derive(Deserialize)]
+struct BlameIn {
+    path: String,
+    start: Option<usize>,
+    end: Option<usize>,
+}
+
+fn git_blame(c: &ToolCtx, input: Value) -> ToolResult {
+    let i: BlameIn = parse(input)?;
+    let (_, rel) = c.resolve_existing(&i.path)?;
+    let start = i.start.unwrap_or(1).max(1);
+    let end = i.end.unwrap_or(start + 80).clamp(start, start + 200);
+    let range = format!("{start},{end}");
+    let out = git(c, &["blame", "-L", &range, "--date=short", "--", &rel])?;
+    Ok(json!({ "path": rel, "start": start, "end": end, "blame": out }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BranchIn {
+    #[serde(default)]
+    include_tags: bool,
+}
+
+fn git_branch(c: &ToolCtx, input: Value) -> ToolResult {
+    let i: BranchIn = parse(input)?;
+    let out = git(c, &["branch", "--format=%(HEAD)%09%(refname:short)%09%(objectname:short)"])?;
+    let mut current = String::new();
+    let mut branches = Vec::new();
+    for line in out.lines() {
+        let mut cols = line.split('\t');
+        let head = cols.next().unwrap_or("").trim();
+        let name = cols.next().unwrap_or("").trim();
+        let sha = cols.next().unwrap_or("").trim();
+        if name.is_empty() {
+            continue;
+        }
+        if head == "*" {
+            current = name.to_owned();
+        }
+        branches.push(json!({ "name": name, "commit": sha, "current": head == "*" }));
+    }
+    let mut res = json!({ "current": current, "branches": branches });
+    if i.include_tags {
+        let tags: Vec<String> = git(c, &["tag", "--sort=-creatordate"])
+            .unwrap_or_default()
+            .lines()
+            .take(50)
+            .map(str::to_owned)
+            .collect();
+        res["tags"] = json!(tags);
+    }
+    Ok(res)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::super::tests::{ctx, run};
@@ -213,5 +291,10 @@ mod tests {
             assert!(run(&c, "git_show", json!({ "rev": bad })).is_err(), "{bad}");
         }
         assert_eq!(run(&c, "get_changed_files", json!({})).unwrap()["files"][0]["path"], "a.txt");
+        let blame = run(&c, "git_blame", json!({ "path": "a.txt", "start": 1, "end": 5 })).unwrap();
+        assert!(blame["blame"].as_str().unwrap().contains("two"));
+        let br = run(&c, "git_branch", json!({ "includeTags": true })).unwrap();
+        assert_eq!(br["current"], "main");
+        assert!(br["tags"].is_array());
     }
 }

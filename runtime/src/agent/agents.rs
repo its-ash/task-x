@@ -74,7 +74,7 @@ pub fn map_tool(t: &str) -> Vec<String> {
         "read" => &["read_file", "read_range", "read_symbol", "read_multiple_files", "get_file_outline"],
         "grep" | "search" => &["search_text", "search_regex", "multi_search", "find_symbol", "find_references"],
         "glob" | "ls" => &["find_files", "list_files", "get_file_tree"],
-        "edit" | "multiedit" | "write" | "notebookedit" => &["replace_text", "edit_files", "create_file", "apply_patch", "insert_at_line", "delete_range", "replace_symbol_body", "insert_after_symbol"],
+        "edit" | "multiedit" | "write" | "notebookedit" => &["replace_text", "edit_files", "create_file", "apply_patch", "insert_at_line", "delete_range", "replace_symbol_body", "insert_after_symbol", "ast_replace", "fast_apply_edit"],
         "bash" | "shell" | "terminal" | "runcommands" | "execute" => &["run_command", "run_tests", "check_build", "run_linter", "format_code"],
         "webfetch" => &["web_fetch"],
         "websearch" => &["web_search"],

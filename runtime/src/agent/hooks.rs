@@ -90,7 +90,7 @@ impl Event {
 pub fn claude_tool_name(tool: &str) -> &str {
     match tool {
         "run_command" | "run_tests" | "check_build" | "run_linter" | "format_code" => "Bash",
-        "replace_text" | "edit_files" | "apply_patch" | "insert_at_line" | "delete_range" | "replace_all" | "replace_symbol_body" | "insert_after_symbol" => "Edit",
+        "replace_text" | "edit_files" | "apply_patch" | "insert_at_line" | "delete_range" | "replace_all" | "replace_symbol_body" | "insert_after_symbol" | "ast_replace" | "fast_apply_edit" => "Edit",
         "create_file" => "Write",
         "read_file" | "read_range" | "read_symbol" | "read_multiple_files" | "get_file_outline" => "Read",
         "search_text" | "search_regex" | "multi_search" | "find_symbol" | "find_references" => "Grep",
