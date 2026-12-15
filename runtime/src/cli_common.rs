@@ -652,6 +652,19 @@ pub fn agy_toolless_home() -> Option<PathBuf> {
     for name in ["installation_id", "jetski-standalone-oauth-token"] {
         link_file(&real_gemini.join(name), &dst_gemini.join(name));
     }
+    // macOS Security.framework looks up login.keychain-db and com.apple.security.plist under
+    // $HOME/Library/; link them so `agy` does not trigger a "Keychain Not Found" dialog.
+    let dst_lib = dir.join("Library");
+    if std::fs::create_dir_all(&dst_lib).is_ok() {
+        for sub in ["Keychains", "Preferences"] {
+            let src = real_home.join("Library").join(sub);
+            let dst = dst_lib.join(sub);
+            if src.is_dir() && std::fs::read_link(&dst).ok().as_deref() != Some(src.as_path()) {
+                let _ = std::fs::remove_file(&dst);
+                let _ = std::os::unix::fs::symlink(&src, &dst);
+            }
+        }
+    }
     let empty_mcp = dst_cfg.join("mcp_config.json");
     const EMPTY: &str = "{\"mcpServers\":{}}";
     if std::fs::read_to_string(&empty_mcp).ok().as_deref() != Some(EMPTY) {
