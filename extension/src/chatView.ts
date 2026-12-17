@@ -3284,6 +3284,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     await this.getClient().then((c) => this.wire(c), () => undefined);
     const claudeRun = tabEng === 'claudeCode' && !worker;
     const agyRun = tabEng === AGY_KIND && !worker;
+    const pickedAgent = !text.trimStart().startsWith('@') ? windowChoice().agent : undefined;
+    let agentCompleted = false;
     const cleanupRun = async () => {
       off();
       for (const it of this.items) if (it.kind === 'lane' && it.status === 'running') this.updateLane(it, { status: 'cancelled', endedMs: Date.now() });
@@ -3301,6 +3303,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       // Steers the task never read are sent again as the next message, unless the tab was cleared.
       if (!run.cleared) this.queue.push(...run.steering.splice(0).map((text) => ({ text, tab })));
       else run.steering.length = 0;
+      if (agentCompleted && pickedAgent && windowChoice().agent === pickedAgent) await setAgent(undefined);
       if (this.runs.get(tab) === run) this.runs.delete(tab);
       this.markUsed(tab);
       this.runsChanged();
@@ -3319,8 +3322,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (claudeRun || agyRun) {
       try {
         const task = this.night ? await this.nightTask(full, retry, abort.signal) : full;
-        if (agyRun) await this.sendAgy(text, mode, abort.signal, (o) => (off = o), task, images);
-        else await this.sendClaude(text, mode, abort.signal, (o) => (off = o), task, images);
+        const summary = agyRun
+          ? await this.sendAgy(text, mode, abort.signal, (o) => (off = o), task, images)
+          : await this.sendClaude(text, mode, abort.signal, (o) => (off = o), task, images);
+        if (!run.cleared && summary.status === 'completed') agentCompleted = true;
       } catch (e) {
         if (!run.cleared) this.add({ kind: 'error', text: describeError(e), retryText: e instanceof RpcError && e.cancelled ? undefined : text });
       } finally {
@@ -3362,6 +3367,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         summary = await client.request<AgentSummary>('agent/run', { ...params, prompt: CONTINUE_PROMPT, images: [] }, { signal: abort.signal });
       }
       if (!run.cleared) {
+        if (summary.status === 'completed') agentCompleted = true;
         this.add({ kind: 'summary', ...summaryText(summary) });
         this.noteOperations(summary);
         await this.commitTask(summary, text);
@@ -3919,7 +3925,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   /** Runs the request through the Claude Code CLI; follow-ups resume the same Claude session. */
-  private async sendClaude(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<void> {
+  private async sendClaude(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<AgentSummary> {
     const cliPath = findClaude();
     if (!cliPath) throw new Error('Claude Code CLI not found. Install it (https://docs.anthropic.com/claude-code) or set task-x.claudeCode.path.');
     if (!(await claudeAuth()).loggedIn) {
@@ -3986,10 +3992,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     await this.commitTask(summary, text);
     this.finished(summary, text);
     void this.refreshChanges();
+    return summary;
   }
 
   /** Runs the request through the Antigravity CLI (agy); follow-ups continue the same agy conversation. */
-  private async sendAgy(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<void> {
+  private async sendAgy(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<AgentSummary> {
     const cliPath = findAgy();
     if (!cliPath) throw new Error('Antigravity CLI (agy) not found. Install it, or set task-x.agy.path.');
     const client = await this.getClient();
@@ -4046,6 +4053,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       await this.commitTask(summary, text);
       this.finished(summary, text);
       void this.refreshChanges();
+      return summary;
     } finally {
       // Every run spends quota: show what is left.
       void this.agy.refreshUsage(true);

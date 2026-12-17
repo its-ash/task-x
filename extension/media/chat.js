@@ -364,7 +364,7 @@
   modelBtn.addEventListener('click', () => openModelMenu(modelBtn, 'main'));
   nightPlanBtn.addEventListener('click', () => openModelMenu(nightPlanBtn, 'planner'));
   nightLoopBtn.addEventListener('click', () => openModelMenu(nightLoopBtn, 'worker'));
-  // ---------- Agent picker: every task runs as the picked custom agent (`@name`) ----------
+  // ---------- Agent picker: next task runs as the picked custom agent (`@name`), then resets to Default ----------
   const pickAgent = (name) => { state.agent = name; vscode.postMessage({ type: 'selectAgent', name: name ?? '' }); renderToolbar(); };
   const agentDesc = (a) => [a.writes === false ? 'read-only' : '', a.model ? `model ${a.model}` : '', a.description].filter(Boolean).join(' · ');
   let agentMenu = null;
@@ -2388,7 +2388,7 @@
     modelBtn.replaceChildren(...(act?.model ? [icon(groupIcon(act), 'brand-icon')] : []), el('span', 'text', model), ...(win ? [el('span', 'model-window', fmtWindow(win))] : []), icon('chevron-down'));
     modelBtn.title = win ? `Model: ${model}. Context window: ${win.toLocaleString()} tokens.` : `Model: ${model}`;
     agentBtn.replaceChildren(icon(state.agent ? 'person' : 'task-x'), el('span', 'text', state.agent || 'Agent'), icon('chevron-down'));
-    agentBtn.title = state.agent ? `Agent: ${state.agent}. Every task runs as this agent: its instructions, tools, and model. Start a message with @name to use another one.` : 'Agent: default. Pick a custom agent to run every task as it.';
+    agentBtn.title = state.agent ? `Agent: ${state.agent}. The next task runs as this agent, then resets to default. Start a message with @name to use another one.` : 'Agent: default. Pick a custom agent to run the next task as it.';
     agentBtn.setAttribute('aria-label', agentBtn.title);
     agentBtn.classList.toggle('on', !!state.agent);
     agentBtn.disabled = state.busy;
@@ -3708,6 +3708,7 @@
         }
         renderToolbar();
         fillSettings();
+        fillAgents();
         break;
       case 'models':
         state.modelGroups = m.groups;
