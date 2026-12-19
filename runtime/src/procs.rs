@@ -228,11 +228,17 @@ impl Proc {
         }
     }
 
-    /// The command ended: sends the rest of its output, then `procs/ended`.
+    /// The command ended: sends the rest of its output, then `procs/ended`. Later calls do nothing.
     pub fn end(&self, status: Status, exit_code: Option<i32>) {
+        if self.lock().info.status != Status::Running {
+            return;
+        }
         self.send(true);
         let info = {
             let mut s = self.lock();
+            if s.info.status != Status::Running {
+                return;
+            }
             s.info.status = status;
             s.info.exit_code = exit_code;
             s.info.ended_ms = Some(now_ms());
@@ -245,6 +251,11 @@ impl Proc {
     /// Whether `procs/stop` asked this command to end.
     pub fn stop_requested(&self) -> bool {
         self.stop.is_cancelled()
+    }
+
+    /// The token `procs/stop` cancels.
+    pub fn stop_token(&self) -> CancellationToken {
+        self.stop.clone()
     }
 }
 

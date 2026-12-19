@@ -89,16 +89,100 @@ impl Drop for Inbox {
 }
 
 /// Mirrors shell/command tool calls from external CLI engines (`agy`, `claude`) into `crate::procs`
-/// so every command an LLM runs appears live in the bottom Agents & Terminals view.
+/// so every command an LLM runs appears live in the bottom Agents & Terminals view. `procs/stop`
+/// on a mirrored command kills the matching processes under the CLI (`set_root`).
 pub struct ProcTracker {
     task_id: String,
     cwd: String,
-    active: HashMap<String, Arc<crate::procs::Proc>>,
+    /// Pid of the running CLI; 0 before it starts.
+    root: Arc<std::sync::atomic::AtomicU32>,
+    /// Per call: the listed command, and a token cancelled when the call ends (stops its watcher).
+    active: HashMap<String, (Arc<crate::procs::Proc>, CancellationToken)>,
+}
+
+/// How long a stop keeps looking for a command that has not started yet.
+const STOP_SEARCH: Duration = Duration::from_secs(3);
+/// Characters of the command that must appear in the process's command line.
+const STOP_NEEDLE_CHARS: usize = 160;
+
+fn squash(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `(pid, parent pid, full command line)` of every process; empty where `ps` is missing.
+fn process_lines() -> Vec<(u32, u32, String)> {
+    let Ok(out) = std::process::Command::new("ps").args(["-A", "-ww", "-o", "pid=,ppid=,command="]).stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim_start();
+            let (pid, rest) = l.split_once(char::is_whitespace)?;
+            let rest = rest.trim_start();
+            let (ppid, cmd) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            Some((pid.parse().ok()?, ppid.parse().ok()?, cmd.trim().to_owned()))
+        })
+        .collect()
+}
+
+/// The topmost processes under `root` (not `root` itself) whose command line holds `command`.
+fn matching_under(root: u32, command: &str) -> Vec<u32> {
+    let needle: String = squash(command).chars().take(STOP_NEEDLE_CHARS).collect();
+    if root <= 1 || needle.is_empty() {
+        return Vec::new();
+    }
+    let all = process_lines();
+    let mut tree = vec![root];
+    let mut i = 0;
+    while i < tree.len() {
+        let parent = tree[i];
+        tree.extend(all.iter().filter(|(p, pp, _)| *pp == parent && *p > 1 && !tree.contains(p)).map(|(p, ..)| *p).collect::<Vec<_>>());
+        i += 1;
+    }
+    let hits: Vec<(u32, u32)> = all.iter().filter(|(p, _, c)| *p != root && tree.contains(p) && squash(c).contains(&needle)).map(|(p, pp, _)| (*p, *pp)).collect();
+    hits.iter().filter(|(_, pp)| !hits.iter().any(|(h, _)| h == pp)).map(|(p, _)| *p).collect()
 }
 
 impl ProcTracker {
     pub fn new(task_id: &str, root: &Path) -> Self {
-        Self { task_id: task_id.to_owned(), cwd: root.to_string_lossy().into_owned(), active: HashMap::new() }
+        Self { task_id: task_id.to_owned(), cwd: root.to_string_lossy().into_owned(), root: Arc::default(), active: HashMap::new() }
+    }
+
+    /// The CLI process whose children run the commands (`None` once it ended).
+    pub fn set_root(&self, pid: Option<u32>) {
+        self.root.store(pid.unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// On `procs/stop`: kills the command's processes under the CLI, then lists it as stopped.
+    fn watch_stop(&self, proc: &Arc<crate::procs::Proc>, display: &str, done: CancellationToken) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let (proc, stop, root, command) = (proc.clone(), proc.stop_token(), self.root.clone(), display.to_owned());
+        rt.spawn(async move {
+            tokio::select! {
+                () = done.cancelled() => return,
+                () = stop.cancelled() => {}
+            }
+            let started = std::time::Instant::now();
+            loop {
+                let (root, command) = (root.load(std::sync::atomic::Ordering::SeqCst), command.clone());
+                let pids = tokio::task::spawn_blocking(move || {
+                    let pids = matching_under(root, &command);
+                    for &pid in &pids {
+                        crate::tools::exec::kill_pid_tree(pid);
+                    }
+                    pids
+                })
+                .await
+                .unwrap_or_default();
+                if !pids.is_empty() || done.is_cancelled() || started.elapsed() > STOP_SEARCH {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            proc.push(b"\n[stopped from the task-x Terminals view]\n");
+            proc.end(crate::procs::Status::Stopped, None);
+        });
     }
 
     pub fn observe(&mut self, ev: &Value) {
@@ -128,11 +212,21 @@ impl ProcTracker {
                 let display = cmd.unwrap_or(tool);
                 let cwd = input["Cwd"].as_str().or_else(|| input["cwd"].as_str()).filter(|s| !s.is_empty()).unwrap_or(&self.cwd);
                 let proc = crate::procs::start(display, cwd, 0, Some(&self.task_id), CancellationToken::new());
-                self.active.insert(call_id.to_owned(), proc);
+                let done = CancellationToken::new();
+                self.watch_stop(&proc, display, done.clone());
+                if let Some((old, old_done)) = self.active.insert(call_id.to_owned(), (proc, done)) {
+                    old_done.cancel();
+                    old.end(crate::procs::Status::Stopped, None);
+                }
             }
             Some("toolFinished") => {
                 let Some(call_id) = ev["callId"].as_str() else { return };
-                if let Some(proc) = self.active.remove(call_id) {
+                if let Some((proc, done)) = self.active.remove(call_id) {
+                    done.cancel();
+                    if proc.stop_requested() {
+                        proc.end(crate::procs::Status::Stopped, None);
+                        return;
+                    }
                     if let Some(out) = ev["output"].as_str().filter(|s| !s.is_empty()) {
                         proc.push(out.as_bytes());
                     }
@@ -148,7 +242,8 @@ impl ProcTracker {
 
 impl Drop for ProcTracker {
     fn drop(&mut self) {
-        for (_, proc) in self.active.drain() {
+        for (_, (proc, done)) in self.active.drain() {
+            done.cancel();
             proc.end(crate::procs::Status::Stopped, None);
         }
     }
@@ -988,6 +1083,34 @@ pub fn save_turn(store: &Store, task_id: &str, prompt: &str, kind: &str, started
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_a_mirrored_command_kills_it_under_the_cli() {
+        let marker = format!("sleep 31.{}", std::process::id() % 1000);
+        // The "CLI": a shell whose child runs the command, as agy and Claude Code do.
+        let mut cli = std::process::Command::new("sh").args(["-c", &format!("sh -c '{marker}; true'; true")]).spawn().unwrap();
+        let mut t = ProcTracker::new("t-stop", Path::new("."));
+        t.set_root(Some(cli.id()));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!matching_under(cli.id(), &marker).is_empty(), "the command is found under the CLI");
+        t.observe(&json!({ "type": "toolStarted", "callId": "c1", "tool": "Bash", "input": { "command": marker } }));
+        let id = t.active["c1"].0.info().id;
+        assert!(crate::procs::stop(&id).unwrap());
+        for _ in 0..40 {
+            if t.active["c1"].0.info().status == crate::procs::Status::Stopped {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(t.active["c1"].0.info().status, crate::procs::Status::Stopped);
+        assert!(matching_under(cli.id(), &marker).is_empty(), "the command was killed");
+        // The CLI's own report of the failed call keeps the stopped status.
+        t.observe(&json!({ "type": "toolFinished", "callId": "c1", "ok": false }));
+        assert_eq!(crate::procs::output(&id).unwrap()["proc"]["status"], "stopped");
+        let _ = cli.kill();
+        let _ = cli.wait();
+    }
 
     #[test]
     fn tracks_validations_and_toggles_mcp_registration() {

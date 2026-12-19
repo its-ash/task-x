@@ -798,6 +798,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
             cmd.env(crate::mcp_server::DISABLED_TOOLS_ENV, p.disabled_tools.join(","));
         }
         let mut child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
+        proc_tracker.set_root(child.id());
         let pid = child.id();
         let _tree_guard = crate::tools::exec::ProcessTreeGuard(pid);
         let mut stdin = child.stdin.take();

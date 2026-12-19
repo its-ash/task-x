@@ -1478,6 +1478,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     let mut lines = BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
     let mut mapper = Mapper::default();
     let mut proc_tracker = ProcTracker::new(&p.task_id, &root);
+    proc_tracker.set_root(child.id());
     let mut change_tracker = ChangeTracker::with_start_op(&p.task_id, &root, start_op);
     let chat_mode = p.chat_mode.clone().unwrap_or_else(|| "agent".into());
     let mut cancelled = false;
