@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import '../main.dart';
 import '../models/relay_models.dart';
 import '../services/relay_controller.dart';
 
@@ -52,18 +53,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final cs = Theme.of(context).colorScheme;
     final session = c.sessions.where((s) => s.windowId == widget.initialSession.windowId).firstOrNull ?? widget.initialSession;
 
     return Scaffold(
+      backgroundColor: TermColors.bg,
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(session.workspaceName, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            Text('~/${session.workspaceName}', style: const TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w700)),
             Text(
-              '${c.activeBusy ? 'Running' : 'Idle'}${c.activeModel.isNotEmpty ? ' · ${c.activeModel}' : ''}',
-              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              '${c.activeBusy ? 'running' : 'idle'}${c.activeModel.isNotEmpty ? ' · ${c.activeModel}' : ''}',
+              style: TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: c.activeBusy ? TermColors.cyan : TermColors.muted),
             ),
           ],
         ),
@@ -71,12 +72,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
           if (c.activeBusy)
             IconButton(
               tooltip: 'Stop task',
-              icon: const Icon(Icons.stop_circle_rounded, color: Colors.redAccent),
+              icon: const Icon(Icons.stop_circle_rounded, color: TermColors.red),
               onPressed: c.cancelActive,
             ),
           IconButton(
             tooltip: 'New chat tab',
-            icon: const Icon(Icons.add_comment_outlined),
+            icon: const Icon(Icons.add_box_outlined),
             onPressed: session.readOnly ? null : c.newTab,
           ),
         ],
@@ -85,8 +86,12 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
         child: Column(
           children: [
             if (c.activeTabs.length > 1)
-              SizedBox(
-                height: 44,
+              Container(
+                height: 46,
+                decoration: const BoxDecoration(
+                  color: TermColors.surface,
+                  border: Border(bottom: BorderSide(color: TermColors.border)),
+                ),
                 child: ListView.separated(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   scrollDirection: Axis.horizontal,
@@ -103,12 +108,19 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 ),
               ),
             Expanded(
-              child: ListView.builder(
-                controller: _scrollCtrl,
-                padding: const EdgeInsets.all(14),
-                itemCount: c.items.length,
-                itemBuilder: (_, i) => _ChatItemBubble(item: c.items[i]),
-              ),
+              child: c.items.isEmpty
+                  ? const Center(
+                      child: Text(
+                        r'$ ready for prompt_',
+                        style: TextStyle(fontFamily: 'monospace', color: TermColors.muted, fontSize: 14),
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: _scrollCtrl,
+                      padding: const EdgeInsets.all(14),
+                      itemCount: c.items.length,
+                      itemBuilder: (_, i) => _ChatItemBubble(item: c.items[i]),
+                    ),
             ),
             for (final a in c.pendingApprovals)
               _ApprovalBanner(
@@ -124,9 +136,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
               ),
             if (!session.readOnly)
               Container(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                decoration: BoxDecoration(
-                  border: Border(top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.4))),
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                decoration: const BoxDecoration(
+                  color: TermColors.surface,
+                  border: Border(top: BorderSide(color: TermColors.border)),
                 ),
                 child: Row(
                   children: [
@@ -135,18 +148,24 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         controller: _inputCtrl,
                         minLines: 1,
                         maxLines: 4,
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 14, color: TermColors.fg),
                         textInputAction: TextInputAction.send,
                         onSubmitted: (_) => _send(),
                         decoration: InputDecoration(
-                          hintText: c.activeBusy ? 'Steer running agent…' : 'Send command to agent…',
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          prefixText: '> ',
+                          prefixStyle: const TextStyle(fontFamily: 'monospace', color: TermColors.green, fontWeight: FontWeight.w700),
+                          hintText: c.activeBusy ? 'steer running agent…' : 'enter command…',
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     IconButton.filled(
                       onPressed: _send,
+                      style: IconButton.styleFrom(
+                        backgroundColor: TermColors.green,
+                        foregroundColor: const Color(0xFF041208),
+                      ),
                       icon: Icon(c.activeBusy ? Icons.send_time_extension_rounded : Icons.arrow_upward_rounded),
                     ),
                   ],
@@ -165,48 +184,73 @@ class _ChatItemBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     if (item.kind == 'user') {
-      return Align(
-        alignment: Alignment.centerRight,
-        child: Container(
-          margin: const EdgeInsets.symmetric(vertical: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          constraints: const BoxConstraints(maxWidth: 320),
-          decoration: BoxDecoration(
-            color: cs.primaryContainer,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Text(item.text, style: TextStyle(color: cs.onPrimaryContainer)),
+      return Container(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: TermColors.card,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: TermColors.borderStrong),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(r'$ ', style: TextStyle(fontFamily: 'monospace', color: TermColors.green, fontWeight: FontWeight.w700)),
+            Expanded(
+              child: Text(item.text, style: const TextStyle(color: TermColors.fg, fontSize: 14.5)),
+            ),
+          ],
         ),
       );
     }
     if (item.kind == 'assistant') {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: MarkdownBody(data: item.text, selectable: true),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        child: MarkdownBody(
+          data: item.text,
+          selectable: true,
+          styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+            p: const TextStyle(color: TermColors.fg, fontSize: 14.5, height: 1.55),
+            code: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 12.5,
+              color: TermColors.cyan,
+              backgroundColor: TermColors.card,
+            ),
+            codeblockDecoration: BoxDecoration(
+              color: TermColors.card,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: TermColors.border),
+            ),
+          ),
+        ),
       );
     }
     if (item.kind == 'tool') {
       return Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(10),
+          color: TermColors.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: TermColors.border),
         ),
         child: Row(
           children: [
-            Icon(
-              item.ok == false ? Icons.error_outline : Icons.build_outlined,
-              size: 16,
-              color: item.ok == false ? cs.error : cs.primary,
+            Text(
+              item.ok == false ? '✕' : '›',
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontWeight: FontWeight.w700,
+                color: item.ok == false ? TermColors.red : TermColors.cyan,
+              ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                '${item.tool ?? 'Tool'}${item.detail != null && item.detail!.isNotEmpty ? ' · ${item.detail}' : ''}',
-                style: const TextStyle(fontSize: 13),
+                '${item.tool ?? 'tool'}${item.detail != null && item.detail!.isNotEmpty ? '  ${item.detail}' : ''}',
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: TermColors.muted),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -219,17 +263,18 @@ class _ChatItemBubble extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: cs.errorContainer,
-          borderRadius: BorderRadius.circular(12),
+          color: const Color(0xFF220A0C),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: TermColors.red.withValues(alpha: 0.5)),
         ),
-        child: Text(item.text, style: TextStyle(color: cs.onErrorContainer)),
+        child: Text(item.text, style: const TextStyle(fontFamily: 'monospace', color: TermColors.red, fontSize: 13)),
       );
     }
     final label = [item.title, item.text, item.detail].where((s) => s != null && s.isNotEmpty).join(' · ');
     if (label.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Text(label, style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+      child: Text('// $label', style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: TermColors.muted)),
     );
   }
 }
@@ -242,36 +287,44 @@ class _ApprovalBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: cs.tertiaryContainer,
-        borderRadius: BorderRadius.circular(12),
+        color: TermColors.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: TermColors.amber.withValues(alpha: 0.6)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Approve ${card.tool}', style: TextStyle(fontWeight: FontWeight.w700, color: cs.onTertiaryContainer)),
-          if (card.detail.isNotEmpty) Text(card.detail, style: TextStyle(fontSize: 12, color: cs.onTertiaryContainer)),
+          Text('[APPROVE] ${card.tool}', style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700, color: TermColors.amber)),
+          if (card.detail.isNotEmpty) Text(card.detail, style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: TermColors.muted)),
           if (card.preview.isNotEmpty) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: cs.surface.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(8)),
-              child: Text(card.preview, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+              decoration: BoxDecoration(
+                color: TermColors.bg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: TermColors.border),
+              ),
+              child: Text(card.preview, maxLines: 5, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: TermColors.fg)),
             ),
           ],
           if (!readOnly) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               children: [
                 FilledButton(onPressed: () => onDecision('allow'), child: const Text('Allow')),
-                FilledButton.tonal(onPressed: () => onDecision('allowSession'), child: const Text('Session')),
-                OutlinedButton(onPressed: () => onDecision('deny'), child: const Text('Deny')),
+                OutlinedButton(onPressed: () => onDecision('allowSession'), child: const Text('Session')),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(foregroundColor: TermColors.red, side: BorderSide(color: TermColors.red.withValues(alpha: 0.5))),
+                  onPressed: () => onDecision('deny'),
+                  child: const Text('Deny'),
+                ),
               ],
             ),
           ],
@@ -302,20 +355,20 @@ class _QuestionBannerState extends State<_QuestionBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final first = widget.card.questions.isNotEmpty ? widget.card.questions.first : null;
     if (first == null) return const SizedBox.shrink();
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: cs.secondaryContainer,
-        borderRadius: BorderRadius.circular(12),
+        color: TermColors.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: TermColors.cyan.withValues(alpha: 0.6)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(first.question, style: TextStyle(fontWeight: FontWeight.w600, color: cs.onSecondaryContainer)),
+          Text('[INPUT] ${first.question}', style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w600, color: TermColors.cyan)),
           const SizedBox(height: 8),
           if (!widget.readOnly && first.options.isNotEmpty)
             Wrap(
@@ -323,7 +376,7 @@ class _QuestionBannerState extends State<_QuestionBanner> {
               runSpacing: 6,
               children: [
                 for (final opt in first.options)
-                  FilledButton.tonal(
+                  OutlinedButton(
                     onPressed: () => widget.onAnswer([[opt]], null),
                     child: Text(opt),
                   ),
@@ -336,7 +389,8 @@ class _QuestionBannerState extends State<_QuestionBanner> {
                 Expanded(
                   child: TextField(
                     controller: _replyCtrl,
-                    decoration: const InputDecoration(hintText: 'Custom reply…', isDense: true, border: OutlineInputBorder()),
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
+                    decoration: const InputDecoration(hintText: 'reply…', isDense: true),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -345,7 +399,7 @@ class _QuestionBannerState extends State<_QuestionBanner> {
                     final txt = _replyCtrl.text.trim();
                     if (txt.isNotEmpty) widget.onAnswer([[]], [txt]);
                   },
-                  child: const Text('Reply'),
+                  child: const Text('Send'),
                 ),
               ],
             ),

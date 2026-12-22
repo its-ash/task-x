@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import '../main.dart';
 import '../services/relay_controller.dart';
 
 class PairScreen extends StatefulWidget {
@@ -64,8 +65,8 @@ class _PairScreenState extends State<PairScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Scaffold(
+      backgroundColor: TermColors.bg,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -76,39 +77,62 @@ class _PairScreenState extends State<PairScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Center(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.asset('assets/logo.png', width: 64, height: 64),
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: TermColors.borderStrong),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Image.asset('assets/logo.png', width: 64, height: 64),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Pair task-x Mobile',
+                  const SizedBox(height: 20),
+                  const Text(
+                    'task-x',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 26,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                      color: TermColors.fg,
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'In VS Code, click "Pair Mobile" in the status bar. Scan once — all open VS Code windows connect automatically.',
+                  const SizedBox(height: 6),
+                  const Text(
+                    r'$ pair --vscode',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 13.5,
+                      color: TermColors.green,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Click "Pair Mobile" in the VS Code status bar and scan once. Every open VS Code window connects automatically.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: TermColors.muted, fontSize: 14, height: 1.5),
                   ),
                   const SizedBox(height: 28),
                   FilledButton.icon(
                     onPressed: _submitting ? null : _scanQr,
                     icon: const Icon(Icons.qr_code_scanner_rounded),
-                    label: const Text('Scan QR Code from VS Code'),
+                    label: const Text('Scan QR Code'),
                     style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
                   ),
                   const SizedBox(height: 24),
-                  Row(
+                  const Row(
                     children: [
-                      const Expanded(child: Divider()),
+                      Expanded(child: Divider()),
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text('or enter code', style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Text('OR ENTER CODE', style: TextStyle(fontFamily: 'monospace', color: TermColors.muted, fontSize: 11, letterSpacing: 1.2)),
                       ),
-                      const Expanded(child: Divider()),
+                      Expanded(child: Divider()),
                     ],
                   ),
                   const SizedBox(height: 20),
@@ -117,17 +141,21 @@ class _PairScreenState extends State<PairScreen> {
                     textCapitalization: TextCapitalization.characters,
                     maxLength: 6,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 22, letterSpacing: 6, fontWeight: FontWeight.bold),
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 22,
+                      letterSpacing: 8,
+                      fontWeight: FontWeight.w700,
+                      color: TermColors.fg,
+                    ),
                     decoration: const InputDecoration(
-                      labelText: '6-Character Pairing Code',
                       hintText: 'K7M9P2',
-                      border: OutlineInputBorder(),
                       counterText: '',
                     ),
                   ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
-                    Text(_error!, style: TextStyle(color: cs.error), textAlign: TextAlign.center),
+                    Text(_error!, style: const TextStyle(color: TermColors.red, fontFamily: 'monospace', fontSize: 13), textAlign: TextAlign.center),
                   ],
                   const SizedBox(height: 16),
                   OutlinedButton(
@@ -135,7 +163,7 @@ class _PairScreenState extends State<PairScreen> {
                     style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                     child: _submitting
                         ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Text('Connect'),
+                        : const Text('Connect', style: TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w600)),
                   ),
                 ],
               ),
@@ -169,10 +197,10 @@ class _QrScannerPageState extends State<_QrScannerPage> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return Scaffold(
+      backgroundColor: TermColors.bg,
       appBar: AppBar(
-        title: const Text('Scan VS Code QR'),
+        title: const Text('scan_qr', style: TextStyle(fontFamily: 'monospace', fontSize: 16)),
         actions: [
           IconButton(
             tooltip: 'Toggle flashlight',
@@ -197,9 +225,9 @@ class _QrScannerPageState extends State<_QrScannerPage> {
         },
         errorBuilder: (context, error) {
           final msg = switch (error.errorCode) {
-            MobileScannerErrorCode.permissionDenied => 'Camera permission was denied. Enable camera access in Settings or enter the 6-character code manually.',
-            MobileScannerErrorCode.unsupported => 'Camera scanning is not supported on this device. Enter the 6-character code manually.',
-            _ => 'Could not start camera (${error.errorDetails?.message ?? error.errorCode.name}). Try again or enter the 6-character code.',
+            MobileScannerErrorCode.permissionDenied => 'Camera permission denied. Enable camera in Settings or enter the 6-character code.',
+            MobileScannerErrorCode.unsupported => 'Camera scanning is not supported on this device. Enter the 6-character code.',
+            _ => 'Camera error (${error.errorDetails?.message ?? error.errorCode.name}). Retry or enter the 6-character code.',
           };
           return Center(
             child: Padding(
@@ -207,9 +235,9 @@ class _QrScannerPageState extends State<_QrScannerPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.videocam_off_rounded, size: 48, color: cs.error),
+                  const Icon(Icons.videocam_off_rounded, size: 48, color: TermColors.red),
                   const SizedBox(height: 16),
-                  Text(msg, textAlign: TextAlign.center),
+                  Text(msg, textAlign: TextAlign.center, style: const TextStyle(color: TermColors.muted)),
                   const SizedBox(height: 20),
                   Wrap(
                     spacing: 12,

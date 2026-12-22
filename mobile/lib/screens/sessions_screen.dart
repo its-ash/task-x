@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../main.dart';
 import '../models/relay_models.dart';
 import '../services/relay_controller.dart';
 import 'workspace_screen.dart';
@@ -25,7 +26,9 @@ class SessionsScreen extends StatelessWidget {
         if (alerts.isEmpty) {
           return const Padding(
             padding: EdgeInsets.all(32),
-            child: Center(child: Text('No notifications yet.')),
+            child: Center(
+              child: Text('no alerts yet', style: TextStyle(fontFamily: 'monospace', color: TermColors.muted)),
+            ),
           );
         }
         return ListView.separated(
@@ -34,7 +37,15 @@ class SessionsScreen extends StatelessWidget {
           separatorBuilder: (_, __) => const Divider(height: 1),
           itemBuilder: (_, i) {
             final a = alerts[i];
+            final color = a.kind == 'approval'
+                ? TermColors.amber
+                : a.kind == 'question'
+                    ? TermColors.cyan
+                    : a.kind == 'error'
+                        ? TermColors.red
+                        : TermColors.green;
             return ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               leading: Icon(
                 a.kind == 'approval'
                     ? Icons.shield_outlined
@@ -43,9 +54,10 @@ class SessionsScreen extends StatelessWidget {
                         : a.kind == 'error'
                             ? Icons.error_outline
                             : Icons.check_circle_outline,
+                color: color,
               ),
-              title: Text('${a.workspaceName} · ${a.title}'),
-              subtitle: Text(a.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+              title: Text('${a.workspaceName} · ${a.title}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5)),
+              subtitle: Text(a.body, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: TermColors.muted, fontSize: 13)),
               onTap: () {
                 Navigator.of(ctx).pop();
                 final match = controller.sessions.where((s) => s.windowId == a.windowId).firstOrNull;
@@ -60,11 +72,11 @@ class SessionsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     final sessions = controller.sessions;
     final runningAny = sessions.any((s) => s.busy);
 
     return Scaffold(
+      backgroundColor: TermColors.bg,
       appBar: AppBar(
         title: Row(
           children: [
@@ -73,14 +85,23 @@ class SessionsScreen extends StatelessWidget {
               child: Image.asset('assets/logo.png', width: 26, height: 26),
             ),
             const SizedBox(width: 10),
-            const Text('task-x'),
+            const Text('task-x', style: TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700, fontSize: 17)),
             const SizedBox(width: 8),
             Container(
-              width: 9,
-              height: 9,
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: controller.connected ? Colors.greenAccent.shade400 : Colors.orange,
+                color: (controller.connected ? TermColors.green : TermColors.amber).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: (controller.connected ? TermColors.green : TermColors.amber).withValues(alpha: 0.4)),
+              ),
+              child: Text(
+                controller.connected ? 'ONLINE' : 'SYNC',
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                  color: controller.connected ? TermColors.green : TermColors.amber,
+                ),
               ),
             ),
           ],
@@ -89,16 +110,20 @@ class SessionsScreen extends StatelessWidget {
           if (runningAny)
             IconButton(
               tooltip: 'Stop all running tasks',
-              icon: const Icon(Icons.stop_circle_outlined, color: Colors.redAccent),
+              icon: const Icon(Icons.stop_circle_outlined, color: TermColors.red),
               onPressed: () async {
                 final ok = await showDialog<bool>(
                   context: context,
                   builder: (ctx) => AlertDialog(
-                    title: const Text('Stop all tasks?'),
+                    title: const Text('Stop all tasks?', style: TextStyle(fontFamily: 'monospace', fontSize: 16)),
                     content: const Text('Cancel running tasks across all connected VS Code windows?'),
                     actions: [
                       TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                      FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Stop All')),
+                      FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: TermColors.red, foregroundColor: Colors.white),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Stop All'),
+                      ),
                     ],
                   ),
                 );
@@ -109,6 +134,8 @@ class SessionsScreen extends StatelessWidget {
             tooltip: 'Notifications',
             icon: Badge(
               isLabelVisible: controller.alerts.isNotEmpty,
+              backgroundColor: TermColors.green,
+              textColor: const Color(0xFF041208),
               label: Text('${controller.alerts.length}'),
               child: const Icon(Icons.notifications_outlined),
             ),
@@ -120,51 +147,53 @@ class SessionsScreen extends StatelessWidget {
               if (v == 'unpair') await controller.unpair();
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'refresh', child: Text('Reconnect / Refresh')),
-              PopupMenuItem(value: 'unpair', child: Text('Unpair this phone')),
+              PopupMenuItem(value: 'refresh', child: Text('Reconnect / Refresh', style: TextStyle(fontFamily: 'monospace', fontSize: 13))),
+              PopupMenuItem(value: 'unpair', child: Text('Unpair device', style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: TermColors.red))),
             ],
           ),
         ],
       ),
       body: RefreshIndicator(
+        color: TermColors.green,
+        backgroundColor: TermColors.card,
         onRefresh: () async => controller.refreshSessions(),
         child: sessions.isEmpty
             ? ListView(
                 padding: const EdgeInsets.all(32),
                 children: [
-                  const SizedBox(height: 80),
-                  Icon(Icons.laptop_mac_rounded, size: 56, color: cs.onSurfaceVariant),
+                  const SizedBox(height: 96),
+                  const Icon(Icons.terminal_rounded, size: 48, color: TermColors.muted),
                   const SizedBox(height: 16),
                   Text(
-                    controller.connected ? 'No VS Code windows online' : 'Connecting to relay…',
+                    controller.connected ? r'$ waiting for vs_code sessions…' : r'$ connecting…',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.titleMedium,
+                    style: const TextStyle(fontFamily: 'monospace', fontSize: 15, color: TermColors.fg),
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    'Open any VS Code window with task-x installed and it will appear here automatically.',
+                  const Text(
+                    'Open any VS Code window with task-x installed and it appears here live.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: cs.onSurfaceVariant),
+                    style: TextStyle(color: TermColors.muted, fontSize: 13.5),
                   ),
                 ],
               )
             : ListView.separated(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 itemCount: sessions.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 10),
                 itemBuilder: (_, i) {
                   final s = sessions[i];
                   final needsAttention = s.pendingApprovals > 0 || s.pendingQuestions > 0;
                   final statusColor = needsAttention
-                      ? Colors.amber
+                      ? TermColors.amber
                       : s.busy
-                          ? Colors.lightBlueAccent
-                          : Colors.greenAccent.shade400;
+                          ? TermColors.cyan
+                          : TermColors.green;
                   final statusText = needsAttention
-                      ? (s.pendingApprovals > 0 ? 'Needs Approval' : 'Question')
+                      ? (s.pendingApprovals > 0 ? 'APPROVAL' : 'QUESTION')
                       : s.busy
-                          ? 'Running'
-                          : 'Idle';
+                          ? 'RUNNING'
+                          : 'IDLE';
                   return Card(
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
@@ -176,27 +205,33 @@ class SessionsScreen extends StatelessWidget {
                           children: [
                             Row(
                               children: [
+                                const Text('~/', style: TextStyle(fontFamily: 'monospace', color: TermColors.green, fontWeight: FontWeight.w700, fontSize: 15)),
                                 Expanded(
                                   child: Text(
                                     s.workspaceName,
-                                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                                    style: const TextStyle(fontFamily: 'monospace', fontSize: 15.5, fontWeight: FontWeight.w700, color: TermColors.fg),
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: statusColor.withValues(alpha: 0.16),
-                                    borderRadius: BorderRadius.circular(99),
+                                    color: statusColor.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(color: statusColor.withValues(alpha: 0.45)),
                                   ),
-                                  child: Text(statusText, style: TextStyle(color: statusColor, fontSize: 12, fontWeight: FontWeight.w600)),
+                                  child: Text(
+                                    statusText,
+                                    style: TextStyle(fontFamily: 'monospace', color: statusColor, fontSize: 11, fontWeight: FontWeight.w700),
+                                  ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 6),
+                            const SizedBox(height: 8),
                             Text(
-                              '${s.machineName} · ${s.tabs.length} tab${s.tabs.length == 1 ? '' : 's'}${s.model != null && s.model!.isNotEmpty ? ' · ${s.model}' : ''}${s.readOnly ? ' · Read-only' : ''}',
-                              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+                              '${s.machineName}  ·  ${s.tabs.length} tab${s.tabs.length == 1 ? '' : 's'}${s.model != null && s.model!.isNotEmpty ? '  ·  ${s.model}' : ''}${s.readOnly ? '  ·  RO' : ''}',
+                              style: const TextStyle(fontFamily: 'monospace', color: TermColors.muted, fontSize: 12),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ],
