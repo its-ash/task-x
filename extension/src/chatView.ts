@@ -1586,6 +1586,31 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'switchTab':
         if (tabId) this.showTab(tabId);
         break;
+      case 'listModels':
+        await this.postModels();
+        break;
+      case 'selectModel': {
+        if (tabId && tabId !== this.activeTab) this.showTab(tabId);
+        const tab = this.tabs.find((t) => t.id === (tabId ?? this.chatTabId) && t.kind === 'chat');
+        const kind = typeof payload.kind === 'string' ? payload.kind : '';
+        const model = typeof payload.model === 'string' ? payload.model.trim() : '';
+        if (!tab || this.runs.has(tab.id) || !model || model.length > 256) {
+          this.refreshStatus();
+          break;
+        }
+        if (kind === CLAUDE_KIND) {
+          tab.modelChoice = { engine: 'claudeCode', model };
+          await this.saveTabs();
+        } else if (kind === AGY_KIND) {
+          tab.modelChoice = { engine: 'antigravity', model };
+          await this.saveTabs();
+        } else if (isProviderRef(kind)) {
+          tab.modelChoice = { engine: 'anvil', provider: kind, model };
+          await this.saveTabs();
+        }
+        this.refreshStatus();
+        break;
+      }
       case 'approve': {
         const callId = typeof payload.callId === 'string' ? payload.callId : '';
         const d = (['allow', 'allowSession', 'always', 'deny'] as const).find((x) => x === payload.decision) ?? 'deny';

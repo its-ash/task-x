@@ -50,6 +50,17 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     _inputCtrl.clear();
   }
 
+  void _openModelPicker(bool readOnly) {
+    if (readOnly || widget.controller.activeBusy) return;
+    widget.controller.requestModels();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _ModelPickerSheet(controller: widget.controller),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
@@ -58,17 +69,36 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     return Scaffold(
       backgroundColor: TermColors.bg,
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('~/${session.workspaceName}', style: const TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w700)),
-            Text(
-              '${c.activeBusy ? 'running' : 'idle'}${c.activeModel.isNotEmpty ? ' · ${c.activeModel}' : ''}',
-              style: TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: c.activeBusy ? TermColors.cyan : TermColors.muted),
-            ),
-          ],
+        title: GestureDetector(
+          onTap: () => _openModelPicker(session.readOnly),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('~/${session.workspaceName}', style: const TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w700)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      '${c.activeBusy ? 'running' : 'idle'}${c.activeModel.isNotEmpty ? ' · ${c.activeModel}' : ''}',
+                      style: TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: c.activeBusy ? TermColors.cyan : TermColors.green),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (!session.readOnly && !c.activeBusy)
+                    const Icon(Icons.expand_more_rounded, size: 15, color: TermColors.green),
+                ],
+              ),
+            ],
+          ),
         ),
         actions: [
+          if (!session.readOnly && !c.activeBusy)
+            IconButton(
+              tooltip: 'Select model',
+              icon: const Icon(Icons.tune_rounded, size: 20),
+              onPressed: () => _openModelPicker(session.readOnly),
+            ),
           if (c.activeBusy)
             IconButton(
               tooltip: 'Stop task',
@@ -333,7 +363,6 @@ class _ApprovalBanner extends StatelessWidget {
     );
   }
 }
-
 class _QuestionBanner extends StatefulWidget {
   const _QuestionBanner({required this.card, required this.readOnly, required this.onAnswer});
   final QuestionCard card;
@@ -404,6 +433,150 @@ class _QuestionBannerState extends State<_QuestionBanner> {
               ],
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ModelPickerSheet extends StatefulWidget {
+  const _ModelPickerSheet({required this.controller});
+  final RelayController controller;
+
+  @override
+  State<_ModelPickerSheet> createState() => _ModelPickerSheetState();
+}
+
+class _ModelPickerSheetState extends State<_ModelPickerSheet> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_refresh);
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    final q = _query.trim().toLowerCase();
+    final groups = c.modelGroups
+        .map((g) {
+          final filtered = q.isEmpty
+              ? g.models
+              : g.models.where((m) => m.id.toLowerCase().contains(q) || m.details.toLowerCase().contains(q) || g.label.toLowerCase().contains(q)).toList();
+          return ModelGroup(kind: g.kind, label: g.label, models: filtered, loading: g.loading);
+        })
+        .where((g) => g.models.isNotEmpty || (q.isEmpty && g.loading))
+        .toList();
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.92,
+      builder: (ctx, scrollCtrl) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(r'$ select --model', style: TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w700, color: TermColors.green)),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (v) => setState(() => _query = v),
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: TermColors.muted),
+                    hintText: 'filter models or providers…',
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: groups.isEmpty
+                ? Center(
+                    child: Text(
+                      c.modelGroups.isEmpty ? 'loading models from VS Code…' : 'no matching models',
+                      style: const TextStyle(fontFamily: 'monospace', color: TermColors.muted, fontSize: 13),
+                    ),
+                  )
+                : ListView.builder(
+                    controller: scrollCtrl,
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+                    itemCount: groups.length,
+                    itemBuilder: (_, gi) {
+                      final g = groups[gi];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, bottom: 6),
+                            child: Text(
+                              g.label.toUpperCase(),
+                              style: const TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: TermColors.muted),
+                            ),
+                          ),
+                          for (final m in g.models) ...[
+                            Builder(builder: (_) {
+                              final selected = m.id == c.activeModel && (c.activeModelKind.isEmpty || g.kind == c.activeModelKind);
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 6),
+                                decoration: BoxDecoration(
+                                  color: selected ? const Color(0xFF102818) : TermColors.card,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: selected ? TermColors.green : TermColors.border),
+                                ),
+                                child: ListTile(
+                                  dense: true,
+                                  title: Text(
+                                    m.id,
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 13.5,
+                                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                      color: selected ? TermColors.green : TermColors.fg,
+                                    ),
+                                  ),
+                                  subtitle: (m.details.isNotEmpty || m.ctx.isNotEmpty)
+                                      ? Text(
+                                          [m.details, m.ctx].where((s) => s.isNotEmpty).join(' · '),
+                                          style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: TermColors.muted),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        )
+                                      : null,
+                                  trailing: selected ? const Icon(Icons.check_rounded, size: 18, color: TermColors.green) : null,
+                                  onTap: () {
+                                    c.selectModel(g.kind, m.id);
+                                    Navigator.of(ctx).pop();
+                                  },
+                                ),
+                              );
+                            }),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+          ),
         ],
       ),
     );

@@ -31,6 +31,8 @@ class RelayController extends ChangeNotifier {
   bool activeBusy = false;
   String activeEngine = '';
   String activeModel = '';
+  String activeModelKind = '';
+  List<ModelGroup> modelGroups = const [];
   List<ChatTabSummary> activeTabs = const [];
   List<ChatItem> items = const [];
   List<ApprovalCard> pendingApprovals = const [];
@@ -186,6 +188,7 @@ class RelayController extends ChangeNotifier {
     items = const [];
     pendingApprovals = const [];
     pendingQuestions = const [];
+    modelGroups = const [];
     notifyListeners();
     _send({'type': 'subscribe', 'windowId': windowId, if (tabId != null) 'tabId': tabId});
   }
@@ -234,6 +237,26 @@ class RelayController extends ChangeNotifier {
     activeTabId = tabId;
     _send({'type': 'cmd', 'windowId': wid, 'action': 'switchTab', 'payload': {'tabId': tabId}});
     _send({'type': 'subscribe', 'windowId': wid, 'tabId': tabId});
+  }
+
+  void requestModels() {
+    final wid = activeWindowId;
+    if (wid == null) return;
+    _send({'type': 'cmd', 'windowId': wid, 'action': 'listModels', 'payload': {}});
+  }
+
+  void selectModel(String kind, String model) {
+    final wid = activeWindowId;
+    if (wid == null || model.trim().isEmpty) return;
+    activeModelKind = kind;
+    activeModel = model.trim();
+    notifyListeners();
+    _send({
+      'type': 'cmd',
+      'windowId': wid,
+      'action': 'selectModel',
+      'payload': {'tabId': activeTabId, 'kind': kind, 'model': model.trim()},
+    });
   }
 
   void approve(String callId, String decision) {
@@ -361,6 +384,19 @@ class RelayController extends ChangeNotifier {
             .whereType<Map<String, dynamic>>()
             .map(ChatTabSummary.fromJson)
             .toList();
+        notifyListeners();
+        break;
+      case 'models':
+        modelGroups = ((ev['groups'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ModelGroup.fromJson)
+            .where((g) => g.models.isNotEmpty || g.loading)
+            .toList();
+        final act = ev['active'];
+        if (act is Map<String, dynamic>) {
+          if (act['kind'] != null) activeModelKind = act['kind'].toString();
+          if (act['model'] != null) activeModel = act['model'].toString();
+        }
         notifyListeners();
         break;
       case 'item':

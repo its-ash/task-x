@@ -228,3 +228,46 @@ class RelayAlert {
         ts: (j['ts'] as num?)?.toInt() ?? 0,
       );
 }
+
+class ModelOption {
+  const ModelOption({
+    required this.id,
+    this.ctx = '',
+    this.details = '',
+  });
+
+  final String id;
+  final String ctx;
+  final String details;
+
+  factory ModelOption.fromJson(Map<String, dynamic> j) => ModelOption(
+        id: (j['id'] ?? '').toString(),
+        ctx: (j['ctx'] ?? '').toString(),
+        details: (j['details'] ?? '').toString(),
+      );
+}
+
+class ModelGroup {
+  const ModelGroup({
+    required this.kind,
+    required this.label,
+    required this.models,
+    this.loading = false,
+  });
+
+  final String kind;
+  final String label;
+  final List<ModelOption> models;
+  final bool loading;
+
+  factory ModelGroup.fromJson(Map<String, dynamic> j) => ModelGroup(
+        kind: (j['kind'] ?? '').toString(),
+        label: (j['label'] ?? j['kind'] ?? 'Provider').toString(),
+        loading: j['loading'] == true,
+        models: ((j['models'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(ModelOption.fromJson)
+            .where((m) => m.id.isNotEmpty)
+            .toList(),
+      );
+}
