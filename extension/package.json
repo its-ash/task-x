@@ -1512,7 +1512,7 @@
         },
         "task-x.remote.serverUrl": {
           "type": "string",
-          "default": "https://route.itsash.in/task-x-relay",
+          "default": "https://agent.itsash.in",
           "description": "Base URL of the task-x relay server used by the mobile companion app."
         },
         "task-x.context.windowTokens": {

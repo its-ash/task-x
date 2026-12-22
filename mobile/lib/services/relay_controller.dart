@@ -11,7 +11,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../models/relay_models.dart';
 import 'notification_service.dart';
 
-const String kDefaultRelayUrl = 'https://route.itsash.in/task-x-relay';
+const String kDefaultRelayUrl = 'https://agent.itsash.in';
 const _kAuthStorageKey = 'task_x_relay_auth_v1';
 
 class RelayController extends ChangeNotifier {

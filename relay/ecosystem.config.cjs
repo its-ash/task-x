@@ -13,11 +13,13 @@ module.exports = {
         RUST_LOG: 'info',
         PORT: '9790',
         HOST: '127.0.0.1',
+        STATIC_DIR: './public',
       },
       env_production: {
         RUST_LOG: 'info',
         PORT: '9790',
         HOST: '127.0.0.1',
+        STATIC_DIR: './public',
       },
     },
   ],

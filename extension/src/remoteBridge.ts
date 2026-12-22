@@ -5,7 +5,7 @@ import { SECTION } from './config.js';
 import { qrSvg } from './qrSvg.js';
 
 const SECRET_KEY = 'task-x.remote.auth';
-const DEFAULT_RELAY_URL = 'https://route.itsash.in/task-x-relay';
+const DEFAULT_RELAY_URL = 'https://agent.itsash.in';
 
 interface StoredAuth {
   serverUrl: string;

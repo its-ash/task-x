@@ -23,7 +23,7 @@ async fn pairing_multi_window_subscribe_cmd_notify_and_revoke() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, router(state)).await;
+        let _ = axum::serve(listener, router(state, None)).await;
     });
 
     let base = format!("http://{addr}");

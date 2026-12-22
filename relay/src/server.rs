@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tower_http::cors::{Any, CorsLayer};
+use tower_http::services::ServeDir;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CLAIM_PER_MIN: u32 = 12;
@@ -74,13 +75,13 @@ fn client_ip(headers: &HeaderMap) -> String {
         .to_owned()
 }
 
-pub fn router(state: Arc<AppState>) -> Router {
+pub fn router(state: Arc<AppState>, static_dir: Option<&Path>) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
         .allow_headers(Any);
 
-    Router::new()
+    let r = Router::new()
         .route("/health", get(health))
         .route("/api/machine/register", post(register_machine))
         .route("/api/pair/create", post(create_pairing))
@@ -90,7 +91,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/push/register", post(register_push))
         .route("/ws", get(ws_upgrade))
         .layer(cors)
-        .with_state(state)
+        .with_state(state);
+
+    if let Some(dir) = static_dir {
+        r.fallback_service(ServeDir::new(dir).append_index_html_on_directories(true))
+    } else {
+        r
+    }
 }
 
 async fn health(State(st): State<Arc<AppState>>) -> Json<Value> {

@@ -14,6 +14,12 @@ async fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("data"));
     let db_path = data_dir.join("relay.sqlite");
+    let static_dir = std::env::var("STATIC_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            let local = PathBuf::from("public");
+            if local.is_dir() { local } else { PathBuf::from("../docs") }
+        });
 
     let state = AppState::new(&db_path).expect("failed to open relay SQLite database");
 
@@ -32,9 +38,13 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .expect("failed to bind listener");
-    println!("task-x-relay listening on http://{addr} (db: {})", db_path.display());
+    println!(
+        "task-x-relay listening on http://{addr} (db: {}, static: {})",
+        db_path.display(),
+        static_dir.display()
+    );
 
-    axum::serve(listener, router(state))
+    axum::serve(listener, router(state, Some(&static_dir)))
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");
