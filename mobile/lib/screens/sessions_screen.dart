@@ -68,6 +68,11 @@ class SessionsScreen extends StatelessWidget {
       appBar: AppBar(
         title: Row(
           children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: Image.asset('assets/logo.png', width: 26, height: 26),
+            ),
+            const SizedBox(width: 10),
             const Text('task-x'),
             const SizedBox(width: 8),
             Container(

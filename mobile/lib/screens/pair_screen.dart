@@ -79,7 +79,12 @@ class _PairScreenState extends State<PairScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.terminal_rounded, size: 56, color: cs.primary),
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.asset('assets/logo.png', width: 64, height: 64),
+                    ),
+                  ),
                   const SizedBox(height: 16),
                   Text(
                     'Pair task-x Mobile',
