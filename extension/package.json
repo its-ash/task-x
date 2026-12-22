@@ -1515,6 +1515,21 @@
           "default": "https://agent.itsash.in",
           "description": "Base URL of the task-x relay server used by the mobile companion app."
         },
+        "task-x.remote.notifyWhen": {
+          "type": "string",
+          "enum": [
+            "whenAway",
+            "always",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Only when VS Code is unfocused or the chat view is hidden",
+            "Always send alerts to mobile",
+            "Never send alerts to mobile"
+          ],
+          "default": "whenAway",
+          "description": "When to forward task completion, approval, and question alerts to paired mobile devices."
+        },
         "task-x.context.windowTokens": {
           "type": "number",
           "default": 0,

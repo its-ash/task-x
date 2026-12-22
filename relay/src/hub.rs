@@ -298,6 +298,12 @@ impl RelayHub {
                     send_json(&m.tx, &payload);
                 }
             }
+            "notifyDismiss" => {
+                let payload = json!({ "type": "notifyDismiss", "windowId": window_id, "callId": msg["callId"] });
+                for m in g.mobiles.values() {
+                    send_json(&m.tx, &payload);
+                }
+            }
             _ => {}
         }
     }

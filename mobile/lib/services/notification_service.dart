@@ -7,16 +7,16 @@ class NotificationService {
 
   final _plugin = FlutterLocalNotificationsPlugin();
   bool _ready = false;
-  void Function(String? payload)? onTap;
+  void Function(String? payload, String? actionId)? onTap;
 
-  Future<void> init({void Function(String? payload)? onTap}) async {
+  Future<void> init({void Function(String? payload, String? actionId)? onTap}) async {
     this.onTap = onTap;
     if (_ready) return;
     const android = AndroidInitializationSettings('@mipmap/ic_launcher');
     const ios = DarwinInitializationSettings();
     await _plugin.initialize(
       const InitializationSettings(android: android, iOS: ios),
-      onDidReceiveNotificationResponse: (resp) => this.onTap?.call(resp.payload),
+      onDidReceiveNotificationResponse: (resp) => this.onTap?.call(resp.payload, resp.actionId),
     );
     await _plugin
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
@@ -27,6 +27,12 @@ class NotificationService {
   Future<void> showAlert(RelayAlert alert) async {
     if (!_ready) return;
     final high = alert.kind == 'approval' || alert.kind == 'question';
+    final actions = alert.kind == 'approval'
+        ? const <AndroidNotificationAction>[
+            AndroidNotificationAction('allow', 'Allow', showsUserInterface: true),
+            AndroidNotificationAction('deny', 'Deny', showsUserInterface: true),
+          ]
+        : null;
     final android = AndroidNotificationDetails(
       high ? 'task_x_urgent' : 'task_x_updates',
       high ? 'Approvals & Questions' : 'Task Updates',
@@ -35,6 +41,7 @@ class NotificationService {
           : 'Notifications when tasks finish or stop',
       importance: high ? Importance.max : Importance.defaultImportance,
       priority: high ? Priority.high : Priority.defaultPriority,
+      actions: actions,
     );
     const ios = DarwinNotificationDetails(presentAlert: true, presentSound: true);
     await _plugin.show(
@@ -44,5 +51,10 @@ class NotificationService {
       NotificationDetails(android: android, iOS: ios),
       payload: '${alert.windowId}|${alert.tabId ?? ''}',
     );
+  }
+
+  Future<void> cancelAll() async {
+    if (!_ready) return;
+    await _plugin.cancelAll();
   }
 }

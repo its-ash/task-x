@@ -1544,6 +1544,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       busy: Boolean(run),
       engine: this.tabEngine(target),
       model: this.tabModel(target) || 'default',
+      agent: windowChoice().agent ?? null,
+      effort: effort() ?? null,
+      editMode: editMode(),
+      chrome: this.isChromeOn(target),
+      night: this.night,
+      usageLimits: {
+        agy: this.agy.limitSummary ?? null,
+        claude: this.claudeUsage.limitSummary ?? null,
+      },
       tabs: this.tabs
         .filter((t) => t.kind === 'chat')
         .map((t) => ({ id: t.id, title: tabTitle(t), status: this.runs.has(t.id) ? 'running' : 'idle', active: t.id === target.id })),
@@ -1558,13 +1567,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     switch (action) {
       case 'send': {
         const text = typeof payload.text === 'string' ? payload.text.trim() : '';
-        if (!text) return;
+        const ALLOWED_MEDIA = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+        const images: ImageInput[] = Array.isArray(payload.images)
+          ? (payload.images as { mediaType?: unknown; mimeType?: unknown; data?: unknown }[])
+              .map((img) => ({ mediaType: String(img?.mediaType ?? img?.mimeType ?? 'image/jpeg'), data: typeof img?.data === 'string' ? img.data : '' }))
+              .filter((img): img is ImageInput => ALLOWED_MEDIA.has(img.mediaType) && img.data.length > 0)
+              .slice(0, 4)
+          : [];
+        if (!text && !images.length) return;
         if (tabId && tabId !== this.activeTab) this.showTab(tabId);
         const target = tabId ?? this.chat.id;
-        if (this.runs.has(target)) {
+        if (this.runs.has(target) && !images.length) {
           await this.steer(text);
         } else {
-          await this.send(text);
+          await this.send(text || 'Analyze the attached image(s).', undefined, undefined, images);
         }
         break;
       }
@@ -1589,6 +1605,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'listModels':
         await this.postModels();
         break;
+      case 'listSkills':
+        await this.postSkills();
+        break;
       case 'selectModel': {
         if (tabId && tabId !== this.activeTab) this.showTab(tabId);
         const tab = this.tabs.find((t) => t.id === (tabId ?? this.chatTabId) && t.kind === 'chat');
@@ -1611,6 +1630,178 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.refreshStatus();
         break;
       }
+      case 'selectAgent': {
+        const name = typeof payload.name === 'string' ? payload.name : undefined;
+        await setAgent(name);
+        this.refreshStatus();
+        break;
+      }
+      case 'selectEffort': {
+        const e = typeof payload.effort === 'string' ? payload.effort : '';
+        await setWindowChoice({ effort: EFFORTS.includes(e as Effort) ? (e as Effort) : undefined });
+        this.refreshStatus();
+        break;
+      }
+      case 'selectEditMode': {
+        const m = typeof payload.mode === 'string' ? payload.mode : '';
+        if (EDIT_MODES.includes(m as EditMode)) await setEditMode(m as EditMode);
+        this.refreshStatus();
+        break;
+      }
+      case 'toggleChrome': {
+        const tab = (tabId ? this.tabs.find((t) => t.id === tabId && t.kind === 'chat') : undefined) ?? this.reviewTab();
+        if (!tab) break;
+        tab.chrome = this.isChromeOn(tab) ? false : undefined;
+        await this.saveTabs();
+        this.refreshStatus();
+        this.watchChrome();
+        if (tab.chrome !== false) await this.checkChrome(true);
+        break;
+      }
+      case 'toggleNight': {
+        this.night = typeof payload.enabled === 'boolean' ? payload.enabled : !this.night;
+        await this.ctx.workspaceState.update(NIGHT_KEY, this.night);
+        this.watchNight();
+        if (this.night) this.resumeNight();
+        else {
+          clearTimeout(this.nightTimer);
+          this.nightTimer = undefined;
+        }
+        this.refreshStatus();
+        break;
+      }
+      case 'listChanges':
+        await this.refreshChanges();
+        break;
+      case 'getDiff': {
+        const rel = typeof payload.path === 'string' ? payload.path : '';
+        const root = WorkspaceSync.root();
+        if (!root || !rel || rel.split('/').includes('..')) break;
+        if (!this.originals.files.has(rel)) await this.refreshChanges();
+        const before = this.originals.files.get(rel) ?? '';
+        const file = vscode.Uri.joinPath(vscode.Uri.file(root), ...rel.split('/'));
+        let after = '';
+        let deleted = false;
+        try {
+          after = Buffer.from(await vscode.workspace.fs.readFile(file)).toString('utf8');
+        } catch {
+          deleted = true;
+        }
+        const diff = this.buildCompactDiff(before, after, deleted);
+        this.remoteSink?.({ type: 'remoteData', kind: 'fileDiff', path: rel, diff, deleted });
+        break;
+      }
+      case 'keep':
+      case 'revert': {
+        const paths = Array.isArray(payload.paths) ? payload.paths.filter((p): p is string => typeof p === 'string') : undefined;
+        await this.settle(action, paths);
+        break;
+      }
+      case 'commit': {
+        const msg = typeof payload.message === 'string' && payload.message.trim() ? payload.message.trim() : 'task-x: mobile commit';
+        const root = WorkspaceSync.root();
+        if (!root) break;
+        try {
+          const client = await this.getClient();
+          const pending = await client.request<{ files: { path: string }[] }>('edits/pending', this.taskId ? { taskId: this.taskId } : {});
+          const paths = pending.files.map((f) => f.path);
+          const res = await commitPaths(root, paths, msg);
+          const summaryMsg = res.committed ? `Committed ${paths.length} file(s): ${res.subject}` : (res.reason ?? 'Nothing to commit');
+          this.remoteSink?.({ type: 'remoteData', kind: 'commitResult', ok: res.committed, message: summaryMsg });
+          if (res.committed) await this.settle('keep', paths);
+        } catch (e) {
+          this.remoteSink?.({ type: 'remoteData', kind: 'commitResult', ok: false, message: describeError(e) });
+        }
+        break;
+      }
+      case 'listProcs': {
+        try {
+          const client = await this.getClient();
+          const res = await client.request<{ procs: unknown[] }>('procs/list');
+          this.remoteSink?.({ type: 'remoteData', kind: 'procs', procs: res.procs ?? [] });
+        } catch {
+          this.remoteSink?.({ type: 'remoteData', kind: 'procs', procs: [] });
+        }
+        break;
+      }
+      case 'procOutput': {
+        const id = typeof payload.id === 'string' ? payload.id : '';
+        if (!id) break;
+        try {
+          const client = await this.getClient();
+          const res = await client.request<{ data?: string; truncated?: boolean }>('procs/output', { id });
+          this.remoteSink?.({ type: 'remoteData', kind: 'procOutput', id, data: (res.data ?? '').slice(-24_000), truncated: Boolean(res.truncated) });
+        } catch (e) {
+          this.remoteSink?.({ type: 'remoteData', kind: 'procOutput', id, data: describeError(e), truncated: false });
+        }
+        break;
+      }
+      case 'stopProc': {
+        const id = typeof payload.id === 'string' ? payload.id : '';
+        if (!id) break;
+        try {
+          const client = await this.getClient();
+          await client.request('procs/stop', { id });
+          const res = await client.request<{ procs: unknown[] }>('procs/list');
+          this.remoteSink?.({ type: 'remoteData', kind: 'procs', procs: res.procs ?? [] });
+        } catch {
+          // ignore
+        }
+        break;
+      }
+      case 'stopAllProcs': {
+        try {
+          const client = await this.getClient();
+          const res = await client.request<{ procs: { id: string; status: string }[] }>('procs/list');
+          await Promise.allSettled((res.procs ?? []).filter((p) => p.status === 'running').map((p) => client.request('procs/stop', { id: p.id })));
+          const after = await client.request<{ procs: unknown[] }>('procs/list');
+          this.remoteSink?.({ type: 'remoteData', kind: 'procs', procs: after.procs ?? [] });
+        } catch {
+          // ignore
+        }
+        break;
+      }
+      case 'listPorts': {
+        try {
+          const client = await this.getClient();
+          const res = await client.request<{ ports: unknown[] }>('ports/list');
+          this.remoteSink?.({ type: 'remoteData', kind: 'ports', ports: res.ports ?? [] });
+        } catch {
+          this.remoteSink?.({ type: 'remoteData', kind: 'ports', ports: [] });
+        }
+        break;
+      }
+      case 'stopPort': {
+        const pid = typeof payload.pid === 'number' ? payload.pid : Number(payload.pid);
+        if (!Number.isFinite(pid) || pid <= 0) break;
+        try {
+          const client = await this.getClient();
+          await client.request('ports/stop', { pid });
+          const res = await client.request<{ ports: unknown[] }>('ports/list');
+          this.remoteSink?.({ type: 'remoteData', kind: 'ports', ports: res.ports ?? [] });
+        } catch {
+          // ignore
+        }
+        break;
+      }
+      case 'getToolOutput': {
+        const id = typeof payload.id === 'string' ? payload.id : '';
+        if (!id) break;
+        const text = this.outputs.get(id) ?? this.savedOutput(id) ?? '(No output captured for this tool call.)';
+        this.remoteSink?.({ type: 'remoteData', kind: 'toolOutput', id, text: text.slice(0, 24_000) });
+        break;
+      }
+      case 'stopSubagent': {
+        const subTaskId = typeof payload.taskId === 'string' ? payload.taskId : '';
+        if (!subTaskId) break;
+        try {
+          const client = await this.getClient();
+          await client.request('agent/cancel', { taskId: subTaskId });
+        } catch {
+          // ignore
+        }
+        break;
+      }
       case 'approve': {
         const callId = typeof payload.callId === 'string' ? payload.callId : '';
         const d = (['allow', 'allowSession', 'always', 'deny'] as const).find((x) => x === payload.decision) ?? 'deny';
@@ -1626,6 +1817,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
     }
+  }
+
+  private buildCompactDiff(before: string, after: string, deleted: boolean): string {
+    if (deleted) {
+      return before.split('\n').slice(0, 120).map((l) => `- ${l}`).join('\n');
+    }
+    const a = before ? before.split('\n') : [];
+    const b = after ? after.split('\n') : [];
+    let start = 0;
+    while (start < a.length && start < b.length && a[start] === b[start]) start++;
+    let endA = a.length - 1;
+    let endB = b.length - 1;
+    while (endA >= start && endB >= start && a[endA] === b[endB]) {
+      endA--;
+      endB--;
+    }
+    const out: string[] = [];
+    const ctxStart = Math.max(0, start - 2);
+    for (let i = ctxStart; i < start; i++) out.push(`  ${a[i]}`);
+    for (let i = start; i <= endA && out.length < 160; i++) out.push(`- ${a[i]}`);
+    for (let i = start; i <= endB && out.length < 220; i++) out.push(`+ ${b[i]}`);
+    const ctxEnd = Math.min(b.length - 1, endB + 2);
+    for (let i = endB + 1; i <= ctxEnd && out.length < 230; i++) out.push(`  ${b[i]}`);
+    return out.length ? out.join('\n') : '(No text diff)';
   }
 
   private post(msg: object): void {
@@ -3732,8 +3947,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    * (default) when the chat is not on screen or VS Code is not focused, "always", or "off".
    */
   private notify(kind: 'done' | 'stopped' | 'input', text: string, action: string, tabId?: string): void {
-    const remoteKind = kind === 'done' ? 'done' : kind === 'stopped' ? 'error' : action === 'Review' ? 'approval' : 'question';
-    this.remoteNotify?.({ kind: remoteKind, title: action === 'Review' ? 'Approval Needed' : action === 'Answer' ? 'Question from Agent' : kind === 'done' ? 'Task Completed' : 'Task Stopped', body: text, tabId });
+    const remoteWhen = vscode.workspace.getConfiguration(SECTION).get<string>('remote.notifyWhen', 'whenAway');
+    const desktopAway = !vscode.window.state.focused || !this.view?.visible;
+    if (remoteWhen === 'always' || (remoteWhen === 'whenAway' && desktopAway)) {
+      const remoteKind = kind === 'done' ? 'done' : kind === 'stopped' ? 'error' : action === 'Review' ? 'approval' : 'question';
+      this.remoteNotify?.({
+        kind: remoteKind,
+        title: action === 'Review' ? 'Approval Needed' : action === 'Answer' ? 'Question from Agent' : kind === 'done' ? 'Task Completed' : 'Task Stopped',
+        body: text,
+        tabId,
+      });
+    }
     const when = vscode.workspace.getConfiguration(SECTION).get<string>('notifications', 'whenHidden');
     if (when === 'off') return;
     const show = () => {

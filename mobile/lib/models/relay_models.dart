@@ -108,6 +108,10 @@ class ChatItem {
     this.detail,
     this.status,
     this.ok,
+    this.taskId,
+    this.role,
+    this.agent,
+    this.steps = const [],
   });
 
   final String kind;
@@ -118,6 +122,10 @@ class ChatItem {
   final String? detail;
   final String? status;
   final bool? ok;
+  final String? taskId;
+  final String? role;
+  final String? agent;
+  final List<String> steps;
 
   ChatItem copyWith({String? text, String? status, bool? ok}) => ChatItem(
         kind: kind,
@@ -128,7 +136,26 @@ class ChatItem {
         detail: detail,
         status: status ?? this.status,
         ok: ok ?? this.ok,
+        taskId: taskId,
+        role: role,
+        agent: agent,
+        steps: steps,
       );
+
+  Map<String, dynamic> toJson() => {
+        'kind': kind,
+        if (id != null) 'id': id,
+        'text': text,
+        if (title != null) 'title': title,
+        if (tool != null) 'tool': tool,
+        if (detail != null) 'detail': detail,
+        if (status != null) 'status': status,
+        if (ok != null) 'ok': ok,
+        if (taskId != null) 'taskId': taskId,
+        if (role != null) 'role': role,
+        if (agent != null) 'agent': agent,
+        if (steps.isNotEmpty) 'steps': steps,
+      };
 
   factory ChatItem.fromJson(Map<String, dynamic> j) => ChatItem(
         kind: (j['kind'] ?? 'context').toString(),
@@ -139,6 +166,13 @@ class ChatItem {
         detail: j['detail']?.toString() ?? j['summary']?.toString(),
         status: j['status']?.toString(),
         ok: j['ok'] is bool ? j['ok'] as bool : null,
+        taskId: j['taskId']?.toString(),
+        role: j['role']?.toString(),
+        agent: j['agent']?.toString(),
+        steps: ((j['steps'] as List?) ?? const [])
+            .map((s) => s is Map ? '${s['tool'] ?? ''} ${s['detail'] ?? ''}'.trim() : s.toString())
+            .where((s) => s.isNotEmpty)
+            .toList(),
       );
 }
 
@@ -270,4 +304,104 @@ class ModelGroup {
             .where((m) => m.id.isNotEmpty)
             .toList(),
       );
+}
+
+class ChangedFile {
+  const ChangedFile({
+    required this.path,
+    this.added = 0,
+    this.removed = 0,
+    this.status = 'modified',
+  });
+
+  final String path;
+  final int added;
+  final int removed;
+  final String status;
+
+  factory ChangedFile.fromJson(Map<String, dynamic> j) => ChangedFile(
+        path: (j['path'] ?? '').toString(),
+        added: (j['added'] as num?)?.toInt() ?? 0,
+        removed: (j['removed'] as num?)?.toInt() ?? 0,
+        status: (j['status'] ?? (j['deleted'] == true ? 'deleted' : 'modified')).toString(),
+      );
+}
+
+class ProcEntry {
+  const ProcEntry({
+    required this.id,
+    required this.command,
+    required this.status,
+    this.pid = 0,
+    this.cwd = '',
+    this.exitCode,
+  });
+
+  final String id;
+  final String command;
+  final String status;
+  final int pid;
+  final String cwd;
+  final int? exitCode;
+
+  factory ProcEntry.fromJson(Map<String, dynamic> j) => ProcEntry(
+        id: (j['id'] ?? '').toString(),
+        command: (j['command'] ?? '').toString(),
+        status: (j['status'] ?? 'exited').toString(),
+        pid: (j['pid'] as num?)?.toInt() ?? 0,
+        cwd: (j['cwd'] ?? '').toString(),
+        exitCode: (j['exitCode'] as num?)?.toInt(),
+      );
+}
+
+class PortEntry {
+  const PortEntry({
+    required this.pid,
+    required this.port,
+    required this.process,
+    this.address = '',
+  });
+
+  final int pid;
+  final int port;
+  final String process;
+  final String address;
+
+  factory PortEntry.fromJson(Map<String, dynamic> j) => PortEntry(
+        pid: (j['pid'] as num?)?.toInt() ?? 0,
+        port: (j['port'] as num?)?.toInt() ?? 0,
+        process: (j['process'] ?? j['command'] ?? 'server').toString(),
+        address: (j['address'] ?? '').toString(),
+      );
+}
+
+class AgentOption {
+  const AgentOption({required this.name, this.description = ''});
+  final String name;
+  final String description;
+
+  factory AgentOption.fromJson(Map<String, dynamic> j) => AgentOption(
+        name: (j['name'] ?? '').toString(),
+        description: (j['description'] ?? '').toString(),
+      );
+}
+
+class SkillOption {
+  const SkillOption({required this.name, this.description = ''});
+  final String name;
+  final String description;
+
+  factory SkillOption.fromJson(Map<String, dynamic> j) => SkillOption(
+        name: (j['name'] ?? '').toString(),
+        description: (j['description'] ?? '').toString(),
+      );
+}
+
+class AttachedImage {
+  const AttachedImage({required this.mediaType, required this.data, required this.name});
+  final String mediaType;
+  final String data;
+  final String name;
+
+  Map<String, dynamic> toJson() => {'mediaType': mediaType, 'data': data};
 }

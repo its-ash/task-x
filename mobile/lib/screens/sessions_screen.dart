@@ -17,6 +17,28 @@ class SessionsScreen extends StatelessWidget {
     );
   }
 
+  Future<void> _openCached(BuildContext context, String workspaceName) async {
+    final ok = await controller.openCachedWorkspace(workspaceName);
+    if (!ok || !context.mounted) return;
+    final stub = WindowSession(
+      windowId: 'cached:$workspaceName',
+      deviceId: '',
+      machineName: 'Offline Cache',
+      workspaceName: workspaceName,
+      busy: false,
+      pendingApprovals: 0,
+      pendingQuestions: 0,
+      tabs: const [],
+      updatedAt: 0,
+      readOnly: true,
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => WorkspaceScreen(controller: controller, initialSession: stub),
+      ),
+    );
+  }
+
   void _showAlertsSheet(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
@@ -74,6 +96,8 @@ class SessionsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final sessions = controller.sessions;
     final runningAny = sessions.any((s) => s.busy);
+    final onlineNames = sessions.map((s) => s.workspaceName).toSet();
+    final offlineCached = controller.cachedWorkspaces.keys.where((k) => !onlineNames.contains(k)).toList();
 
     return Scaffold(
       backgroundColor: TermColors.bg,
@@ -144,11 +168,19 @@ class SessionsScreen extends StatelessWidget {
           PopupMenuButton<String>(
             onSelected: (v) async {
               if (v == 'refresh') controller.refreshSessions();
+              if (v == 'bio') await controller.setBiometricLock(!controller.biometricLock);
               if (v == 'unpair') await controller.unpair();
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'refresh', child: Text('Reconnect / Refresh', style: TextStyle(fontFamily: 'monospace', fontSize: 13))),
-              PopupMenuItem(value: 'unpair', child: Text('Unpair device', style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: TermColors.red))),
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'refresh', child: Text('Reconnect / Refresh', style: TextStyle(fontFamily: 'monospace', fontSize: 13))),
+              PopupMenuItem(
+                value: 'bio',
+                child: Text(
+                  'Biometric Lock: ${controller.biometricLock ? 'ON' : 'OFF'}',
+                  style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: controller.biometricLock ? TermColors.green : TermColors.fg),
+                ),
+              ),
+              const PopupMenuItem(value: 'unpair', child: Text('Unpair device', style: TextStyle(fontFamily: 'monospace', fontSize: 13, color: TermColors.red))),
             ],
           ),
         ],
@@ -157,90 +189,120 @@ class SessionsScreen extends StatelessWidget {
         color: TermColors.green,
         backgroundColor: TermColors.card,
         onRefresh: () async => controller.refreshSessions(),
-        child: sessions.isEmpty
-            ? ListView(
-                padding: const EdgeInsets.all(32),
-                children: [
-                  const SizedBox(height: 96),
-                  const Icon(Icons.terminal_rounded, size: 48, color: TermColors.muted),
-                  const SizedBox(height: 16),
-                  Text(
-                    controller.connected ? r'$ waiting for vs_code sessions…' : r'$ connecting…',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 15, color: TermColors.fg),
+        child: ListView(
+          padding: const EdgeInsets.all(14),
+          children: [
+            if (sessions.isEmpty) ...[
+              const SizedBox(height: 64),
+              const Icon(Icons.terminal_rounded, size: 48, color: TermColors.muted),
+              const SizedBox(height: 16),
+              Text(
+                controller.connected ? r'$ waiting for vs_code sessions…' : r'$ connecting…',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 15, color: TermColors.fg),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Open any VS Code window with task-x installed and it appears here live.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: TermColors.muted, fontSize: 13.5),
+              ),
+              const SizedBox(height: 32),
+            ] else ...[
+              for (final s in sessions) ...[
+                _SessionCard(session: s, onTap: () => _openSession(context, s)),
+                const SizedBox(height: 10),
+              ],
+            ],
+            if (offlineCached.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.only(top: 12, bottom: 8, left: 4),
+                child: Text('OFFLINE CACHE (READ-ONLY)', style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: TermColors.muted)),
+              ),
+              for (final name in offlineCached) ...[
+                Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.history_rounded, size: 18, color: TermColors.muted),
+                    title: Text('~/$name', style: const TextStyle(fontFamily: 'monospace', fontSize: 14, color: TermColors.fg)),
+                    subtitle: const Text('cached snapshot', style: TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: TermColors.muted)),
+                    trailing: const Icon(Icons.chevron_right_rounded, color: TermColors.muted),
+                    onTap: () => _openCached(context, name),
                   ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Open any VS Code window with task-x installed and it appears here live.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: TermColors.muted, fontSize: 13.5),
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionCard extends StatelessWidget {
+  const _SessionCard({required this.session, required this.onTap});
+  final WindowSession session;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = session;
+    final needsAttention = s.pendingApprovals > 0 || s.pendingQuestions > 0;
+    final statusColor = needsAttention
+        ? TermColors.amber
+        : s.busy
+            ? TermColors.cyan
+            : TermColors.green;
+    final statusText = needsAttention
+        ? (s.pendingApprovals > 0 ? 'APPROVAL' : 'QUESTION')
+        : s.busy
+            ? 'RUNNING'
+            : 'IDLE';
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Text('~/', style: TextStyle(fontFamily: 'monospace', color: TermColors.green, fontWeight: FontWeight.w700, fontSize: 15)),
+                  Expanded(
+                    child: Text(
+                      s.workspaceName,
+                      style: const TextStyle(fontFamily: 'monospace', fontSize: 15.5, fontWeight: FontWeight.w700, color: TermColors.fg),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: statusColor.withValues(alpha: 0.45)),
+                    ),
+                    child: Text(
+                      statusText,
+                      style: TextStyle(fontFamily: 'monospace', color: statusColor, fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ],
-              )
-            : ListView.separated(
-                padding: const EdgeInsets.all(14),
-                itemCount: sessions.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
-                itemBuilder: (_, i) {
-                  final s = sessions[i];
-                  final needsAttention = s.pendingApprovals > 0 || s.pendingQuestions > 0;
-                  final statusColor = needsAttention
-                      ? TermColors.amber
-                      : s.busy
-                          ? TermColors.cyan
-                          : TermColors.green;
-                  final statusText = needsAttention
-                      ? (s.pendingApprovals > 0 ? 'APPROVAL' : 'QUESTION')
-                      : s.busy
-                          ? 'RUNNING'
-                          : 'IDLE';
-                  return Card(
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => _openSession(context, s),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Text('~/', style: TextStyle(fontFamily: 'monospace', color: TermColors.green, fontWeight: FontWeight.w700, fontSize: 15)),
-                                Expanded(
-                                  child: Text(
-                                    s.workspaceName,
-                                    style: const TextStyle(fontFamily: 'monospace', fontSize: 15.5, fontWeight: FontWeight.w700, color: TermColors.fg),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: statusColor.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: statusColor.withValues(alpha: 0.45)),
-                                  ),
-                                  child: Text(
-                                    statusText,
-                                    style: TextStyle(fontFamily: 'monospace', color: statusColor, fontSize: 11, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              '${s.machineName}  ·  ${s.tabs.length} tab${s.tabs.length == 1 ? '' : 's'}${s.model != null && s.model!.isNotEmpty ? '  ·  ${s.model}' : ''}${s.readOnly ? '  ·  RO' : ''}',
-                              style: const TextStyle(fontFamily: 'monospace', color: TermColors.muted, fontSize: 12),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
               ),
+              const SizedBox(height: 8),
+              Text(
+                '${s.machineName}  ·  ${s.tabs.length} tab${s.tabs.length == 1 ? '' : 's'}${s.model != null && s.model!.isNotEmpty ? '  ·  ${s.model}' : ''}${s.readOnly ? '  ·  RO' : ''}',
+                style: const TextStyle(fontFamily: 'monospace', color: TermColors.muted, fontSize: 12),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

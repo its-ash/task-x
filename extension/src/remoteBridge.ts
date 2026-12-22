@@ -246,8 +246,11 @@ export class RemoteBridge implements vscode.Disposable {
   private onChatEvent(msg: Record<string, unknown>): void {
     if (!this.connected) return;
     const t = String(msg.type ?? '');
-    if (['delta', 'item', 'itemUpdate', 'status', 'tabs', 'models', 'approval', 'approvalDone', 'questions', 'questionsDone', 'changes'].includes(t)) {
+    if (['delta', 'item', 'itemUpdate', 'status', 'tabs', 'models', 'skills', 'approval', 'approvalDone', 'questions', 'questionsDone', 'changes', 'remoteData'].includes(t)) {
       this.send({ type: 'event', event: msg });
+    }
+    if ((t === 'approvalDone' || t === 'questionsDone') && typeof msg.callId === 'string') {
+      this.send({ type: 'notifyDismiss', callId: msg.callId });
     }
     if (['status', 'tabs', 'approval', 'approvalDone', 'questions', 'questionsDone'].includes(t)) {
       this.scheduleSummary();
