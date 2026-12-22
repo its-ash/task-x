@@ -1,266 +1,430 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>task-x: a model-agnostic coding agent for VS Code</title>
-<meta name="description" content="A coding agent for VS Code that is not tied to a vendor. A Rust runtime indexes your repository, runs 44 tools, and drives the agent loop. Works with Claude, OpenAI, Ollama, and OpenAI-compatible endpoints." />
-<meta name="color-scheme" content="dark light" />
-<meta property="og:title" content="task-x: a model-agnostic coding agent for VS Code" />
-<meta property="og:description" content="Bring your own model. Claude, OpenAI, Ollama, and OpenAI-compatible endpoints. 44 tools, sandboxed commands, team mode, and undo that keeps your edits." />
+<title>task-x - Model-agnostic coding agent for VS Code and mobile</title>
+<meta name="description" content="A coding agent for VS Code with a Rust runtime, 44 tools, multi-engine support, atomic undo, and a Flutter mobile companion connected through agent.itsash.in." />
+<meta name="color-scheme" content="light dark" />
+<meta property="og:title" content="task-x - Coding agent for VS Code and mobile" />
+<meta property="og:description" content="Your repository, your models, your rules. Rust runtime, 44 tools, sandboxed commands, worktree subagents, and mobile control." />
 <meta property="og:type" content="website" />
 <link rel="icon" href="logo.svg" type="image/svg+xml" />
 <link rel="preload" href="fonts/FiraCode.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="preload" href="codicons/codicon.ttf" as="font" type="font/ttf" crossorigin />
 <link rel="stylesheet" href="codicons/codicon.css" />
 <script>
-  /* Runs before paint so the theme never flashes. */
   (function () {
     var saved = null;
     try { saved = localStorage.getItem('taskx-theme'); } catch (e) {}
-    var light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
-    document.documentElement.setAttribute('data-theme', saved || (light ? 'light' : 'dark'));
+    if (saved === 'light' || saved === 'dark') {
+      document.documentElement.style.colorScheme = saved;
+      document.documentElement.dataset.theme = saved;
+    }
   })();
 </script>
 <style>
-  /* Tokens follow the extension's own design roles (media/tokens.css): one blue primary, green for
-     additions, amber for review. Self-hosted fonts only, no CDN. */
-  :root {
-    --bg: #0b1116;
-    --bg-elev: #101a23;
-    --bg-card: #131e28;
-    --bg-soft: #0f151c;
-    --border: #223140;
-    --fg: #e6edf4;
-    --fg-muted: #9db0c0;
-    --primary: #9fcaff;
-    --on-primary: #08202f;
-    --primary-tint: color-mix(in srgb, #9fcaff 12%, transparent);
-    --accent: #76daa1;
-    --amber: #edc21f;
-    --radius: 14px;
-    --maxw: 1120px;
-    --font: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  @font-face {
+    font-family: "Fira Code";
+    src: url("fonts/FiraCode.woff2") format("woff2");
+    font-weight: 400 600;
+    font-display: swap;
   }
-  [data-theme="light"] {
-    --bg: #fbfcfe;
-    --bg-elev: #f3f7fb;
-    --bg-card: #ffffff;
-    --bg-soft: #f4f7fa;
-    --border: #d8e2ec;
-    --fg: #13212e;
-    --fg-muted: #526579;
-    --primary: #0061a4;
-    --on-primary: #ffffff;
-    --primary-tint: color-mix(in srgb, #0061a4 9%, transparent);
-    --accent: #006d43;
-    --amber: #725c00;
+
+  :root {
+    color-scheme: light dark;
+
+    /* Tonal surfaces: warm-neutral stone/slate, never pure black or pure white */
+    --bg: light-dark(oklch(98.5% 0.004 250), oklch(14.5% 0.008 255));
+    --surface: light-dark(oklch(96.5% 0.005 250), oklch(18% 0.009 255));
+    --surface-elev: light-dark(oklch(99.2% 0.002 250), oklch(21% 0.01 255));
+    --track: light-dark(oklch(93% 0.007 250), oklch(22.5% 0.011 255));
+
+    /* Ink & hairline borders */
+    --fg: light-dark(oklch(20% 0.012 255), oklch(93% 0.006 250));
+    --fg-muted: light-dark(oklch(44% 0.012 255), oklch(70% 0.009 250));
+    --border: light-dark(oklch(88% 0.008 250), oklch(27% 0.012 255));
+    --border-strong: light-dark(oklch(78% 0.012 250), oklch(36% 0.015 255));
+
+    /* Single restrained accent (<80% chroma) */
+    --accent: light-dark(oklch(50% 0.14 252), oklch(74% 0.12 252));
+    --on-accent: light-dark(oklch(99% 0.002 250), oklch(16% 0.015 255));
+    --accent-soft: color-mix(in oklch, var(--accent) 11%, var(--bg));
+    --ok: light-dark(oklch(46% 0.12 155), oklch(75% 0.12 155));
+
+    /* 4/8px spacing & concentric radius scale */
+    --r-sm: 8px;
+    --r-md: 12px;
+    --r-lg: 16px;
+    --maxw: 1120px;
+
+    /* Human editorial sans + mono strictly for code */
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif;
+    --font-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --shadow-sm: 0 1px 2px color-mix(in oklch, var(--fg) 6%, transparent);
+    --shadow-md: 0 8px 24px -8px color-mix(in oklch, var(--fg) 10%, transparent);
   }
 
   * { box-sizing: border-box; }
+
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
+
+  html { scroll-behavior: smooth; }
 
   body {
     margin: 0;
     background: var(--bg);
     color: var(--fg);
-    font-family: var(--font);
-    font-size: 15.5px;
-    line-height: 1.65;
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.6;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
-  a { color: var(--primary); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  :focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 4px; }
-  h1, h2, h3 { text-wrap: balance; margin: 0; }
-  p { text-wrap: pretty; }
+
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+  h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.025em; text-wrap: balance; color: var(--fg); }
+  p { margin: 0; text-wrap: pretty; }
+  code, pre { font-family: var(--font-mono); }
 
   .wrap { max-width: var(--maxw); margin-inline: auto; padding-inline: 24px; }
-  .skip { position: absolute; inset-inline-start: -9999px; }
-  .skip:focus { inset-inline-start: 12px; inset-block-start: 12px; background: var(--bg-card); color: var(--fg); padding: 10px 14px; border-radius: 8px; z-index: 100; }
+  @media (max-width: 600px) { .wrap { padding-inline: 16px; } }
 
-  /* ---------- header: one line, 64px, everything reachable ---------- */
+  .skip {
+    position: absolute; inset-inline-start: -9999px;
+  }
+  .skip:focus {
+    inset-inline-start: 16px; inset-block-start: 16px; z-index: 100;
+    background: var(--surface-elev); color: var(--fg);
+    padding: 8px 16px; border-radius: var(--r-sm); border: 1px solid var(--border);
+  }
+
+  /* ---------- Sticky full-width header (64px) ---------- */
   .site-header {
-    position: sticky; inset-block-start: 0; z-index: 20;
-    background: color-mix(in srgb, var(--bg) 86%, transparent);
-    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    position: sticky; top: 0; z-index: 40;
+    width: 100%; border-radius: 0;
+    background: color-mix(in oklch, var(--bg) 84%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border);
   }
-  .bar { display: flex; align-items: center; gap: 20px; min-height: 64px; }
-  .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -.01em; color: var(--fg); }
+  .bar { display: flex; align-items: center; gap: 16px; height: 64px; }
+  .brand {
+    display: inline-flex; align-items: center; gap: 10px;
+    font-weight: 700; font-size: 16px; letter-spacing: -0.02em; color: var(--fg);
+  }
   .brand:hover { text-decoration: none; }
-  /* The chip mark: white on the brand gradient, the same as the extension icon. */
-  .mark { display: block; flex: none; border-radius: 7px; }
+  .brand img { display: block; border-radius: 7px; }
+
   .nav { margin-inline-start: auto; display: flex; align-items: center; gap: 4px; }
-  .nav a { color: var(--fg-muted); font-size: 14px; padding: 10px 10px; border-radius: 8px; font-weight: 500; }
-  .nav a:hover { color: var(--fg); background: var(--primary-tint); text-decoration: none; }
-  .btn {
-    display: inline-flex; align-items: center; gap: 8px;
-    min-height: 44px; padding: 10px 16px; border-radius: 10px;
-    font: inherit; font-weight: 600; font-size: 14.5px;
-    border: 1px solid var(--border); background: var(--bg-card); color: var(--fg);
-    cursor: pointer; transition: transform .12s ease, border-color .12s ease, background .12s ease;
+  .nav-link {
+    color: var(--fg-muted); font-size: 14px; font-weight: 500;
+    padding: 8px 12px; border-radius: var(--r-sm);
+    transition: color 160ms ease, background 160ms ease;
   }
-  .btn:hover { text-decoration: none; border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
-  .btn:active { transform: scale(.98); }
-  .btn.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; }
-  .btn.primary:hover { background: color-mix(in srgb, #000 12%, var(--primary)); }
-  @media (hover: hover) and (pointer: fine) {
-    .card:hover { border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); transform: translateY(-2px); }
-    .doc:hover { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
+  .nav-link:hover { color: var(--fg); background: var(--surface); text-decoration: none; }
+  @media (max-width: 760px) {
+    .nav-link[data-hide="sm"] { display: none; }
   }
-  .icon-btn { padding: 10px; }
-  .nav > .btn { margin-inline-start: 6px; }
-  @media (max-width: 740px) {
-    .nav a[data-hide='sm'] { display: none; }
-    .nav .label { display: none; }
+  @media (max-width: 520px) {
+    .nav-link { display: none; }
   }
 
-  /* ---------- hero: split, text left, terminal right ---------- */
-  .hero { position: relative; padding-block: clamp(48px, 10vh, 92px) 72px; }
-  .hero-grid { display: grid; gap: 40px 48px; grid-template-columns: minmax(0, 1.02fr) minmax(0, .98fr); align-items: center; }
-  @media (max-width: 960px) { .hero-grid { grid-template-columns: 1fr; } }
-  .eyebrow {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 13.5px; font-weight: 600; color: var(--fg-muted);
-    border: 1px solid var(--border); background: var(--bg-elev);
-    padding: 6px 12px; border-radius: 999px; margin: 0 0 24px;
+  /* ---------- Buttons (consistent heights & 7-state clarity) ---------- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 0 18px; border-radius: var(--r-sm);
+    font: inherit; font-size: 14.5px; font-weight: 550; line-height: 1;
+    white-space: nowrap; cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--surface-elev); color: var(--fg);
+    box-shadow: var(--shadow-sm);
+    transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+  }
+  .btn:hover { text-decoration: none; border-color: var(--border-strong); background: var(--surface); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary {
+    background: var(--accent); color: var(--on-accent); border-color: transparent;
+  }
+  .btn.primary:hover {
+    background: color-mix(in oklch, var(--accent) 88%, var(--fg));
+    border-color: transparent;
+  }
+  .btn.ghost {
+    min-height: 36px; padding: 0 10px;
+    background: transparent; border-color: transparent; box-shadow: none; color: var(--fg-muted);
+  }
+  .btn.ghost:hover { background: var(--surface); color: var(--fg); border-color: transparent; }
+
+  /* ---------- Hero: calm, spacious, asymmetric ---------- */
+  .hero {
+    padding-block: clamp(56px, 9vh, 104px) 72px;
+  }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: 48px;
+    align-items: center;
+  }
+  @media (max-width: 920px) {
+    .hero-grid { grid-template-columns: 1fr; gap: 36px; }
+  }
+
+  .hero-kicker {
+    font-size: 13.5px; font-weight: 550; color: var(--fg-muted);
+    margin-bottom: 16px;
   }
   .hero h1 {
-    font-size: clamp(2.5rem, 6vw, 4.1rem);
-    line-height: 1.03; letter-spacing: -.035em; font-weight: 800;
-    max-width: 19ch; margin-bottom: 22px;
+    font-size: clamp(2.25rem, 4.8vw, 3.5rem);
+    line-height: 1.08;
+    letter-spacing: -0.035em;
+    max-width: 15ch;
+    margin-bottom: 20px;
   }
-  .hero h1 .alt { color: var(--primary); }
-  .lede { font-size: clamp(1.05rem, 1.7vw, 1.2rem); color: var(--fg-muted); max-width: 52ch; margin: 0 0 28px; }
-  .lede strong { color: var(--fg); font-weight: 600; }
-  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
+  .hero-lede {
+    font-size: clamp(1.02rem, 1.5vw, 1.15rem);
+    line-height: 1.65;
+    color: var(--fg-muted);
+    max-width: 48ch;
+    margin-bottom: 32px;
+  }
+  .hero-lede strong { color: var(--fg); font-weight: 600; }
 
-  /* Entry: hero children appear with a small stagger, once, transform and opacity only. */
-  .rise { animation: rise .55s cubic-bezier(.2, 0, 0, 1) both; }
-  .hero .rise:nth-child(2), .term-col .rise:nth-child(2) { animation-delay: 60ms; }
-  .hero .rise:nth-child(3), .term-col .rise:nth-child(3) { animation-delay: 120ms; }
-  .hero .rise:nth-child(4), .term-col .rise:nth-child(4) { animation-delay: 180ms; }
-  .hero .rise:nth-child(5), .term-col .rise:nth-child(5) { animation-delay: 240ms; }
-  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  .cta-row {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    margin-bottom: 32px;
+  }
 
-  /* ---------- terminal: real product output, no fake chrome ---------- */
-  .term { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-soft); overflow: clip; }
-  .term-head { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
-  .term-head .codicon { font-size: 14px; color: var(--fg-muted); }
-  .term-head .name { font-size: 12.5px; color: var(--fg-muted); }
-  .copy {
-    margin-inline-start: auto; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
-    padding: 4px 10px; border-radius: 7px; border: 1px solid var(--border);
-    background: transparent; color: var(--fg-muted);
+  .facts {
+    display: flex; flex-wrap: wrap; gap: 24px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+  }
+  .fact b {
+    display: block; font-size: 20px; font-weight: 650;
+    font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+  }
+  .fact span { font-size: 13px; color: var(--fg-muted); }
+
+  /* ---------- Terminal / Install block ---------- */
+  .term {
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+  }
+  .term-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-elev);
+  }
+  .tabs {
+    display: inline-flex; gap: 4px; padding: 4px;
+    background: var(--track); border-radius: 10px;
+  }
+  .tab {
     display: inline-flex; align-items: center; gap: 6px;
+    min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px;
+    font: inherit; font-size: 13px; font-weight: 550;
+    background: transparent; color: var(--fg-muted); cursor: pointer;
+    transition: background 150ms ease, color 150ms ease;
   }
-  .copy:hover { color: var(--fg); border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
-  .term pre { margin: 0; padding: 18px 18px 20px; overflow-x: auto; font-size: 13.5px; line-height: 1.75; }
-  .cmt { color: var(--fg-muted); }
-  .pr { color: var(--accent); user-select: none; }
-  /* Install terminal: one tab per system. */
-  .os-tabs { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elev); }
-  .os-tab {
-    font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  .tab:hover { color: var(--fg); }
+  .tab[aria-selected="true"] {
+    background: var(--surface-elev); color: var(--fg);
+    box-shadow: var(--shadow-sm);
+  }
+  .copy-btn {
     display: inline-flex; align-items: center; gap: 6px;
-    padding: 4px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--fg-muted);
+    min-height: 32px; padding: 0 12px; border-radius: var(--r-sm);
+    font: inherit; font-size: 12.5px; font-weight: 550;
+    border: 1px solid var(--border); background: var(--surface-elev); color: var(--fg-muted);
+    cursor: pointer; transition: color 150ms ease, border-color 150ms ease;
   }
-  .os-tab:hover { color: var(--fg); }
-  .os-tab[aria-selected="true"] { color: var(--on-primary); background: var(--primary); }
-  .os-tab .codicon { font-size: 13px; color: inherit; }
-  .term .os-note { margin: 0; padding: 0 18px 16px; color: var(--fg-muted); font-size: 12.5px; line-height: 1.6; }
+  .copy-btn:hover { color: var(--fg); border-color: var(--border-strong); }
 
-  /* ---------- sections: one layout family per section ---------- */
-  section { padding-block: 72px; border-top: 1px solid var(--border); }
-  .sec-head { max-width: 60ch; margin-bottom: 40px; }
-  .sec-head h2 { font-size: clamp(1.7rem, 3.2vw, 2.3rem); letter-spacing: -.02em; font-weight: 750; margin-bottom: 12px; }
-  .sec-head p { color: var(--fg-muted); font-size: 16px; margin: 0; }
+  .term pre {
+    margin: 0; padding: 20px; overflow-x: auto;
+    font-size: 13.5px; line-height: 1.75; color: var(--fg);
+  }
+  .term .cmt { color: var(--fg-muted); }
+  .term .pr { color: var(--ok); user-select: none; }
+  .term .foot-note {
+    padding: 0 20px 18px; font-size: 13px; color: var(--fg-muted); line-height: 1.55;
+  }
+  .inline-code {
+    font-size: 0.88em; padding: 2px 6px; border-radius: 6px;
+    background: var(--track); color: var(--fg);
+  }
 
-  /* Bento features: mixed spans, varied cell backgrounds. */
-  .bento { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+  /* ---------- Sections ---------- */
+  section { padding-block: 80px; border-top: 1px solid var(--border); }
+  @media (max-width: 600px) { section { padding-block: 56px; } }
+  .sec-head { max-width: 58ch; margin-bottom: 40px; }
+  .sec-head h2 { font-size: clamp(1.65rem, 3vw, 2.15rem); margin-bottom: 12px; }
+  .sec-head p { color: var(--fg-muted); font-size: 16px; }
+
+  /* ---------- Feature Grid (2x2 clean tonal cards, uniform 24px pad) ---------- */
+  .feat-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px;
+  }
+  @media (max-width: 760px) { .feat-grid { grid-template-columns: 1fr; } }
   .card {
-    grid-column: span 2;
-    display: flex; flex-direction: column;
-    border: 1px solid var(--border); border-radius: var(--radius);
-    background: var(--bg-card); padding: 22px;
-    transition: border-color .15s ease, transform .15s ease;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 24px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-elev);
+    box-shadow: var(--shadow-sm);
+    transition: border-color 160ms ease;
   }
-  .card.span3 { grid-column: span 3; }
-  .card.tint { background: var(--primary-tint); border-color: color-mix(in srgb, var(--primary) 22%, var(--border)); }
-  .card.inverse { background: var(--primary); border-color: transparent; color: var(--on-primary); }
-  .card.inverse h3, .card.inverse p, .card.inverse li, .card.inverse li strong { color: var(--on-primary); }
-  .card.inverse .codicon { color: var(--on-primary); }
-  @media (max-width: 900px) {
-    .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .card, .card.span3 { grid-column: auto; }
-    .card.span3 { grid-column: span 2; }
+  .card:hover { border-color: var(--border-strong); }
+  .card-head { display: flex; align-items: center; gap: 12px; }
+  .card-icon {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: var(--r-sm);
+    background: var(--accent-soft); color: var(--accent); flex: none;
   }
-  @media (max-width: 560px) { .bento { grid-template-columns: 1fr; } .card, .card.span3 { grid-column: auto; } }
-  .card .codicon { font-size: 20px; color: var(--primary); }
-  .card.inverse .codicon { color: var(--on-primary); }
-  .card h3 { display: flex; align-items: center; gap: 10px; font-size: 16.5px; font-weight: 650; letter-spacing: -.01em; margin-bottom: 8px; }
-  .card p { color: var(--fg-muted); font-size: 14.5px; line-height: 1.6; margin: 0; }
-  .card.inverse p { color: color-mix(in srgb, var(--on-primary) 88%, transparent); }
-  .card.tint p { color: color-mix(in srgb, var(--fg) 78%, transparent); }
-  .card ul { margin: 12px 0 0; padding-inline-start: 17px; color: var(--fg-muted); font-size: 14px; }
-  .card li { margin-block: 5px; }
-  .card li strong { color: var(--fg); font-weight: 600; }
-  .card.inverse li, .card.inverse li strong { color: color-mix(in srgb, var(--on-primary) 88%, transparent); }
-  .stat { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
-  .stat b { font-size: 44px; line-height: 1; letter-spacing: -.03em; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .stat span { font-size: 14.5px; font-weight: 600; }
-  code {
-    font-family: var(--font); font-size: .88em;
-    background: color-mix(in srgb, currentColor 9%, transparent);
-    padding: 1.5px 5px; border-radius: 5px;
+  .card h3 { font-size: 17px; }
+  .card p { color: var(--fg-muted); font-size: 14.5px; line-height: 1.6; }
+  .card ul {
+    margin: 4px 0 0; padding: 0; list-style: none;
+    display: flex; flex-direction: column; gap: 6px;
   }
-  .card code { background: color-mix(in srgb, var(--fg-muted) 16%, transparent); }
-  .card.inverse code { background: color-mix(in srgb, var(--on-primary) 16%, transparent); }
+  .card li {
+    font-size: 14px; color: var(--fg-muted);
+    display: flex; align-items: baseline; gap: 8px;
+  }
+  .card li::before {
+    content: ""; width: 5px; height: 5px; border-radius: 50%;
+    background: var(--border-strong); flex: none; transform: translateY(-2px);
+  }
+  .card li strong { color: var(--fg); font-weight: 550; }
 
-  /* Architecture: a two-way split. */
-  .split { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
-  @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
-
-  /* Safety: rows, not cards. Icon left, bold lead, text right, lines between. */
-  .rows { border-top: 1px solid var(--border); margin: 0; padding: 0; list-style: none; }
-  .rows > li {
-    display: grid; grid-template-columns: 30px 240px 1fr; gap: 10px 18px;
-    padding-block: 18px; border-bottom: 1px solid var(--border);
+  /* ---------- Mobile Companion Split Section ---------- */
+  .mobile-band {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 40px; align-items: start;
   }
-  .rows .codicon { font-size: 17px; color: var(--accent); }
-  .rows h3 { font-size: 15.5px; font-weight: 650; }
-  .rows p { margin: 0; color: var(--fg-muted); font-size: 14.5px; }
-  @media (max-width: 700px) {
-    .rows > li { grid-template-columns: 30px 1fr; }
+  @media (max-width: 860px) { .mobile-band { grid-template-columns: 1fr; } }
+
+  .steps {
+    margin: 0; padding: 0; list-style: none;
+    border-top: 1px solid var(--border);
+  }
+  .steps li {
+    display: grid; grid-template-columns: 32px 1fr; gap: 12px;
+    padding-block: 16px; border-bottom: 1px solid var(--border);
+  }
+  .step-num {
+    font-family: var(--font-mono); font-size: 13px; font-weight: 600;
+    color: var(--accent); padding-top: 2px; font-variant-numeric: tabular-nums;
+  }
+  .steps h3 { font-size: 15.5px; margin-bottom: 4px; }
+  .steps p { font-size: 14px; color: var(--fg-muted); }
+
+  .relay-card {
+    padding: 24px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface);
+  }
+  .relay-meta {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--border);
+  }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 550;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid color-mix(in oklch, var(--accent) 22%, transparent);
+  }
+  .relay-card ul {
+    margin: 0 0 20px; padding: 0; list-style: none;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .relay-card li {
+    display: flex; align-items: flex-start; gap: 10px;
+    font-size: 14.5px; color: var(--fg-muted);
+  }
+  .relay-card li .codicon { color: var(--ok); margin-top: 3px; flex: none; }
+  .relay-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+  /* ---------- Architecture 4-part layout ---------- */
+  .arch-grid {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+    margin-bottom: 24px;
+  }
+  @media (max-width: 900px) { .arch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 520px) { .arch-grid { grid-template-columns: 1fr; } }
+  .arch-cell {
+    padding: 20px; border: 1px solid var(--border); border-radius: var(--r-md);
+    background: var(--surface-elev);
+  }
+  .arch-cell code { font-size: 14px; font-weight: 600; color: var(--fg); }
+  .arch-cell .lang {
+    display: block; font-size: 12.5px; color: var(--accent);
+    margin: 4px 0 10px; font-weight: 550;
+  }
+  .arch-cell p { font-size: 13.5px; color: var(--fg-muted); line-height: 1.55; }
+
+  /* ---------- Safety ruled list ---------- */
+  .rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+  .rows li {
+    display: grid; grid-template-columns: 28px 220px 1fr; gap: 8px 20px;
+    padding-block: 18px; border-bottom: 1px solid var(--border); align-items: baseline;
+  }
+  .rows .codicon { color: var(--ok); font-size: 16px; transform: translateY(2px); }
+  .rows h3 { font-size: 15.5px; }
+  .rows p { font-size: 14.5px; color: var(--fg-muted); }
+  @media (max-width: 720px) {
+    .rows li { grid-template-columns: 24px 1fr; }
     .rows p { grid-column: 2; }
   }
 
-  /* Docs: compact link chips. */
-  .docs { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
-  .doc {
-    display: block; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px;
-    background: var(--bg-card); color: var(--fg);
-    transition: border-color .15s ease, transform .15s ease;
+  /* ---------- Docs compact grid ---------- */
+  .docs-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
   }
-  .doc b { display: flex; align-items: center; gap: 7px; font-size: 14.5px; margin-bottom: 3px; }
-  .doc b .codicon { font-size: 15px; color: var(--primary); }
-  .doc span { color: var(--fg-muted); font-size: 13.5px; display: block; }
-  .note {
-    margin-top: 26px; padding: 14px 18px;
-    border-inline-start: 3px solid var(--amber);
-    background: color-mix(in srgb, var(--amber) 8%, transparent);
-    color: var(--fg-muted); font-size: 14.5px;
+  @media (max-width: 820px) { .docs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 520px) { .docs-grid { grid-template-columns: 1fr; } }
+  .doc-link {
+    display: flex; flex-direction: column; gap: 4px;
+    padding: 16px; border: 1px solid var(--border); border-radius: var(--r-md);
+    background: var(--surface-elev); color: var(--fg);
+    transition: border-color 150ms ease;
   }
-  .note strong { color: var(--fg); }
+  .doc-link:hover { border-color: var(--border-strong); text-decoration: none; }
+  .doc-link strong { font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .doc-link strong .codicon { color: var(--accent); font-size: 15px; }
+  .doc-link span { font-size: 13.5px; color: var(--fg-muted); }
 
-  footer.site { border-top: 1px solid var(--border); padding-block: 32px 48px; color: var(--fg-muted); font-size: 14px; }
-  .foot-row { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; }
-  .foot-row a { color: var(--fg-muted); padding: 8px 0; }
+  /* ---------- Footer ---------- */
+  footer.site {
+    border-top: 1px solid var(--border);
+    padding-block: 32px 48px;
+    color: var(--fg-muted); font-size: 14px;
+  }
+  .foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+  .foot-row a { color: var(--fg-muted); }
   .foot-row a:hover { color: var(--fg); }
-  .foot-right { margin-inline-start: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+  .foot-right { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 16px; }
+
+  /* Subtle one-time reveal */
+  .fade-in { animation: fadeIn 260ms cubic-bezier(0.2, 0, 0, 1) both; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 </style>
 </head>
 <body>
@@ -269,239 +433,320 @@
 <header class="site-header">
   <div class="wrap bar">
     <a class="brand" href="#main">
-      <img class="mark" src="logo.svg" width="28" height="28" alt="" />
-      task-x
+      <img src="logo.svg" width="26" height="26" alt="" />
+      <span>task-x</span>
     </a>
     <nav class="nav" aria-label="Main">
-      <a href="#features">Features</a>
-      <a href="#protocol" data-hide="sm">Protocol</a>
-      <a href="#safety" data-hide="sm">Safety</a>
-      <a href="#docs">Docs</a>
-      <button class="btn icon-btn" id="theme" type="button" aria-label="Switch color theme">
+      <a class="nav-link" href="#features">Features</a>
+      <a class="nav-link" href="#mobile">Mobile</a>
+      <a class="nav-link" href="#architecture" data-hide="sm">Architecture</a>
+      <a class="nav-link" href="#safety" data-hide="sm">Safety</a>
+      <a class="nav-link" href="#docs">Docs</a>
+      <button class="btn ghost" id="themeBtn" type="button" aria-label="Toggle light and dark theme">
         <span class="codicon codicon-color-mode" aria-hidden="true"></span>
       </button>
-      <a class="btn" href="https://github.com/its-ash/task-x">
-        <span class="codicon codicon-github" aria-hidden="true"></span><span class="label">GitHub</span>
+      <a class="btn ghost" href="https://github.com/its-ash/task-x" aria-label="GitHub repository">
+        <span class="codicon codicon-github" aria-hidden="true"></span>
       </a>
     </nav>
   </div>
 </header>
 
 <main id="main">
-  <!-- Hero: eyebrow, headline, one lede, two CTAs, three facts. -->
   <div class="hero">
-    <div class="wrap hero-grid">
-      <div class="col-a">
-        <p class="eyebrow rise">Open source, MIT licensed, running on your own keys</p>
-        <h1 class="rise">Your repository. <span class="alt">Your model.</span> Your rules.</h1>
-        <p class="lede rise">A coding agent for VS Code, not tied to a vendor. A Rust runtime, <strong>44 tools</strong>, and undo that keeps your edits.</p>
-        <div class="cta rise">
+    <div class="wrap hero-grid fade-in">
+      <div>
+        <p class="hero-kicker">Open source, MIT licensed, bring your own keys</p>
+        <h1>A coding agent that stays on your terms.</h1>
+        <p class="hero-lede">
+          <strong>task-x</strong> pairs a fast Rust runtime with VS Code and a mobile companion. Run Claude, OpenAI, Antigravity, or local Ollama models with <strong>44 built-in tools</strong>, sandboxed commands, and undo that keeps your own edits.
+        </p>
+        <div class="cta-row">
           <a class="btn primary" href="https://github.com/its-ash/task-x/releases/latest">
-            <span class="codicon codicon-cloud-download" aria-hidden="true"></span>Install
+            <span class="codicon codicon-cloud-download" aria-hidden="true"></span>Install for VS Code
           </a>
           <a class="btn" href="downloads/task-x-mobile.apk" download>
-            <span class="codicon codicon-device-mobile" aria-hidden="true"></span>Mobile App (.apk)
+            <span class="codicon codicon-device-mobile" aria-hidden="true"></span>Download Android App
           </a>
-          <a class="btn" href="#docs">Read the docs</a>
+        </div>
+        <div class="facts">
+          <div class="fact"><b>44</b><span>Built-in tools</span></div>
+          <div class="fact"><b>3</b><span>Agent engines</span></div>
+          <div class="fact"><b>100%</b><span>Local keys &amp; undo</span></div>
         </div>
       </div>
 
-      <div class="col-b term-col rise">
-        <div class="term">
-          <div class="term-head">
-            <div class="os-tabs" role="tablist" aria-label="System">
-              <button class="os-tab" role="tab" type="button" id="tabMac" aria-controls="osMac" aria-selected="true"><span class="codicon codicon-terminal" aria-hidden="true"></span>macOS</button>
-              <button class="os-tab" role="tab" type="button" id="tabWin" aria-controls="osWin" aria-selected="false" tabindex="-1"><span class="codicon codicon-terminal-powershell" aria-hidden="true"></span>Windows</button>
-            </div>
-            <button class="copy" id="copy" type="button"><span class="codicon codicon-copy" aria-hidden="true"></span><span id="copyLabel">Copy</span></button>
+      <div class="term">
+        <div class="term-head">
+          <div class="tabs" role="tablist" aria-label="Install method">
+            <button class="tab" role="tab" type="button" id="tabMac" aria-controls="panelMac" aria-selected="true">macOS</button>
+            <button class="tab" role="tab" type="button" id="tabWin" aria-controls="panelWin" aria-selected="false" tabindex="-1">Windows</button>
+            <button class="tab" role="tab" type="button" id="tabMob" aria-controls="panelMob" aria-selected="false" tabindex="-1">Mobile</button>
           </div>
-          <div id="osMac" role="tabpanel" aria-labelledby="tabMac">
-<pre><code><span class="cmt"># from the latest release</span>
+          <button class="copy-btn" id="copyInstall" type="button">
+            <span class="codicon codicon-copy" aria-hidden="true"></span><span id="copyInstallLbl">Copy</span>
+          </button>
+        </div>
+
+        <div id="panelMac" role="tabpanel" aria-labelledby="tabMac">
+<pre><code><span class="cmt"># install from the latest release</span>
 <span class="pr">$</span> code --install-extension task-x.vsix
 
-<span class="cmt"># from a clone of this repo</span>
-<span class="pr">$</span> make add</code></pre>
-          </div>
-          <div id="osWin" role="tabpanel" aria-labelledby="tabWin" hidden>
-<pre><code><span class="cmt"># PowerShell: build the runtime for Windows, then install</span>
+<span class="cmt"># or build runtime + extension from source</span>
+<span class="pr">$</span> git clone https://github.com/its-ash/task-x.git
+<span class="pr">$</span> cd task-x &amp;&amp; make install</code></pre>
+        </div>
+
+        <div id="panelWin" role="tabpanel" aria-labelledby="tabWin" hidden>
+<pre><code><span class="cmt"># build the Rust runtime and install into VS Code</span>
 <span class="pr">&gt;</span> git clone https://github.com/its-ash/task-x.git
 <span class="pr">&gt;</span> cd task-x
 <span class="pr">&gt;</span> .\scripts\install-windows.ps1</code></pre>
-            <p class="os-note">Needs git, Rust (MSVC), and Node 22+. The release <code>.vsix</code> holds a macOS runtime, so Windows builds its own.</p>
-          </div>
+          <p class="foot-note">Requires git, Rust (MSVC), and Node 22+.</p>
+        </div>
+
+        <div id="panelMob" role="tabpanel" aria-labelledby="tabMob" hidden>
+<pre><code><span class="cmt"># 1. download the Android APK from this page</span>
+https://agent.itsash.in/downloads/task-x-mobile.apk
+
+<span class="cmt"># 2. in VS Code, click "Pair Mobile" in the status bar</span>
+<span class="cmt"># 3. scan the QR code once; all windows connect</span></code></pre>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Features: bento, mixed spans, varied cell backgrounds. -->
   <section id="features">
     <div class="wrap">
       <div class="sec-head">
-        <h2>Built, not promised</h2>
-        <p>Each of these ships in this repository today. The test suites run against mock providers, so trying it does not need a paid key.</p>
+        <h2>Everything you need in one editor</h2>
+        <p>Built as a native Rust runtime and VS Code extension so indexing, tool execution, and review stay fast and predictable.</p>
       </div>
 
-      <div class="bento">
+      <div class="feat-grid">
         <article class="card">
-          <h3><span class="codicon codicon-plug" aria-hidden="true"></span>Any provider</h3>
-          <p>Claude through Claude Code, OpenAI, OpenAI-compatible endpoints, and Ollama, which is found by itself.</p>
+          <div class="card-head">
+            <span class="card-icon"><span class="codicon codicon-plug" aria-hidden="true"></span></span>
+            <h3>Three engines, any model</h3>
+          </div>
+          <p>Switch per chat tab between the native task-x Rust loop, Claude Code CLI, and Antigravity CLI. Connect OpenAI, Ollama, or any OpenAI-compatible endpoint.</p>
           <ul>
-            <li>A model per task kind with <strong>routes</strong></li>
-            <li>Opt-in <strong>fallback</strong> providers</li>
-            <li>Keys live in SecretStorage only</li>
+            <li><strong>Per-task routing</strong> and opt-in fallback models</li>
+            <li><strong>API keys</strong> stored in VS Code SecretStorage only</li>
+            <li><strong>Auto-reset agents</strong> after a custom agent finishes</li>
           </ul>
         </article>
 
         <article class="card">
-          <h3><span class="codicon codicon-hubot" aria-hidden="true"></span>Team mode</h3>
-          <p>The lead plans a dependency graph. Ready steps run as parallel subagents, each writer in its own <strong>git worktree</strong>.</p>
+          <div class="card-head">
+            <span class="card-icon"><span class="codicon codicon-hubot" aria-hidden="true"></span></span>
+            <h3>Parallel worktree agents</h3>
+          </div>
+          <p>Delegate complex tasks to subagents or compare multiple models side by side without touching your active branch until you approve.</p>
           <ul>
-            <li>Merges through the edit log</li>
-            <li>A lane per subagent, with cost and Stop</li>
+            <li><strong>Team mode</strong> plans a dependency graph across git worktrees</li>
+            <li><strong>Best of N</strong> runs 2 to 4 models and lets you keep the winner</li>
+            <li><strong>Loop mode</strong> retries unfinished runs item by item</li>
           </ul>
-        </article>
-
-        <article class="card inverse">
-          <div class="stat"><b class="num">44</b><span>built-in tools</span></div>
-          <p>Read, search, exact-match edits with stale detection, git, validation, and commands. Every tool declares a schema and a permission class.</p>
         </article>
 
         <article class="card">
-          <h3><span class="codicon codicon-compare-changes" aria-hidden="true"></span>Best of N</h3>
-          <p>Two to four models do the same task in separate worktrees. The Compare panel shows results side by side; Keep applies one and discards the rest.</p>
+          <div class="card-head">
+            <span class="card-icon"><span class="codicon codicon-diff" aria-hidden="true"></span></span>
+            <h3>Reviewable edits &amp; live terminals</h3>
+          </div>
+          <p>Every file change lands on a persistent timeline with inline diffs, while agent commands stream into dedicated terminals you can inspect or stop anytime.</p>
+          <ul>
+            <li><strong>Per-tab review</strong> with Keep or Undo per file or turn</li>
+            <li><strong>Terminals &amp; Ports views</strong> with Stop and Stop All controls</li>
+            <li><strong>Chrome bridge</strong> to drive your real browser tabs over CDP</li>
+          </ul>
         </article>
 
         <article class="card">
-          <h3><span class="codicon codicon-sync" aria-hidden="true"></span>Loop Mode</h3>
-          <p>For free or local models that drop requests: an unfinished run retries until it lands.</p>
+          <div class="card-head">
+            <span class="card-icon"><span class="codicon codicon-mcp" aria-hidden="true"></span></span>
+            <h3>Context engine &amp; MCP ecosystem</h3>
+          </div>
+          <p>A gitignore-aware Tree-sitter index builds a symbol and dependency graph inside your token budget, extended with skills, hooks, and MCP servers.</p>
           <ul>
-            <li><strong>Think</strong> splits the work into <code>todo.md</code></li>
-            <li><strong>Loop</strong> works it one item at a time</li>
+            <li><strong>Imports MCP servers</strong> from Claude, Copilot, Cursor, and VS Code</li>
+            <li><strong>Reads CLAUDE.md</strong> and Copilot instructions automatically</li>
+            <li><strong>Custom slash skills</strong> and lifecycle hooks without rebuilding</li>
           </ul>
-        </article>
-
-        <article class="card tint">
-          <h3><span class="codicon codicon-map" aria-hidden="true"></span>Context engine</h3>
-          <p>A .gitignore-aware index, Tree-sitter symbols, a dependency graph, and retrieval inside a token budget.</p>
-          <ul>
-            <li>Reads <code>CLAUDE.md</code> and Copilot instructions</li>
-            <li>Compresses history automatically</li>
-          </ul>
-        </article>
-
-        <article class="card span3">
-          <h3><span class="codicon codicon-diff" aria-hidden="true"></span>Reviewable by default</h3>
-          <p>Each edit lands on the timeline with its diff. Keep or Undo one edit, a file, or everything; the log survives a restart, and your own concurrent edits survive the undo.</p>
-        </article>
-
-        <article class="card span3 tint">
-          <h3><span class="codicon codicon-mcp" aria-hidden="true"></span>Extends without edits</h3>
-          <p>Skills with <code>/name</code>, lifecycle hooks, and MCP servers. It imports the servers you already set up in Claude Desktop, Claude Code, Copilot, and the Copilot CLI, local and remote.</p>
         </article>
       </div>
     </div>
   </section>
 
-  <!-- Protocol: what the two halves say to each other, as they say it. -->
-  <section id="protocol">
+  <section id="mobile">
     <div class="wrap">
       <div class="sec-head">
-        <h2>Two parts, one protocol</h2>
-        <p>The loop is not JavaScript in a webview. It is a binary speaking versioned JSON-RPC over stdio, so the UI and the runtime are tested apart, and both agree on one version constant.</p>
+        <h2>Control every VS Code window from your phone</h2>
+        <p>Open five projects on your laptop and monitor or steer all of them live from the Flutter mobile app through <code class="inline-code">agent.itsash.in</code>.</p>
       </div>
-      <div class="term">
-        <div class="term-head">
-          <span class="codicon codicon-json" aria-hidden="true"></span>
-          <span class="name">docs/protocol.md · agent/run</span>
-          <button class="copy proto-copy" id="protoCopy" type="button"><span class="codicon codicon-copy" aria-hidden="true"></span><span id="protoLabel">Copy</span></button>
-        </div>
-<pre><code><span class="cmt">// the client starts a task; the runtime streams events back</span>
-<span class="pr">{</span> <span class="str">"method"</span><span class="pr">:</span> "agent/run", "params": { "prompt": "…", "chatMode": "agent" } <span class="pr">}</span>
-<span class="pr">{</span> <span class="str">"method"</span><span class="pr">:</span> "agent/event", "params": { "event": { "type": "toolStarted", "tool": "read_file" } } <span class="pr">}</span>
-<span class="pr">{</span> <span class="str">"method"</span><span class="pr">:</span> "agent/event", "params": { "event": { "type": "fileChanged", "path": "src/app.ts" } } <span class="pr">}</span>
-<span class="pr">{</span> <span class="str">"method"</span><span class="pr">:</span> "agent/event", "params": { "event": { "type": "done", "stopReason": "endTurn" } } <span class="pr">}</span>
 
-<span class="cmt">// 26 event types; a breaking change bumps PROTOCOL_VERSION in two files</span></code></pre>
+      <div class="mobile-band">
+        <ol class="steps">
+          <li>
+            <span class="step-num">01</span>
+            <div>
+              <h3>Pair once per machine</h3>
+              <p>Click <strong>Pair Mobile</strong> in VS Code and scan the QR code. Credentials live in SecretStorage, so every VS Code window you open connects automatically with no repeat logins.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">02</span>
+            <div>
+              <h3>Watch live across all sessions</h3>
+              <p>See every open workspace with live status (Running, Needs Approval, Idle), switch chat tabs, and follow streaming markdown replies and tool calls in real time.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">03</span>
+            <div>
+              <h3>Approve, steer, or stop anywhere</h3>
+              <p>Get instant alerts when an agent asks a question, needs tool approval, or finishes a run. Send follow-ups or stop runaway tasks across all windows in one tap.</p>
+            </div>
+          </li>
+        </ol>
+
+        <div class="relay-card">
+          <div class="relay-meta">
+            <strong>task-x Mobile (Android)</strong>
+            <span class="badge">Flutter + Rust Relay</span>
+          </div>
+          <ul>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Permanent device token stored in Android Keystore, revocable anytime from VS Code</span></li>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Works across all 3 engines (task-x, Claude Code, Antigravity)</span></li>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Optional Read-Only mode toggle in the VS Code status bar</span></li>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Direct APK download hosted on this server</span></li>
+          </ul>
+          <div class="relay-actions">
+            <a class="btn primary" href="downloads/task-x-mobile.apk" download>
+              <span class="codicon codicon-cloud-download" aria-hidden="true"></span>Download APK (arm64)
+            </a>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- Architecture: a two-way split. -->
   <section id="architecture">
     <div class="wrap">
       <div class="sec-head">
-        <h2>How it fits together</h2>
-        <p>Provider code stays in its own module; everything else sees only shared types, so a new provider touches two files.</p>
+        <h2>Clean split, versioned protocol</h2>
+        <p>The agent loop is a native Rust binary speaking JSON-RPC over stdio, separated cleanly from the VS Code UI, the Rust relay, and the Flutter app.</p>
       </div>
-      <div class="split">
-        <article class="card">
-          <h3><span class="codicon codicon-vm" aria-hidden="true"></span>runtime/</h3>
-          <p>The Rust runtime: index, providers, the tools, the sandbox, the edit log, and the agent loop. Tokio, JSON-RPC over stdio.</p>
-        </article>
-        <article class="card">
-          <h3><span class="codicon codicon-code" aria-hidden="true"></span>extension/</h3>
-          <p>The TypeScript extension: chat, approvals, the provider dialog, the compare panel, and the editor commands. Its RPC client never imports <code>vscode</code>, so plain Node tests it.</p>
-        </article>
+
+      <div class="arch-grid">
+        <div class="arch-cell">
+          <code>runtime/</code>
+          <span class="lang">Rust + Tokio</span>
+          <p>Tree-sitter index, 44 tools, OS sandbox, edit log, provider adapters, and agent loop.</p>
+        </div>
+        <div class="arch-cell">
+          <code>extension/</code>
+          <span class="lang">TypeScript</span>
+          <p>VS Code chat tabs, inline review, terminals, ports, diagrams, and the mobile remote bridge.</p>
+        </div>
+        <div class="arch-cell">
+          <code>relay/</code>
+          <span class="lang">Rust + Axum</span>
+          <p>WebSocket relay hub, SQLite device pairing, and static hosting for this page and APK.</p>
+        </div>
+        <div class="arch-cell">
+          <code>mobile/</code>
+          <span class="lang">Flutter</span>
+          <p>Mobile companion app with QR pairing, multi-window sessions, approvals, and alerts.</p>
+        </div>
+      </div>
+
+      <div class="term">
+        <div class="term-head">
+          <span style="font-size:13px;color:var(--fg-muted);font-family:var(--font-mono)">docs/protocol.md</span>
+          <button class="copy-btn" id="copyProto" type="button">
+            <span class="codicon codicon-copy" aria-hidden="true"></span><span id="copyProtoLbl">Copy</span>
+          </button>
+        </div>
+<pre><code><span class="cmt">// client starts a task; runtime streams typed JSON-RPC events back</span>
+{ "method": "agent/run",   "params": { "prompt": "Add rate limiting", "chatMode": "agent" } }
+{ "method": "agent/event", "params": { "event": { "type": "toolStarted", "tool": "read_file" } } }
+{ "method": "agent/event", "params": { "event": { "type": "fileChanged", "path": "src/server.rs" } } }
+{ "method": "agent/event", "params": { "event": { "type": "done", "stopReason": "endTurn" } } }</code></pre>
       </div>
     </div>
   </section>
 
-  <!-- Safety: rows, not cards, because the list is the content. -->
   <section id="safety">
     <div class="wrap">
       <div class="sec-head">
-        <h2>What it refuses to do</h2>
-        <p>Enforced in the runtime, not requested in a prompt. Repository text cannot change the policy.</p>
+        <h2>Boundaries enforced in code</h2>
+        <p>Safety rules run inside the Rust runtime rather than prompt instructions, so repository text cannot override them.</p>
       </div>
+
       <ul class="rows">
         <li>
           <span class="codicon codicon-lock" aria-hidden="true"></span>
           <h3>Workspace only</h3>
-          <p>File access stays inside the open folder. Traversal, symlink escapes, and <code>.git</code> internals are refused.</p>
+          <p>File operations stay inside the open workspace. Path traversal, symlink escapes, and <code class="inline-code">.git</code> internals are blocked.</p>
         </li>
         <li>
           <span class="codicon codicon-shield" aria-hidden="true"></span>
-          <h3>Every command is sandboxed</h3>
-          <p><code>sandbox-exec</code> on macOS, <code>bwrap</code> on Linux. Commands write only to the workspace, temp folders, and build caches.</p>
+          <h3>Sandboxed commands</h3>
+          <p>Runs under <code class="inline-code">sandbox-exec</code> on macOS and <code class="inline-code">bwrap</code> on Linux so writes stay confined to the workspace and build caches.</p>
         </li>
         <li>
           <span class="codicon codicon-discard" aria-hidden="true"></span>
-          <h3>Atomic, then undoable</h3>
-          <p>Edits write atomically with rollback. A per-workspace log records every change, so review and undo work after a restart.</p>
+          <h3>Atomic, undoable edits</h3>
+          <p>Every edit writes atomically with rollback and logs to disk, keeping undo reliable across restarts without overwriting your own edits.</p>
         </li>
         <li>
           <span class="codicon codicon-key" aria-hidden="true"></span>
-          <h3>You choose the edit mode</h3>
-          <p><strong>Auto</strong> runs everything, <strong>Safe</strong> asks before anything that can write or delete beyond the project, and <strong>Ask</strong> asks before every edit and command. <code>task-x.agent.denyTools</code> always refuses.</p>
+          <h3>Explicit edit modes</h3>
+          <p>Choose <strong>Auto</strong>, <strong>Safe</strong>, or <strong>Ask</strong>. Deny rules in <code class="inline-code">task-x.agent.denyTools</code> always win.</p>
         </li>
         <li>
           <span class="codicon codicon-globe" aria-hidden="true"></span>
-          <h3>Web pages are untrusted</h3>
-          <p><code>web_fetch</code> reads public sites only, refuses loopback, private, and cloud-metadata addresses, and checks every redirect.</p>
+          <h3>SSRF-safe web fetch</h3>
+          <p><code class="inline-code">web_fetch</code> allows public hosts only, refusing loopback, private networks, and cloud metadata endpoints across redirects.</p>
         </li>
       </ul>
     </div>
   </section>
 
-  <!-- Docs. -->
   <section id="docs">
     <div class="wrap">
       <div class="sec-head">
         <h2>Documentation</h2>
-        <p>Design notes for the parts worth reading before you trust them.</p>
+        <p>Technical specifications for the runtime, providers, context engine, and security model.</p>
       </div>
-      <div class="docs">
-        <a class="doc" href="protocol.md"><b><span class="codicon codicon-bracket" aria-hidden="true"></span>Runtime protocol</b><span>Methods, events, and the version rule</span></a>
-        <a class="doc" href="providers.md"><b><span class="codicon codicon-plug" aria-hidden="true"></span>Providers</b><span>Adding one, routing, fallback</span></a>
-        <a class="doc" href="context.md"><b><span class="codicon codicon-map" aria-hidden="true"></span>Workspace context</b><span>Index, symbols, retrieval</span></a>
-        <a class="doc" href="security.md"><b><span class="codicon codicon-shield" aria-hidden="true"></span>Security</b><span>Policy, sandbox, secrets</span></a>
-        <a class="doc" href="extensibility.md"><b><span class="codicon codicon-mcp" aria-hidden="true"></span>Skills, hooks, MCP</b><span>Extend without rebuilding</span></a>
-        <a class="doc" href="https://github.com/its-ash/task-x/blob/main/ROADMAP.md"><b><span class="codicon codicon-checklist" aria-hidden="true"></span>Roadmap</b><span>Verified, and not verified yet</span></a>
+      <div class="docs-grid">
+        <a class="doc-link" href="protocol.md">
+          <strong><span class="codicon codicon-bracket" aria-hidden="true"></span>Runtime protocol</strong>
+          <span>JSON-RPC methods, events, and versioning</span>
+        </a>
+        <a class="doc-link" href="providers.md">
+          <strong><span class="codicon codicon-plug" aria-hidden="true"></span>Providers</strong>
+          <span>Adapters, model routing, and fallbacks</span>
+        </a>
+        <a class="doc-link" href="context.md">
+          <strong><span class="codicon codicon-map" aria-hidden="true"></span>Workspace context</strong>
+          <span>Indexing, Tree-sitter symbols, and retrieval</span>
+        </a>
+        <a class="doc-link" href="security.md">
+          <strong><span class="codicon codicon-shield" aria-hidden="true"></span>Security</strong>
+          <span>Policy engine, sandboxing, and secrets</span>
+        </a>
+        <a class="doc-link" href="extensibility.md">
+          <strong><span class="codicon codicon-mcp" aria-hidden="true"></span>Skills, hooks &amp; MCP</strong>
+          <span>Extend task-x without rebuilding</span>
+        </a>
+        <a class="doc-link" href="chrome-bridge.md">
+          <strong><span class="codicon codicon-browser" aria-hidden="true"></span>Chrome bridge</strong>
+          <span>Native messaging hub and CDP relay</span>
+        </a>
       </div>
-      <p class="note">
-        <strong>On the word done.</strong> An item is marked verified only after a test or a manual check proves it. Team mode against real models, and the extension inside a real VS Code window, have so far run against mock providers. The roadmap lists them as unverified rather than finished.
-      </p>
     </div>
   </section>
 </main>
@@ -511,10 +756,9 @@
     <span>task-x (MIT)</span>
     <a href="https://github.com/its-ash/task-x">GitHub</a>
     <a href="https://github.com/its-ash/task-x/releases/latest">Releases</a>
+    <a href="downloads/task-x-mobile.apk" download>Android APK</a>
     <div class="foot-right">
-      <span>Rust 1.85+</span>
-      <span>Node 22+</span>
-      <span>VS Code 1.100+</span>
+      <span>agent.itsash.in</span>
     </div>
   </div>
 </footer>
@@ -522,33 +766,39 @@
 <script>
   (function () {
     var root = document.documentElement;
-    document.getElementById('theme').addEventListener('click', function () {
-      var next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-      root.setAttribute('data-theme', next);
+    document.getElementById('themeBtn').addEventListener('click', function () {
+      var cur = root.dataset.theme || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      var next = cur === 'dark' ? 'light' : 'dark';
+      root.dataset.theme = next;
+      root.style.colorScheme = next;
       try { localStorage.setItem('taskx-theme', next); } catch (e) {}
     });
 
-    var reset;
-    function wireCopy(btn, label, text) {
+    function wireCopy(btnId, lblId, getText) {
+      var timer;
+      var btn = document.getElementById(btnId);
+      var lbl = document.getElementById(lblId);
       btn.addEventListener('click', function () {
-        var done = function (ok) {
-          label.textContent = ok ? 'Copied' : 'Copy failed';
-          clearTimeout(reset);
-          reset = setTimeout(function () { label.textContent = 'Copy'; }, 1600);
-        };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(typeof text === 'function' ? text() : text).then(function () { done(true); }, function () { done(false); });
-        } else { done(false); }
+        var text = typeof getText === 'function' ? getText() : getText;
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(text).then(function () {
+          lbl.textContent = 'Copied';
+          clearTimeout(timer);
+          timer = setTimeout(function () { lbl.textContent = 'Copy'; }, 1600);
+        });
       });
     }
-    var installs = {
+
+    var cmds = {
       tabMac: 'code --install-extension task-x.vsix',
       tabWin: 'git clone https://github.com/its-ash/task-x.git\ncd task-x\n.\\scripts\\install-windows.ps1',
+      tabMob: 'https://agent.itsash.in/downloads/task-x-mobile.apk',
     };
-    var osTab = /windows/i.test(navigator.userAgent) ? 'tabWin' : 'tabMac';
-    var tabs = document.querySelectorAll('.os-tab');
-    function showOs(id) {
-      osTab = id;
+    var activeTab = /windows/i.test(navigator.userAgent) ? 'tabWin' : 'tabMac';
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+
+    function selectTab(id) {
+      activeTab = id;
       tabs.forEach(function (t) {
         var on = t.id === id;
         t.setAttribute('aria-selected', String(on));
@@ -556,19 +806,21 @@
         document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
       });
     }
-    tabs.forEach(function (t) {
-      t.addEventListener('click', function () { showOs(t.id); });
+
+    tabs.forEach(function (t, i) {
+      t.addEventListener('click', function () { selectTab(t.id); });
       t.addEventListener('keydown', function (e) {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
         e.preventDefault();
-        var next = t.id === 'tabMac' ? 'tabWin' : 'tabMac';
-        showOs(next);
-        document.getElementById(next).focus();
+        var next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+        selectTab(next.id);
+        next.focus();
       });
     });
-    showOs(osTab);
-    wireCopy(document.getElementById('copy'), document.getElementById('copyLabel'), function () { return installs[osTab]; });
-    wireCopy(document.getElementById('protoCopy'), document.getElementById('protoLabel'), 'agent/run -> agent/event (toolStarted, fileChanged, done)');
+
+    selectTab(activeTab);
+    wireCopy('copyInstall', 'copyInstallLbl', function () { return cmds[activeTab]; });
+    wireCopy('copyProto', 'copyProtoLbl', 'agent/run -> agent/event (toolStarted, fileChanged, done)');
   })();
 </script>
 </body>
