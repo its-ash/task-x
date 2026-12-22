@@ -1,4 +1,3 @@
-node_modules/
-dist/
-data/
+/target/
+/data/
 .DS_Store

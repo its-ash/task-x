@@ -1,11 +1,11 @@
 .PHONY: run start test
 
 run:
-	npm run dev
+	cargo run
 
 start:
-	npm run build
+	cargo build --release
 	pm2 startOrReload ecosystem.config.cjs --env production && pm2 save
 
 test:
-	npm test
+	cargo test

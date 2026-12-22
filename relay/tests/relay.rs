@@ -1,0 +1,135 @@
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::path::Path;
+use task_x_relay::server::{AppState, router};
+use tokio::net::TcpListener;
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+async fn next_json<S>(stream: &mut S) -> Value
+where
+    S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    while let Some(Ok(msg)) = stream.next().await {
+        if let Message::Text(t) = msg {
+            return serde_json::from_str(&t).expect("valid json");
+        }
+    }
+    panic!("stream closed before json message");
+}
+
+#[tokio::test]
+async fn pairing_multi_window_subscribe_cmd_notify_and_revoke() {
+    let state = AppState::new(Path::new(":memory:")).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router(state)).await;
+    });
+
+    let base = format!("http://{addr}");
+    let ws_url = format!("ws://{addr}/ws");
+    let http = reqwest::Client::new();
+
+    // 1. Register machine & create pairing code
+    let machine: Value = http
+        .post(format!("{base}/api/machine/register"))
+        .json(&json!({ "name": "MacBook Pro" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let m_token = machine["token"].as_str().unwrap();
+
+    let pair: Value = http
+        .post(format!("{base}/api/pair/create"))
+        .bearer_auth(m_token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let code = pair["code"].as_str().unwrap();
+    assert_eq!(code.len(), 6);
+
+    // 2. Claim pairing code from mobile
+    let mobile: Value = http
+        .post(format!("{base}/api/pair/claim"))
+        .json(&json!({ "code": code, "deviceName": "Pixel 9" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let mob_token = mobile["token"].as_str().unwrap();
+    let mob_id = mobile["deviceId"].as_str().unwrap();
+    assert_eq!(mobile["groupId"], machine["groupId"]);
+
+    // Reusing code fails
+    let reuse = http
+        .post(format!("{base}/api/pair/claim"))
+        .json(&json!({ "code": code, "deviceName": "Other" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reuse.status(), 400);
+
+    // 3. Connect 2 VS Code windows
+    let (mut w1, _) = connect_async(&ws_url).await.unwrap();
+    let (mut w2, _) = connect_async(&ws_url).await.unwrap();
+    w1.send(Message::Text(json!({ "type": "hello", "role": "window", "token": m_token, "windowId": "win-1", "workspaceName": "agent" }).to_string().into())).await.unwrap();
+    w2.send(Message::Text(json!({ "type": "hello", "role": "window", "token": m_token, "windowId": "win-2", "workspaceName": "theme" }).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut w1).await["type"], "ready");
+    assert_eq!(next_json(&mut w2).await["type"], "ready");
+
+    // 4. Connect mobile -> sees both windows
+    let (mut mob, _) = connect_async(&ws_url).await.unwrap();
+    mob.send(Message::Text(json!({ "type": "hello", "role": "mobile", "token": mob_token }).to_string().into())).await.unwrap();
+    let ready = next_json(&mut mob).await;
+    assert_eq!(ready["type"], "ready");
+    assert_eq!(ready["sessions"].as_array().unwrap().len(), 2);
+
+    // 5. Subscribe to win-1 & receive snapshot
+    mob.send(Message::Text(json!({ "type": "subscribe", "windowId": "win-1" }).to_string().into())).await.unwrap();
+    let mut w1_msg = next_json(&mut w1).await;
+    if w1_msg["type"] == "mobilesOnline" {
+        w1_msg = next_json(&mut w1).await;
+    }
+    assert_eq!(w1_msg["type"], "subscribe");
+    let sub_mobile_id = w1_msg["mobileId"].as_str().unwrap();
+
+    w1.send(Message::Text(json!({ "type": "snapshot", "mobileId": sub_mobile_id, "tabId": "t1", "items": [{ "kind": "user", "text": "hi" }] }).to_string().into())).await.unwrap();
+    let snap = next_json(&mut mob).await;
+    assert_eq!(snap["type"], "snapshot");
+    assert_eq!(snap["windowId"], "win-1");
+
+    // 6. Command from mobile -> win-1
+    mob.send(Message::Text(json!({ "type": "cmd", "windowId": "win-1", "action": "send", "payload": { "text": "run tests" } }).to_string().into())).await.unwrap();
+    let cmd = next_json(&mut w1).await;
+    assert_eq!(cmd["type"], "cmd");
+    assert_eq!(cmd["action"], "send");
+
+    // 7. Notification win-1 -> mobile
+    w1.send(Message::Text(json!({ "type": "notify", "kind": "approval", "title": "Approve bash", "body": "cargo test" }).to_string().into())).await.unwrap();
+    let notif = next_json(&mut mob).await;
+    assert_eq!(notif["type"], "notify");
+
+    // 8. Revoke mobile device -> socket closes with 4003
+    let rev = http
+        .post(format!("{base}/api/devices/{mob_id}/revoke"))
+        .bearer_auth(m_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rev.status(), 200);
+    let close_msg = mob.next().await.unwrap().unwrap();
+    match close_msg {
+        Message::Close(Some(frame)) => assert_eq!(u16::from(frame.code), 4003),
+        other => panic!("expected close 4003, got {other:?}"),
+    }
+
+    server.abort();
+}

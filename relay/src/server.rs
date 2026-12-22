@@ -1,0 +1,291 @@
+use crate::db::{DeviceKind, DeviceRow, RelayDb, now_ms};
+use crate::hub::{Outbound, RelayHub};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path as AxumPath, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tower_http::cors::{Any, CorsLayer};
+
+const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CLAIM_PER_MIN: u32 = 12;
+
+struct RateEntry {
+    count: u32,
+    reset_at: i64,
+}
+
+pub struct AppState {
+    pub db: RelayDb,
+    pub hub: RelayHub,
+    claim_rates: Mutex<HashMap<String, RateEntry>>,
+}
+
+impl AppState {
+    pub fn new(db_path: &Path) -> rusqlite::Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            db: RelayDb::open(db_path)?,
+            hub: RelayHub::new(),
+            claim_rates: Mutex::new(HashMap::new()),
+        }))
+    }
+
+    fn check_rate(&self, ip: &str) -> bool {
+        let now = now_ms();
+        let mut map = self.claim_rates.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = map.entry(ip.to_owned()).or_insert(RateEntry { count: 0, reset_at: now + 60_000 });
+        if entry.reset_at < now {
+            entry.count = 0;
+            entry.reset_at = now + 60_000;
+        }
+        if entry.count >= MAX_CLAIM_PER_MIN {
+            return false;
+        }
+        entry.count += 1;
+        true
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .map(str::trim)
+}
+
+fn client_ip(headers: &HeaderMap) -> String {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unknown")
+        .to_owned()
+}
+
+pub fn router(state: Arc<AppState>) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
+    Router::new()
+        .route("/health", get(health))
+        .route("/api/machine/register", post(register_machine))
+        .route("/api/pair/create", post(create_pairing))
+        .route("/api/pair/claim", post(claim_pairing))
+        .route("/api/devices", get(list_devices))
+        .route("/api/devices/{id}/revoke", post(revoke_device))
+        .route("/api/push/register", post(register_push))
+        .route("/ws", get(ws_upgrade))
+        .layer(cors)
+        .with_state(state)
+}
+
+async fn health(State(st): State<Arc<AppState>>) -> Json<Value> {
+    let (groups, windows, mobiles) = st.hub.stats();
+    Json(json!({ "ok": true, "groups": groups, "windows": windows, "mobiles": mobiles, "ts": now_ms() }))
+}
+
+#[derive(Deserialize, Default)]
+struct RegisterBody {
+    #[serde(default)]
+    name: String,
+}
+
+async fn register_machine(
+    State(st): State<Arc<AppState>>,
+    body: Option<Json<RegisterBody>>,
+) -> impl IntoResponse {
+    let name = body.map(|b| b.0.name).unwrap_or_default();
+    match st.db.register_machine(&name) {
+        Ok(reg) => (StatusCode::CREATED, Json(json!(reg))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn create_pairing(State(st): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+    let Some(dev) = bearer(&headers).and_then(|t| st.db.auth_token(t)) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    };
+    match st.db.create_pairing(&dev.group_id, &dev.id) {
+        Ok(pair) => (StatusCode::CREATED, Json(json!(pair))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimBody {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    device_name: String,
+    #[serde(default)]
+    kind: String,
+}
+
+async fn claim_pairing(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<ClaimBody>,
+) -> impl IntoResponse {
+    if !st.check_rate(&client_ip(&headers)) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Too many pairing attempts. Wait a minute." }))).into_response();
+    }
+    let kind = if body.kind == "machine" { DeviceKind::Machine } else { DeviceKind::Mobile };
+    match st.db.claim_pairing(&body.code, &body.device_name, kind) {
+        Some(claimed) => (StatusCode::CREATED, Json(json!(claimed))).into_response(),
+        None => (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid or expired pairing code." }))).into_response(),
+    }
+}
+
+async fn list_devices(State(st): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
+    let Some(dev) = bearer(&headers).and_then(|t| st.db.auth_token(t)) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    };
+    let devices = st.db.list_devices(&dev.group_id);
+    Json(json!({ "selfId": dev.id, "groupId": dev.group_id, "devices": devices })).into_response()
+}
+
+async fn revoke_device(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(target_id): AxumPath<String>,
+) -> impl IntoResponse {
+    let Some(dev) = bearer(&headers).and_then(|t| st.db.auth_token(t)) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    };
+    if !st.db.revoke_device(&dev.group_id, &target_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "Device not found" }))).into_response();
+    }
+    st.hub.disconnect_device(&dev.group_id, &target_id);
+    Json(json!({ "ok": true, "revokedId": target_id })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushBody {
+    push_token: Option<String>,
+}
+
+async fn register_push(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<PushBody>,
+) -> impl IntoResponse {
+    let Some(dev) = bearer(&headers).and_then(|t| st.db.auth_token(t)) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    };
+    let tok = body.push_token.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    st.db.set_push_token(&dev.id, tok);
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn ws_upgrade(
+    ws: WebSocketUpgrade,
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let header_device = bearer(&headers).and_then(|t| st.db.auth_token(t));
+    ws.max_message_size(10 * 1024 * 1024)
+        .on_upgrade(move |socket| handle_socket(socket, st, header_device))
+}
+
+async fn handle_socket(socket: WebSocket, st: Arc<AppState>, header_device: Option<DeviceRow>) {
+    let (mut sink, mut stream) = socket.split();
+    let (tx, mut rx) = mpsc::channel::<Outbound>(256);
+
+    let writer = tokio::spawn(async move {
+        while let Some(out) = rx.recv().await {
+            let res = match out {
+                Outbound::Text(t) => sink.send(Message::Text(t.into())).await,
+                Outbound::Close(code, reason) => {
+                    let _ = sink
+                        .send(Message::Close(Some(CloseFrame { code, reason: reason.into() })))
+                        .await;
+                    break;
+                }
+            };
+            if res.is_err() {
+                break;
+            }
+        }
+    });
+
+    // Wait for hello frame within AUTH_TIMEOUT
+    let hello = match tokio::time::timeout(AUTH_TIMEOUT, next_json(&mut stream)).await {
+        Ok(Some(v)) if v["type"].as_str() == Some("hello") => v,
+        _ => {
+            let _ = tx.try_send(Outbound::Close(4001, "Auth timeout"));
+            drop(tx);
+            let _ = writer.await;
+            return;
+        }
+    };
+
+    let device = header_device.or_else(|| hello["token"].as_str().and_then(|t| st.db.auth_token(t)));
+    let Some(device) = device else {
+        let _ = tx.try_send(Outbound::Close(4003, "Invalid token"));
+        drop(tx);
+        let _ = writer.await;
+        return;
+    };
+
+    let group_id = device.group_id.clone();
+    match (hello["role"].as_str(), device.kind) {
+        (Some("window"), DeviceKind::Machine) => {
+            let wid: String = hello["windowId"].as_str().unwrap_or("").trim().chars().take(128).collect();
+            if wid.is_empty() {
+                let _ = tx.try_send(Outbound::Close(4002, "Missing windowId"));
+                drop(tx);
+                let _ = writer.await;
+                return;
+            }
+            let seq = st.hub.register_window(device, wid.clone(), &hello, tx);
+            while let Some(msg) = next_json(&mut stream).await {
+                st.hub.handle_window_message(&group_id, &wid, msg);
+            }
+            st.hub.unregister_window(&group_id, &wid, seq);
+        }
+        (Some("mobile"), DeviceKind::Mobile) => {
+            let mob_id = st.hub.register_mobile(device, tx);
+            while let Some(msg) = next_json(&mut stream).await {
+                st.hub.handle_mobile_message(&group_id, &mob_id, msg);
+            }
+            st.hub.unregister_mobile(&group_id, &mob_id);
+        }
+        _ => {
+            let _ = tx.try_send(Outbound::Close(4003, "Role mismatch"));
+        }
+    }
+    let _ = writer.await;
+}
+
+async fn next_json(stream: &mut futures_util::stream::SplitStream<WebSocket>) -> Option<Value> {
+    while let Some(Ok(msg)) = stream.next().await {
+        match msg {
+            Message::Text(t) => {
+                if let Ok(v) = serde_json::from_str::<Value>(&t)
+                    && v.is_object()
+                {
+                    return Some(v);
+                }
+            }
+            Message::Close(_) => return None,
+            _ => {}
+        }
+    }
+    None
+}
