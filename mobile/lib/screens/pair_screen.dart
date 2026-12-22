@@ -12,19 +12,17 @@ class PairScreen extends StatefulWidget {
 }
 
 class _PairScreenState extends State<PairScreen> {
-  final _urlCtrl = TextEditingController(text: kDefaultRelayUrl);
   final _codeCtrl = TextEditingController();
   bool _submitting = false;
   String? _error;
 
   @override
   void dispose() {
-    _urlCtrl.dispose();
     _codeCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _submit({String? url, String? code}) async {
+  Future<void> _submit({String? code}) async {
     if (_submitting) return;
     setState(() {
       _submitting = true;
@@ -32,7 +30,7 @@ class _PairScreenState extends State<PairScreen> {
     });
     try {
       await widget.controller.pair(
-        serverUrl: url ?? _urlCtrl.text,
+        serverUrl: kDefaultRelayUrl,
         code: code ?? _codeCtrl.text,
       );
     } catch (e) {
@@ -51,12 +49,10 @@ class _PairScreenState extends State<PairScreen> {
     if (result == null || !mounted) return;
     try {
       final parsed = jsonDecode(result) as Map<String, dynamic>;
-      final url = parsed['url']?.toString();
       final code = parsed['code']?.toString();
-      if (url != null && code != null) {
-        _urlCtrl.text = url;
+      if (code != null && code.isNotEmpty) {
         _codeCtrl.text = code;
-        await _submit(url: url, code: code);
+        await _submit(code: code);
         return;
       }
     } catch (_) {
@@ -93,7 +89,7 @@ class _PairScreenState extends State<PairScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'In VS Code, click "Pair Mobile" in the status bar (or run "task-x: Pair Mobile App"). Scan once — all open VS Code windows connect automatically.',
+                    'In VS Code, click "Pair Mobile" in the status bar. Scan once — all open VS Code windows connect automatically.',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
                   ),
@@ -129,15 +125,6 @@ class _PairScreenState extends State<PairScreen> {
                       counterText: '',
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _urlCtrl,
-                    keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      labelText: 'Relay Server URL',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     Text(_error!, style: TextStyle(color: cs.error), textAlign: TextAlign.center),
@@ -168,23 +155,79 @@ class _QrScannerPage extends StatefulWidget {
 }
 
 class _QrScannerPageState extends State<_QrScannerPage> {
+  final MobileScannerController _scanner = MobileScannerController(
+    detectionSpeed: DetectionSpeed.noDuplicates,
+    formats: const [BarcodeFormat.qrCode],
+  );
   bool _found = false;
 
   @override
+  void dispose() {
+    _scanner.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Scan VS Code QR')),
+      appBar: AppBar(
+        title: const Text('Scan VS Code QR'),
+        actions: [
+          IconButton(
+            tooltip: 'Toggle flashlight',
+            icon: const Icon(Icons.flash_on_rounded),
+            onPressed: () => _scanner.toggleTorch(),
+          ),
+        ],
+      ),
       body: MobileScanner(
+        controller: _scanner,
         onDetect: (capture) {
           if (_found) return;
           for (final b in capture.barcodes) {
             final v = b.rawValue;
             if (v != null && v.isNotEmpty) {
               _found = true;
+              _scanner.stop();
               Navigator.of(context).pop(v);
               return;
             }
           }
+        },
+        errorBuilder: (context, error) {
+          final msg = switch (error.errorCode) {
+            MobileScannerErrorCode.permissionDenied => 'Camera permission was denied. Enable camera access in Settings or enter the 6-character code manually.',
+            MobileScannerErrorCode.unsupported => 'Camera scanning is not supported on this device. Enter the 6-character code manually.',
+            _ => 'Could not start camera (${error.errorDetails?.message ?? error.errorCode.name}). Try again or enter the 6-character code.',
+          };
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.videocam_off_rounded, size: 48, color: cs.error),
+                  const SizedBox(height: 16),
+                  Text(msg, textAlign: TextAlign.center),
+                  const SizedBox(height: 20),
+                  Wrap(
+                    spacing: 12,
+                    children: [
+                      FilledButton(
+                        onPressed: () => _scanner.start(),
+                        child: const Text('Retry'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Enter Code'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
         },
       ),
     );
