@@ -1493,8 +1493,119 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.scheduleNight(0);
   }
 
+  private remoteSink?: (msg: Record<string, unknown>) => void;
+  private remoteNotify?: (n: { kind: 'approval' | 'question' | 'done' | 'error' | 'info'; title: string; body: string; tabId?: string }) => void;
+
+  setRemoteHooks(
+    onEvent: (msg: Record<string, unknown>) => void,
+    onNotify: (n: { kind: 'approval' | 'question' | 'done' | 'error' | 'info'; title: string; body: string; tabId?: string }) => void,
+  ): void {
+    this.remoteSink = onEvent;
+    this.remoteNotify = onNotify;
+  }
+
+  getRemoteSummary(): Record<string, unknown> {
+    const folders = vscode.workspace.workspaceFolders;
+    const workspaceName = folders?.length ? folders.map((f) => f.name).join(' + ') : 'VS Code';
+    const workspacePath = folders?.[0]?.uri.fsPath;
+    let pendingApprovals = 0;
+    let pendingQuestions = 0;
+    for (const r of this.runs.values()) {
+      pendingApprovals += r.approvals.size;
+      pendingQuestions += r.questions.size;
+    }
+    const tabs = this.tabs
+      .filter((t) => t.kind === 'chat')
+      .map((t) => {
+        const run = this.runs.get(t.id);
+        const status = run ? (run.approvals.size || run.questions.size ? 'attention' : run.sleepingUntil ? 'sleeping' : 'running') : 'idle';
+        return { id: t.id, title: tabTitle(t), status, active: t.id === this.activeTab };
+      });
+    return {
+      workspaceName,
+      workspacePath,
+      engine: this.tabEngine(),
+      model: this.tabModel() || 'default',
+      busy: this.runs.size > 0,
+      pendingApprovals,
+      pendingQuestions,
+      runningProcs: 0,
+      tabs,
+    };
+  }
+
+  getRemoteSnapshot(tabId?: string): Record<string, unknown> {
+    const target = (tabId ? this.tabs.find((t) => t.id === tabId && t.kind === 'chat') : undefined) ?? this.chat;
+    const run = this.runs.get(target.id);
+    const cards = run ? [...run.cards.values()] : [];
+    const items = target.items.slice(-120);
+    return {
+      tabId: target.id,
+      busy: Boolean(run),
+      engine: this.tabEngine(target),
+      model: this.tabModel(target) || 'default',
+      tabs: this.tabs
+        .filter((t) => t.kind === 'chat')
+        .map((t) => ({ id: t.id, title: tabTitle(t), status: this.runs.has(t.id) ? 'running' : 'idle', active: t.id === target.id })),
+      items,
+      pendingApprovals: cards.filter((c) => (c as { type?: string }).type === 'approval'),
+      pendingQuestions: cards.filter((c) => (c as { type?: string }).type === 'questions'),
+    };
+  }
+
+  async remoteCommand(action: string, payload: Record<string, unknown>): Promise<void> {
+    const tabId = typeof payload.tabId === 'string' && payload.tabId ? payload.tabId : undefined;
+    switch (action) {
+      case 'send': {
+        const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+        if (!text) return;
+        if (tabId && tabId !== this.activeTab) this.showTab(tabId);
+        const target = tabId ?? this.chat.id;
+        if (this.runs.has(target)) {
+          await this.steer(text);
+        } else {
+          await this.send(text);
+        }
+        break;
+      }
+      case 'steer': {
+        const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+        if (tabId && tabId !== this.activeTab) this.showTab(tabId);
+        if (text) await this.steer(text);
+        break;
+      }
+      case 'cancel':
+        this.cancel(tabId);
+        break;
+      case 'cancelAll':
+        this.cancelAll();
+        break;
+      case 'newTab':
+        await this.newChat();
+        break;
+      case 'switchTab':
+        if (tabId) this.showTab(tabId);
+        break;
+      case 'approve': {
+        const callId = typeof payload.callId === 'string' ? payload.callId : '';
+        const d = (['allow', 'allowSession', 'always', 'deny'] as const).find((x) => x === payload.decision) ?? 'deny';
+        const owner = [this.runs.get(tabId ?? this.activeTab), ...this.runs.values()].find((r) => r?.approvals.has(callId));
+        owner?.approvals.get(callId)?.(d);
+        owner?.approvals.delete(callId);
+        break;
+      }
+      case 'answer': {
+        const callId = typeof payload.callId === 'string' ? payload.callId : '';
+        const pending = callId ? this.pendingIn((r) => r.questions.get(callId)) : undefined;
+        pending?.done(sanitizeAnswers(pending.questions, payload.answers, payload.other));
+        break;
+      }
+    }
+  }
+
   private post(msg: object): void {
     void this.view?.webview.postMessage(msg);
+    this.remoteSink?.(msg as Record<string, unknown>);
   }
 
   private async persist(archive = true): Promise<void> {
@@ -3596,6 +3707,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    * (default) when the chat is not on screen or VS Code is not focused, "always", or "off".
    */
   private notify(kind: 'done' | 'stopped' | 'input', text: string, action: string, tabId?: string): void {
+    const remoteKind = kind === 'done' ? 'done' : kind === 'stopped' ? 'error' : action === 'Review' ? 'approval' : 'question';
+    this.remoteNotify?.({ kind: remoteKind, title: action === 'Review' ? 'Approval Needed' : action === 'Answer' ? 'Question from Agent' : kind === 'done' ? 'Task Completed' : 'Task Stopped', body: text, tabId });
     const when = vscode.workspace.getConfiguration(SECTION).get<string>('notifications', 'whenHidden');
     if (when === 'off') return;
     const show = () => {

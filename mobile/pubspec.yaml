@@ -1,0 +1,26 @@
+name: task_x_mobile
+description: "task-x mobile companion to monitor and control VS Code agent sessions."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_secure_storage: ^9.2.4
+  http: ^1.3.0
+  web_socket_channel: ^3.0.3
+  mobile_scanner: ^6.0.7
+  flutter_local_notifications: ^18.0.1
+  flutter_markdown: ^0.7.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

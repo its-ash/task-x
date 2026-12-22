@@ -24,6 +24,7 @@ import { registerEditorCommands } from './editorCommands.js';
 import { exportHtml, manageApprovals, showActiveAgents, showTimeline } from './sessionTools.js';
 import { PortsView } from './ports.js';
 import { TerminalsView } from './terminalsView.js';
+import { RemoteBridge } from './remoteBridge.js';
 import { SECTION, type ProviderRef, activeRef, deleteApiKey, hasApiKey, initChoice, isProviderRef, migrateSettings, modelFor, providerConfig, providerRefs, refLabel, refNeedsKey, sandboxOn, setProvider, settings, storeApiKey } from './config.js';
 import { ProviderDialog } from './providerDialog.js';
 import type { PluginInfo, TestReport } from './protocol.js';
@@ -212,6 +213,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const peekClient = () => (runtime?.running ? runtime.client : undefined);
   const originals = new OriginalContent();
   const chat = new ChatViewProvider(ctx, client, () => ProviderDialog.show(ctx, client), originals, (level, msg) => logs.add(level, 'agent', msg), peekClient);
+  const remote = new RemoteBridge(ctx, chat, (m) => out.info(m));
   chatRef = chat;
   if (runtime?.running) chat.wireClient(runtime.client);
   const bg = new BackgroundTasks(ctx.secrets, client, chat, (level, msg) => logs.add(level, 'agent', msg));
@@ -598,6 +600,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     bg,
     findings,
+    remote,
+    vscode.commands.registerCommand('task-x.remotePair', () => remote.showPairPanel()),
+    vscode.commands.registerCommand('task-x.remoteToggle', () => remote.toggleMode()),
     vscode.commands.registerCommand('task-x.runInBackground', () => bg.start()),
     vscode.commands.registerCommand('task-x.showTasks', () => bg.show()),
     portsView,

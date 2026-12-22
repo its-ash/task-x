@@ -608,6 +608,18 @@
         "title": "Auto-Generate Flow Diagram",
         "category": "task-x",
         "icon": "$(task-x)"
+      },
+      {
+        "command": "task-x.remotePair",
+        "title": "Pair Mobile App / Manage Remote Devices",
+        "category": "task-x",
+        "icon": "$(device-mobile)"
+      },
+      {
+        "command": "task-x.remoteToggle",
+        "title": "Toggle Mobile Remote Mode",
+        "category": "task-x",
+        "icon": "$(device-mobile)"
       }
     ],
     "menus": {
@@ -1487,6 +1499,21 @@
           ],
           "default": "whenHidden",
           "description": "Show a notification when a task finishes or when task-x needs your input (an approval, or a question in its answer). It uses the VS Code notification API."
+        },
+        "task-x.remote.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Connect this VS Code window to the task-x mobile relay server when paired."
+        },
+        "task-x.remote.readOnly": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow the mobile app to view sessions and output without sending commands or approvals."
+        },
+        "task-x.remote.serverUrl": {
+          "type": "string",
+          "default": "https://route.itsash.in/task-x-relay",
+          "description": "Base URL of the task-x relay server used by the mobile companion app."
         },
         "task-x.context.windowTokens": {
           "type": "number",
