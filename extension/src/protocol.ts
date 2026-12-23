@@ -422,6 +422,24 @@ export interface AgyRunParams {
   images?: ImageInput[];
 }
 
+/**
+ * `codex/run` params: one request through OpenAI's Codex CLI (`codex exec --json`).
+ * Returns an `AgentSummary` with `engine: 'codex'` and `sessionId` (Codex `thread_id`) for follow-up turns.
+ */
+export interface CodexRunParams {
+  prompt: string;
+  taskId: string;
+  /** Absolute path of the `codex` executable. */
+  cliPath: string;
+  model?: string;
+  sessionId?: string;
+  chatMode?: ChatMode;
+  sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access';
+  skipPermissions?: boolean;
+  effort?: Effort;
+  images?: ImageInput[];
+}
+
 /** CLI fallback for single-turn auxiliary calls (`prompt/refine`, `provider/complete`) when no API-key provider is configured. */
 export interface CliFallback {
   engine: 'claudeCode' | 'antigravity';
@@ -646,7 +664,7 @@ export type AgentEvent =
   | { type: 'compacted'; folded: number; pruned?: number; droppedRetrieval?: boolean; beforeTokens?: number; afterTokens?: number; windowTokens?: number }
   | { type: 'context'; usedTokens: number; windowTokens: number }
   | { type: 'hook'; event: string; command: string; blocked: boolean; message: string }
-  | { type: 'subagentStarted'; name: string; taskId: string; role: Role; agent?: string | null; objective: string; kind: ProviderKind | 'claudeCode' | 'antigravity'; model: string; dir: string | null; step: string | null }
+  | { type: 'subagentStarted'; name: string; taskId: string; role: Role; agent?: string | null; objective: string; kind: ProviderKind | 'claudeCode' | 'antigravity' | 'codex'; model: string; dir: string | null; step: string | null }
   | { type: 'subagentFinished'; name: string; taskId: string; role: Role; agent?: string | null; status: TaskStatus; error?: string | null; costUsd?: number; unpricedTokens?: number; tokens?: number; files?: string[]; added?: number; removed?: number; worktree?: string | null }
   | { type: 'planStarted'; callId: string; maxParallel: number; steps: { id: string; role: Role; agent?: string | null; objective: string; dependsOn: string[] }[] }
   | { type: 'stepSkipped'; step: string; reason: string }

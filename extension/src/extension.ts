@@ -554,7 +554,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, chat, { webviewOptions: { retainContextWhenHidden: true } }),
     new AgentsView(chat),
     (() => {
-      const limitsView = new LimitsView(chat.agy, chat.claudeUsage);
+      const limitsView = new LimitsView(chat.agy, chat.claudeUsage, chat.codexUsage);
       const reg = vscode.window.registerWebviewViewProvider(LimitsView.viewId, limitsView, { webviewOptions: { retainContextWhenHidden: true } });
       return vscode.Disposable.from(reg, limitsView);
     })(),
@@ -609,6 +609,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('task-x.showPorts', () => portsView.show()),
     vscode.commands.registerCommand('task-x.agyUsage', () => chat.agy.show()),
     vscode.commands.registerCommand('task-x.claudeUsage', () => chat.claudeUsage.show()),
+    vscode.commands.registerCommand('task-x.codexUsage', () => chat.codexUsage.show()),
     vscode.commands.registerCommand('task-x.bestOf', () => runBestOf(ctx, client, chat, bg)),
     vscode.commands.registerCommand('task-x.clearFindings', () => findings.clear()),
     indexItem,
@@ -638,7 +639,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       GraphPanel.show(ctx, client, sync, rel);
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('task-x.engine') || e.affectsConfiguration('task-x.claudeCode') || e.affectsConfiguration('task-x.agy') || e.affectsConfiguration('task-x.sandbox.enabled') || e.affectsConfiguration('task-x.agent.editMode')) chat.refreshStatus();
+      if (e.affectsConfiguration('task-x.engine') || e.affectsConfiguration('task-x.claudeCode') || e.affectsConfiguration('task-x.agy') || e.affectsConfiguration('task-x.codex') || e.affectsConfiguration('task-x.sandbox.enabled') || e.affectsConfiguration('task-x.agent.editMode')) chat.refreshStatus();
       if (e.affectsConfiguration(SECTION)) {
         if (e.affectsConfiguration(`${SECTION}.customProviders`) || providerRefs().some((k) => e.affectsConfiguration(`${SECTION}.${k}.baseUrl`))) chat.invalidateModels();
         refresh();

@@ -570,6 +570,12 @@
         "icon": "$(pulse)"
       },
       {
+        "command": "task-x.codexUsage",
+        "title": "Show Codex CLI Limits",
+        "category": "task-x",
+        "icon": "$(pulse)"
+      },
+      {
         "command": "task-x.limits.refresh",
         "title": "Refresh",
         "category": "task-x Limits",
@@ -1356,15 +1362,28 @@
           "enum": [
             "task-x",
             "claudeCode",
-            "antigravity"
+            "antigravity",
+            "codex"
           ],
           "enumDescriptions": [
             "task-x's built-in agent with the configured provider",
             "The Claude Code CLI (claude -p), using your Anthropic account (task-x: Sign In with Anthropic)",
-            "The Antigravity CLI (agy), using the Google account agy is signed in with"
+            "The Antigravity CLI (agy), using the Google account agy is signed in with",
+            "The OpenAI Codex CLI (codex exec --json), using your Codex CLI login/API key"
           ],
           "default": "task-x",
-          "description": "Which agent runs chat requests. You can also pick Claude Code CLI or Antigravity CLI in the chat's model menu."
+          "description": "Which agent runs chat requests. You can also pick Claude Code CLI, Antigravity CLI, or Codex CLI in the chat's model menu."
+        },
+        "task-x.codex.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to the codex (OpenAI Codex CLI) executable. Empty searches PATH and the usual install folders (~/.local/bin, /opt/homebrew/bin, /usr/local/bin)."
+        },
+        "task-x.codex.model": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Default Codex CLI model (e.g. `gpt-5.3-codex`, `o3`). Empty uses Codex CLI's configured default. The chat's model menu overrides it per tab."
         },
         "task-x.agy.path": {
           "type": "string",

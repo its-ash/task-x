@@ -10,6 +10,7 @@ import {
   type AgentEventParams,
   type AgentSummary,
   type AgyRunParams,
+  type CodexRunParams,
   type ApprovalDecision,
   type ApprovalRequest,
   type AskUserRequest,
@@ -40,6 +41,8 @@ import { type PluginEntry, catalog, managePlugin, newAgent, newCommand, newSkill
 import { CLAUDE_KIND, CLAUDE_LABEL, claudeAuth, claudeModel, claudePermissions, claudeSignIn, claudeSubagentModel, claudeSignOut, engine, findClaude } from './claudeCode.js';
 import { ClaudeUsage } from './claudeUsage.js';
 import { AGY_CONVERSATIONS_KEY, AGY_KIND, AGY_LABEL, AgyCli, agyModel, agyPermissions, findAgy } from './agyCli.js';
+import { CODEX_KIND, CODEX_LABEL, CODEX_MODEL_INFO, CODEX_SESSIONS_KEY, codexModel, codexPermissions, findCodex } from './codexCli.js';
+import { CodexUsage } from './codexUsage.js';
 import { CLAUDE_MODEL_INFO, type Listed, MODEL_LIST_TTL_MS, formatTokens, listModels, missingNote, withSaved } from './models.js';
 import { type JsonRpcClient, RpcError } from './rpc.js';
 import { diffStats, formatOutput } from './output.js';
@@ -368,7 +371,7 @@ interface ChatTab {
   /** Chrome mode: this chat's web work goes to the user's Chrome through the task-x extension. */
   chrome?: boolean;
   /** Per-tab engine/provider/model override so changing models in one tab never affects other tabs or windows. */
-  modelChoice?: { engine: 'anvil' | 'claudeCode' | 'antigravity'; provider?: ProviderRef; model: string };
+  modelChoice?: { engine: 'anvil' | 'claudeCode' | 'antigravity' | 'codex'; provider?: ProviderRef; model: string };
 }
 
 /** One chat tab's running task: each tab runs its own, at the same time as the others. */
@@ -692,12 +695,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.watchChrome();
     this.agy = new AgyCli(getClient);
     this.claudeUsage = new ClaudeUsage(ctx.globalState);
-    // New models or limits from agy / Claude redraw the model picker.
+    this.codexUsage = new CodexUsage(ctx.globalState);
+    // New models or limits from agy / Claude / Codex redraw the model picker.
     ctx.subscriptions.push(
       this.agy,
       this.agy.onDidChange(() => void this.postModels()),
       this.claudeUsage,
       this.claudeUsage.onDidChange(() => void this.postModels()),
+      this.codexUsage,
+      this.codexUsage.onDidChange(() => void this.postModels()),
     );
   }
 
@@ -705,6 +711,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   readonly agy: AgyCli;
   /** The Claude Code CLI engine's daily usage and rate-limit windows (status bar item, `task-x.claudeUsage`). */
   readonly claudeUsage: ClaudeUsage;
+  /** The Codex CLI engine's daily usage and rate-limit windows (`task-x.codexUsage`). */
+  readonly codexUsage: CodexUsage;
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
@@ -1069,7 +1077,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.post({ type: 'copySelection' });
   }
 
-  private tabEngine(tab: ChatTab = this.chat): 'anvil' | 'claudeCode' | 'antigravity' {
+  private tabEngine(tab: ChatTab = this.chat): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' {
     return tab.modelChoice?.engine ?? engine();
   }
 
@@ -1080,10 +1088,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private tabModel(tab: ChatTab = this.chat): string {
     const eng = this.tabEngine(tab);
     if (tab.modelChoice) return tab.modelChoice.model;
-    return eng === 'claudeCode' ? claudeModel() : eng === AGY_KIND ? agyModel() : modelFor(this.tabProviderRef(tab));
+    return eng === 'claudeCode' ? claudeModel() : eng === AGY_KIND ? agyModel() : eng === CODEX_KIND ? codexModel() : modelFor(this.tabProviderRef(tab));
   }
 
-  get activeEngine(): 'anvil' | 'claudeCode' | 'antigravity' {
+  get activeEngine(): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' {
     return this.tabEngine(this.reviewTab() ?? this.chat);
   }
 
@@ -1132,11 +1140,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const eng = this.tabEngine(tab);
     const claude = eng === 'claudeCode';
     const agy = eng === AGY_KIND;
+    const codex = eng === CODEX_KIND;
     const root = WorkspaceSync.root();
     const workspaceName = root ? path.basename(root) : '';
     if (this.view) this.view.description = workspaceName || undefined;
     const sharedTabs = this.sharedChromeTabs();
-    this.post({ type: 'status', workspaceName, provider: claude ? CLAUDE_LABEL : agy ? AGY_LABEL : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null });
+    this.post({ type: 'status', workspaceName, provider: claude ? CLAUDE_LABEL : agy ? AGY_LABEL : codex ? CODEX_LABEL : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null });
     void this.postModels();
   }
 
@@ -1552,6 +1561,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       usageLimits: {
         agy: this.agy.limitSummary ?? null,
         claude: this.claudeUsage.limitSummary ?? null,
+        codex: this.codexUsage.limitSummary ?? null,
       },
       tabs: this.tabs
         .filter((t) => t.kind === 'chat')
@@ -1622,6 +1632,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           await this.saveTabs();
         } else if (kind === AGY_KIND) {
           tab.modelChoice = { engine: 'antigravity', model };
+          await this.saveTabs();
+        } else if (kind === CODEX_KIND) {
+          tab.modelChoice = { engine: 'codex', model };
           await this.saveTabs();
         } else if (isProviderRef(kind)) {
           tab.modelChoice = { engine: 'anvil', provider: kind, model };
@@ -2011,6 +2024,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       // Structured 5h usage bar (with weekly bar on hover) for the model picker.
       groups.push({ kind: AGY_KIND, brand: AGY_KIND, label: AGY_LABEL, local: false, models: withSaved(agyModels, agyModel()).map(row), loading: false, note: this.agy.note, limit: this.agy.limitSummary });
     }
+    if (findCodex()) {
+      groups.push({ kind: CODEX_KIND, brand: 'openai', label: CODEX_LABEL, local: false, models: withSaved(CODEX_MODEL_INFO, codexModel()).map(row), loading: false, note: this.codexUsage.note, limit: this.codexUsage.limitSummary });
+    }
     // `brand` is the provider kind behind a ref (a custom endpoint is openaiCompatible), for the chip colour.
     const tab = this.reviewTab() ?? this.chat;
     const eng = this.tabEngine(tab);
@@ -2020,7 +2036,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       ? { kind: CLAUDE_KIND, brand: CLAUDE_KIND, model: chosenModel || 'default' }
       : eng === AGY_KIND
         ? { kind: AGY_KIND, brand: AGY_KIND, model: chosenModel || 'default' }
-        : { kind: tabRef, brand: refKind(tabRef), local: refKind(tabRef) === 'ollama', model: chosenModel, window: this.windowFor(tabRef, chosenModel) };
+        : eng === CODEX_KIND
+          ? { kind: CODEX_KIND, brand: 'openai', model: chosenModel || 'default' }
+          : { kind: tabRef, brand: refKind(tabRef), local: refKind(tabRef) === 'ollama', model: chosenModel, window: this.windowFor(tabRef, chosenModel) };
     this.post({ type: 'models', active: current, groups });
   }
 
@@ -2063,6 +2081,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       void this.agy.refreshUsage(force);
     }
     if (findClaude()) void this.claudeUsage.refreshUsage(force);
+    if (findCodex()) void this.codexUsage.refreshUsage(force);
     const stale = (ref: string) => force || Date.now() - (this.listed.get(ref)?.at ?? 0) > MODEL_LIST_TTL_MS;
     const refs = (await this.pickerRefs()).filter((ref) => !this.listing.has(ref) && stale(ref));
     if (!refs.length) return;
@@ -2258,6 +2277,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           await this.saveTabs();
         } else if (m.kind === AGY_KIND) {
           tab.modelChoice = { engine: 'antigravity', model: chosen };
+          await this.saveTabs();
+        } else if (m.kind === CODEX_KIND) {
+          tab.modelChoice = { engine: 'codex', model: chosen };
           await this.saveTabs();
         } else if (isProviderRef(m.kind)) {
           tab.modelChoice = { engine: 'anvil', provider: m.kind, model: chosen };
@@ -3584,6 +3606,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     // `/usage` (or `/limits`) with the Antigravity or Claude Code engine: show limits and daily usage.
     if (!images.length && tabEng === AGY_KIND && /^\/(usage|limits)\s*$/i.test(text)) return void this.agy.show();
     if (!images.length && tabEng === CLAUDE_KIND && /^\/(usage|limits)\s*$/i.test(text)) return void this.claudeUsage.show();
+    if (!images.length && tabEng === CODEX_KIND && /^\/(usage|limits)\s*$/i.test(text)) return void this.codexUsage.show();
     this.startingTabs.add(tab);
     let run: Run;
     const abort = new AbortController();
@@ -3635,6 +3658,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     await this.getClient().then((c) => this.wire(c), () => undefined);
     const claudeRun = tabEng === 'claudeCode' && !worker;
     const agyRun = tabEng === AGY_KIND && !worker;
+    const codexRun = tabEng === CODEX_KIND && !worker;
     const pickedAgent = !text.trimStart().startsWith('@') ? windowChoice().agent : undefined;
     let agentCompleted = false;
     const cleanupRun = async () => {
@@ -3666,16 +3690,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     // the tab marked as running and every later message waiting behind it.
     let full = text;
     try {
-      full = await withHashContext(withDocs(withChatMode(withAgent(text, claudeRun || agyRun))));
+      full = await withHashContext(withDocs(withChatMode(withAgent(text, claudeRun || agyRun || codexRun))));
     } catch (e) {
       this.log('warn', `context for the request failed, sending it without: ${describeError(e)}`);
     }
-    if (claudeRun || agyRun) {
+    if (claudeRun || agyRun || codexRun) {
       try {
         const task = this.night ? await this.nightTask(full, retry, abort.signal) : full;
         const summary = agyRun
           ? await this.sendAgy(text, mode, abort.signal, (o) => (off = o), task, images)
-          : await this.sendClaude(text, mode, abort.signal, (o) => (off = o), task, images);
+          : codexRun
+            ? await this.sendCodex(text, mode, abort.signal, (o) => (off = o), task, images)
+            : await this.sendClaude(text, mode, abort.signal, (o) => (off = o), task, images);
         if (!run.cleared && summary.status === 'completed') agentCompleted = true;
       } catch (e) {
         if (!run.cleared) this.add({ kind: 'error', text: describeError(e), retryText: e instanceof RpcError && e.cancelled ? undefined : text });
@@ -3756,6 +3782,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (taskId in agy) {
       delete agy[taskId];
       await this.ctx.workspaceState.update(AGY_CONVERSATIONS_KEY, agy);
+    }
+    const codex = { ...this.ctx.workspaceState.get<Record<string, string>>(CODEX_SESSIONS_KEY, {}) };
+    if (taskId in codex) {
+      delete codex[taskId];
+      await this.ctx.workspaceState.update(CODEX_SESSIONS_KEY, codex);
     }
   }
 
@@ -4420,6 +4451,60 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       // Every run spends quota: show what is left.
       void this.agy.refreshUsage(true);
     }
+  }
+
+  /** Runs the request through OpenAI's Codex CLI (`codex exec --json`); follow-ups resume the same thread. */
+  private async sendCodex(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<AgentSummary> {
+    const cliPath = findCodex();
+    if (!cliPath) throw new Error('Codex CLI (codex) not found. Install @openai/codex or set task-x.codex.path.');
+    const client = await this.getClient();
+    this.wire(client);
+    this.taskId ??= `c${Date.now()}${randomBytes(3).toString('hex')}`;
+    const taskId = this.taskId;
+    const sessions = this.ctx.workspaceState.get<Record<string, string>>(CODEX_SESSIONS_KEY, {});
+    const sessionId = sessions[taskId];
+    const ed = this.editorContext();
+    let prompt = (sessionId ? '' : this.priorHistoryBlock()) + task;
+    if (ed.selection) prompt += `\n\nSelected code in ${ed.selection.path} (lines ${ed.selection.startLine}-${ed.selection.endLine}):\n\`\`\`\n${ed.selection.text}\n\`\`\``;
+    else if (ed.activeFile) prompt += `\n\n(Active file: ${ed.activeFile})`;
+    prompt = await this.withSkills(client, prompt, [ed.selection?.path, ed.activeFile].filter((p): p is string => !!p));
+    const state: { assistant?: Extract<Item, { kind: 'assistant' }> } = {};
+    setOff(
+      client.onNotification(
+        'agent/event',
+        AsyncResource.bind((p: unknown) => {
+          const { taskId: id, event } = p as AgentEventParams;
+          if (id === taskId) this.onEvent(event, state);
+        }),
+      ),
+    );
+    const model = this.tabModel();
+    const params: CodexRunParams = {
+      prompt,
+      taskId,
+      cliPath,
+      chatMode: mode,
+      model: model === 'default' ? undefined : model,
+      sessionId,
+      effort: effort(),
+      images,
+      ...codexPermissions(mode),
+    };
+    const summary = await client.request<AgentSummary & { sessionId?: string }>('codex/run', params, { signal });
+    if (summary.sessionId) {
+      await this.ctx.workspaceState.update(CODEX_SESSIONS_KEY, {
+        ...this.ctx.workspaceState.get<Record<string, string>>(CODEX_SESSIONS_KEY, {}),
+        [taskId]: summary.sessionId,
+      });
+    }
+    this.codexUsage.recordRun(summary);
+    void this.codexUsage.refreshUsage(true);
+    this.add({ kind: 'summary', ...summaryText(summary) });
+    this.noteOperations(summary);
+    await this.commitTask(summary, text);
+    this.finished(summary, text);
+    void this.refreshChanges();
+    return summary;
   }
 
   private html(webview: vscode.Webview, media: vscode.Uri): string {

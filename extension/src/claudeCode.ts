@@ -33,10 +33,10 @@ export function findClaude(): string | undefined {
   return undefined;
 }
 
-/** The chat engine: task-x itself, the Claude Code CLI, or the Antigravity CLI (agyCli.ts). */
-export const engine = (): 'anvil' | 'claudeCode' | 'antigravity' => {
+/** The chat engine: task-x itself, Claude Code CLI, Antigravity CLI, or OpenAI Codex CLI. */
+export const engine = (): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' => {
   const e = chosenEngine() ?? vscode.workspace.getConfiguration(SECTION).get<string>('engine');
-  return e === CLAUDE_KIND ? 'claudeCode' : e === 'antigravity' ? 'antigravity' : 'anvil';
+  return e === CLAUDE_KIND ? 'claudeCode' : e === 'antigravity' ? 'antigravity' : e === 'codex' ? 'codex' : 'anvil';
 };
 
 export const claudeModel = () => (chosenClaudeModel() ?? vscode.workspace.getConfiguration(SECTION).get<string>('claudeCode.model', '')).trim() || 'default';

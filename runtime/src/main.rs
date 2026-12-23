@@ -4,6 +4,7 @@ mod chrome;
 mod claude_cli;
 mod cli;
 mod cli_common;
+mod codex_cli;
 mod context;
 mod docs;
 mod errors;
