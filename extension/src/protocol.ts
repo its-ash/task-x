@@ -440,6 +440,25 @@ export interface CodexRunParams {
   images?: ImageInput[];
 }
 
+/**
+ * `grok/run` params: one request through the Grok CLI (`grok --output-format stream-json`).
+ * Returns an `AgentSummary` with `engine: 'grok'` and `sessionId` (Grok session UUID) for follow-up turns.
+ */
+export interface GrokRunParams {
+  prompt: string;
+  taskId: string;
+  /** Absolute path of the `grok` executable. */
+  cliPath: string;
+  model?: string;
+  sessionId?: string;
+  chatMode?: ChatMode;
+  permissionMode?: 'default' | 'acceptEdits' | 'auto' | 'dontAsk' | 'bypassPermissions' | 'plan';
+  alwaysApprove?: boolean;
+  sandbox?: boolean;
+  effort?: Effort;
+  images?: ImageInput[];
+}
+
 /** CLI fallback for single-turn auxiliary calls (`prompt/refine`, `provider/complete`) when no API-key provider is configured. */
 export interface CliFallback {
   engine: 'claudeCode' | 'antigravity';
@@ -664,7 +683,7 @@ export type AgentEvent =
   | { type: 'compacted'; folded: number; pruned?: number; droppedRetrieval?: boolean; beforeTokens?: number; afterTokens?: number; windowTokens?: number }
   | { type: 'context'; usedTokens: number; windowTokens: number }
   | { type: 'hook'; event: string; command: string; blocked: boolean; message: string }
-  | { type: 'subagentStarted'; name: string; taskId: string; role: Role; agent?: string | null; objective: string; kind: ProviderKind | 'claudeCode' | 'antigravity' | 'codex'; model: string; dir: string | null; step: string | null }
+  | { type: 'subagentStarted'; name: string; taskId: string; role: Role; agent?: string | null; objective: string; kind: ProviderKind | 'claudeCode' | 'antigravity' | 'codex' | 'grok'; model: string; dir: string | null; step: string | null }
   | { type: 'subagentFinished'; name: string; taskId: string; role: Role; agent?: string | null; status: TaskStatus; error?: string | null; costUsd?: number; unpricedTokens?: number; tokens?: number; files?: string[]; added?: number; removed?: number; worktree?: string | null }
   | { type: 'planStarted'; callId: string; maxParallel: number; steps: { id: string; role: Role; agent?: string | null; objective: string; dependsOn: string[] }[] }
   | { type: 'stepSkipped'; step: string; reason: string }

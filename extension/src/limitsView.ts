@@ -1,31 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
-import { type AgyCli, findAgy } from './agyCli.js';
-import { formatCredits, resetAt, resetIn } from './agyUsageFormat.js';
-import { findClaude } from './claudeCode.js';
-import type { ClaudeUsage } from './claudeUsage.js';
-import { findCodex } from './codexCli.js';
-import type { CodexUsage } from './codexUsage.js';
-
-interface LimitRow {
-  label: string;
-  usedPct: number;
-  remainingPct: number;
-  resetAt?: string;
-  resetIn?: string;
-}
-
-interface LimitGroup {
-  title: string;
-  subtitle?: string;
-  rows: LimitRow[];
-  extra?: string;
-  empty?: string;
-}
+import type { CliEngineRegistry, CliLimitGroup } from './cliEngines.js';
 
 interface LimitsPayload {
   loading: boolean;
-  groups: LimitGroup[];
+  groups: CliLimitGroup[];
 }
 
 export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -34,15 +13,9 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
   private loading = false;
   private readonly subs: vscode.Disposable[] = [];
 
-  constructor(
-    private readonly agy: AgyCli,
-    private readonly claude: ClaudeUsage,
-    private readonly codex: CodexUsage,
-  ) {
+  constructor(private readonly cliEngines: CliEngineRegistry) {
     this.subs.push(
-      agy.onDidChange(() => this.post()),
-      claude.onDidChange(() => this.post()),
-      codex.onDidChange(() => this.post()),
+      cliEngines.onDidChange(() => this.post()),
       vscode.commands.registerCommand('task-x.limits.refresh', () => void this.refresh()),
     );
   }
@@ -65,11 +38,7 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
     this.loading = true;
     this.post();
     try {
-      await Promise.allSettled([
-        findAgy() ? this.agy.refreshUsage(force) : Promise.resolve(),
-        findClaude() ? this.claude.refreshUsage(force) : Promise.resolve(),
-        findCodex() ? this.codex.refreshUsage(force) : Promise.resolve(),
-      ]);
+      await Promise.allSettled(this.cliEngines.available().map((e) => e.refreshUsage(force)));
     } finally {
       this.loading = false;
       this.post();
@@ -77,86 +46,11 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
   }
 
   private snapshot(): LimitsPayload {
-    const groups: LimitGroup[] = [];
     const now = Date.now();
-
-    if (findAgy()) {
-      const u = this.agy.usage;
-      if (u && u.groups.length) {
-        for (const g of u.groups) {
-          const buckets = [...g.buckets].sort((a, b) => (a.window === '5h' ? -1 : b.window === '5h' ? 1 : 0));
-          const rows: LimitRow[] = buckets.map((b) => {
-            const rem = Math.max(0, Math.min(1, Number.isFinite(b.remainingFraction) ? b.remainingFraction : 0));
-            const remainingPct = Math.round(rem * 100);
-            const is5h = b.window === '5h';
-            const rIn = resetIn(b.resetTime, now);
-            const rAt = is5h ? resetAt(b.resetTime, now) : '';
-            return {
-              label: is5h ? '5-hour limit' : b.window === 'weekly' ? '7-day weekly limit' : b.name || b.window,
-              usedPct: 100 - remainingPct,
-              remainingPct,
-              ...(rAt ? { resetAt: rAt } : {}),
-              ...(rIn ? { resetIn: rIn } : {}),
-            };
-          });
-          groups.push({ title: g.name, subtitle: 'Antigravity / Gemini CLI', rows });
-        }
-        if (u.credits && groups.length) {
-          groups[groups.length - 1].extra = `AI credits: ${formatCredits(u.credits.remaining)}`;
-        }
-      } else {
-        groups.push({
-          title: 'Gemini / Antigravity CLI',
-          rows: [],
-          empty: this.agy.usageError ? `Unavailable: ${this.agy.usageError}` : 'Loading limits…',
-        });
-      }
+    const groups: CliLimitGroup[] = [];
+    for (const engine of this.cliEngines.available()) {
+      groups.push(...engine.limitGroups(now));
     }
-
-    if (findClaude()) {
-      const items = this.claude.allLimits();
-      const rows: LimitRow[] = items.map((l) => ({
-        label: l.label,
-        usedPct: l.usedPct,
-        remainingPct: l.remainingPct,
-        ...(l.resetAt ? { resetAt: l.resetAt } : {}),
-        ...(l.reset ? { resetIn: l.reset } : {}),
-      }));
-      groups.push({
-        title: 'Claude Code CLI',
-        rows,
-        extra: this.claude.dailySummary(),
-        empty: rows.length ? undefined : 'Loading limits…',
-      });
-    }
-
-    if (findCodex()) {
-      const codexGroups = this.codex.groups(now);
-      if (codexGroups.length) {
-        for (const g of codexGroups) {
-          groups.push({
-            title: g.title,
-            ...(g.subtitle ? { subtitle: g.subtitle } : {}),
-            rows: g.rows.map((r) => ({
-              label: r.label,
-              usedPct: r.usedPct,
-              remainingPct: r.remainingPct,
-              ...(r.resetAt ? { resetAt: r.resetAt } : {}),
-              ...(r.reset ? { resetIn: r.reset } : {}),
-            })),
-            ...(g.extra ? { extra: g.extra } : {}),
-          });
-        }
-      } else {
-        groups.push({
-          title: 'Codex CLI',
-          rows: [],
-          extra: this.codex.dailySummary(),
-          empty: this.codex.usageError ? `Unavailable: ${this.codex.usageError}` : 'Loading limits…',
-        });
-      }
-    }
-
     return { loading: this.loading, groups };
   }
 
@@ -220,7 +114,7 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
     btn.textContent = data.loading ? 'Refreshing…' : 'Refresh';
     root.replaceChildren();
     if (!data.groups || !data.groups.length) {
-      root.append(el('div', 'empty', 'No supported CLI (Gemini / Claude / Codex) detected.'));
+      root.append(el('div', 'empty', 'No enabled CLI (Gemini / Claude / Codex / Grok) detected.'));
       return;
     }
     for (const g of data.groups) {

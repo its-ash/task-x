@@ -2,16 +2,12 @@
 //! JSONL event stream onto the same `agent/event` stream as the built-in agent, Claude Code, and
 //! Antigravity engines. File edits are recorded in the edit log so they can be reviewed or undone.
 
-use crate::agent::store;
-use crate::cli_common::{ChangeTracker, Host, ProcTracker, clip, record_changes, save_turn, snap, snapshot};
+use crate::cli_common::{DriverOutcome, Host, StreamingCliDriver, StreamingCliSpec, clip, run_streaming_cli};
 use crate::provider::{ContentPart, Message, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::Stdio;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 /// The record's `providerKind` and the summary's `engine`.
@@ -416,158 +412,56 @@ impl Mapper {
     }
 }
 
+impl StreamingCliDriver for Mapper {
+    fn feed(&mut self, v: &Value) -> Vec<Value> {
+        Mapper::feed(self, v)
+    }
+
+    fn finish(self) -> DriverOutcome {
+        DriverOutcome {
+            text: self.text,
+            session_id: self.session_id,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cache_read_tokens: self.cached_tokens,
+            cache_write_tokens: 0,
+            cost_usd: None,
+            iterations: self.iterations,
+            tool_calls: self.tool_calls,
+            error: self.error,
+            transcript: self.transcript,
+        }
+    }
+}
+
 pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Value, String> {
     if p.prompt.trim().is_empty() && p.images.is_empty() {
         return Err("prompt is empty".into());
     }
-    if !p.cli_path.is_absolute() || !p.cli_path.is_file() {
-        return Err(format!("Codex CLI not found at {}", p.cli_path.display()));
-    }
-    let root = {
-        let g = host.workspace.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        g.as_ref().map(|w| w.index.root().to_path_buf()).ok_or_else(|| "no workspace open".to_owned())?
-    };
-
-    let started_ms = store::now_ms();
-    let before = snapshot(&host.workspace);
-    let start_op = host.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).operations.len();
-    snap(&root, &p.task_id, format!("Before: {}", clip(&p.prompt, 120)), &host).await;
-
-    let saved_images = save_images(&p.images);
-    let img_paths: Vec<PathBuf> = saved_images.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
+    let _saved_images = save_images(&p.images);
+    let img_paths: Vec<PathBuf> = _saved_images.as_ref().map(|(_, v)| v.clone()).unwrap_or_default();
     let cli_args = args(&p, &img_paths);
 
     let mut prefix = crate::cli_common::instruction_note(&host, &["AGENTS.md"]);
     prefix.push_str(&crate::cli_common::repo_context(&host, &p.prompt, p.session_id.is_some(), 2_500));
     let full_prompt = format!("{prefix}{}", p.prompt);
 
-    let mut cmd = Command::new(&p.cli_path);
-    cmd.args(&cli_args)
-        .current_dir(&root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    cmd.process_group(0);
-
-    let mut child = cmd.spawn().map_err(|e| format!("could not start Codex CLI: {e}"))?;
-    let _tree_guard = crate::tools::exec::ProcessTreeGuard(child.id());
-
-    let mut proc_tracker = ProcTracker::new(&p.task_id, &root);
-    proc_tracker.set_root(child.id());
-    let mut change_tracker = ChangeTracker::with_start_op(&p.task_id, &root, start_op);
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let prompt_bytes = full_prompt.into_bytes();
-        tokio::spawn(async move {
-            let _ = stdin.write_all(&prompt_bytes).await;
-            let _ = stdin.shutdown().await;
-        });
-    }
-
-    let stderr = child.stderr.take();
-    let stderr_task = tokio::spawn(async move {
-        let mut s = String::new();
-        if let Some(e) = stderr {
-            let mut lines = BufReader::new(e).lines();
-            while let Ok(Some(l)) = lines.next_line().await {
-                if s.len() < 8_000 {
-                    s.push_str(&l);
-                    s.push('\n');
-                }
-            }
-        }
-        s
-    });
-
-    let mut lines = BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
-    let mut mapper = Mapper {
-        session_id: p.session_id.clone(),
+    let spec = StreamingCliSpec {
+        kind: KIND,
+        label: "Codex CLI",
+        tool_source: "codex_cli",
+        task_id: p.task_id,
+        prompt: p.prompt,
+        chat_mode: p.chat_mode,
+        cli_path: p.cli_path,
+        args: cli_args,
+        stdin_bytes: Some(full_prompt.into_bytes()),
+    };
+    let mut driver = Some(Mapper {
+        session_id: p.session_id,
         ..Default::default()
-    };
-    let mut cancelled = false;
-
-    loop {
-        tokio::select! {
-            () = cancel.cancelled() => {
-                cancelled = true;
-                if let Some(pid) = child.id() {
-                    crate::tools::exec::kill_pid_tree(pid);
-                }
-                let _ = child.kill().await;
-                break;
-            }
-            line = lines.next_line() => {
-                match line {
-                    Ok(Some(l)) => {
-                        let trimmed = l.trim();
-                        if trimmed.is_empty() { continue; }
-                        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-                            for ev in mapper.feed(&v) {
-                                proc_tracker.observe(&ev);
-                                change_tracker.observe(&ev);
-                                (host.emit)(&p.task_id, ev);
-                            }
-                        }
-                    }
-                    Ok(None) | Err(_) => break,
-                }
-            }
-        }
-    }
-
-    let status = child.wait().await.ok();
-    let stderr_text = stderr_task.await.unwrap_or_default();
-
-    let (changed, operations) = record_changes(&host, &p.task_id, &before, "codex_cli", &change_tracker).await?;
-    let failed = !cancelled && (mapper.error.is_some() || status.is_some_and(|s| !s.success()));
-    let status_name = if cancelled {
-        "cancelled"
-    } else if failed {
-        "failed"
-    } else {
-        "completed"
-    };
-    snap(&root, &p.task_id, format!("End: {status_name}"), &host).await;
-
-    let error = (status_name == "failed").then(|| {
-        let msg = mapper
-            .error
-            .clone()
-            .filter(|e| !e.is_empty())
-            .unwrap_or_else(|| stderr_text.trim().lines().last().unwrap_or("Codex CLI exited with an error").to_owned());
-        clip(&msg, 2_000)
     });
-
-    let validations = change_tracker.validations();
-    let validation_ran = !validations.is_empty();
-    let skipped_checks = change_tracker.skipped_checks(&host.workspace, &changed);
-    let summary = json!({
-        "taskId": p.task_id,
-        "status": status_name,
-        "chatMode": p.chat_mode.as_deref().unwrap_or("agent"),
-        "text": mapper.text,
-        "changedFiles": changed,
-        "operations": operations,
-        "validations": validations,
-        "validationRan": validation_ran,
-        "skippedChecks": skipped_checks,
-        "usage": {
-            "inputTokens": mapper.input_tokens,
-            "outputTokens": mapper.output_tokens,
-            "cacheReadTokens": mapper.cached_tokens,
-            "cacheWriteTokens": 0,
-        },
-        "iterations": mapper.iterations.max(1),
-        "toolCalls": mapper.tool_calls,
-        "error": error,
-        "engine": KIND,
-        "sessionId": mapper.session_id,
-    });
-    let _ = save_turn(&host.store, &p.task_id, &p.prompt, KIND, started_ms, mapper.transcript, &summary);
-    (host.emit)(&p.task_id, json!({ "type": "done", "summary": summary }));
-    Ok(summary)
+    run_streaming_cli(host, spec, &mut driver, cancel).await
 }
 
 #[cfg(test)]

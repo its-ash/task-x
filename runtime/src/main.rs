@@ -8,6 +8,7 @@ mod codex_cli;
 mod context;
 mod docs;
 mod errors;
+mod grok_cli;
 mod mcp;
 mod mcp_import;
 mod mcp_server;

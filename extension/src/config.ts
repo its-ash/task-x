@@ -82,6 +82,8 @@ export interface WindowChoice {
   agyModel?: string;
   /** The OpenAI Codex CLI model; '' is Codex's default. */
   codexModel?: string;
+  /** The Grok CLI model (`grok models` id); '' is Grok's default. */
+  grokModel?: string;
   /** Night mode: the model that writes the plan, and the free model that runs it in a loop. */
   nightPlanner?: NightModel;
   nightWorker?: NightModel;
@@ -121,6 +123,7 @@ export const windowChoice = (): Readonly<WindowChoice> => choice;
 export const chosenClaudeModel = (): string | undefined => choice.claudeModel;
 export const chosenAgyModel = (): string | undefined => choice.agyModel;
 export const chosenCodexModel = (): string | undefined => choice.codexModel;
+export const chosenGrokModel = (): string | undefined => choice.grokModel;
 export const nightModels = (): { planner?: NightModel; worker?: NightModel } => ({ planner: choice.nightPlanner, worker: choice.nightWorker });
 export const toolModels = (): { refine?: NightModel; helper?: NightModel } => ({ refine: choice.refineModel, helper: choice.helperModel });
 /** `task-x.sandbox.enabled`: commands run in the OS sandbox (default on). */

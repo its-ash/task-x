@@ -188,20 +188,21 @@
   const targetModel = (t) => (TARGET_MODEL[t] ? state[TARGET_MODEL[t]] : state.active);
   const providerOnly = (t) => t === 'worker' || t === 'refine' || t === 'helper';
   // Claude Code and Antigravity can also plan for Loop Mode; worker, refine, and helper pick provider models.
-  const groupAllowed = (t, kind) => !(providerOnly(t) && (kind === 'claudeCode' || kind === 'antigravity'));
+  const groupAllowed = (t, kind) => !(providerOnly(t) && (kind === 'claudeCode' || kind === 'antigravity' || kind === 'codex' || kind === 'grok'));
   const menuGroups = () => state.modelGroups.filter((g) => groupAllowed(menuTarget(), g.kind));
   // The same model: an Ollama name without a tag means `:latest`.
   const sameModel = (a, b) => !!a && !!b && (a === b || a === `${b}:latest` || b === `${a}:latest`);
   const isCurrent = (current, g, m) => current?.kind === g.kind && sameModel(current?.model, m.id);
-  const groupIcon = (g) => (g.kind === 'claudeCode' ? 'sparkle' : g.kind === 'antigravity' ? 'rocket' : g.local ? 'vm' : 'cloud');
+  const groupIcon = (g) => (g.kind === 'claudeCode' ? 'sparkle' : g.kind === 'antigravity' ? 'rocket' : g.kind === 'codex' ? 'terminal' : g.kind === 'grok' ? 'zap' : g.local ? 'vm' : 'cloud');
   // Brand colours: Claude's colour for Claude Code and Anthropic, the vendor's for OpenAI; a gateway
   // (OpenAI-compatible, Ollama) takes the colour of the model family it serves.
   const FAMILIES = [[/claude|opus|sonnet|haiku/i, 'claude'], [/gpt|^o\d|codex|openai/i, 'openai'], [/gemini|gemma/i, 'gemini'], [/llama/i, 'meta'], [/qwen|qwq/i, 'qwen'], [/mistral|mixtral|codestral|devstral|magistral/i, 'mistral'], [/deepseek/i, 'deepseek'], [/grok/i, 'grok'], [/kimi|moonshot/i, 'kimi'], [/glm|zhipu/i, 'glm']];
   const brandOf = (g, model) => {
     const b = g?.brand || g?.kind;
     if (b === 'claudeCode' || b === 'anthropic') return 'claude';
-    if (b === 'openai') return 'openai';
+    if (b === 'openai' || b === 'codex') return 'openai';
     if (b === 'antigravity') return 'gemini';
+    if (b === 'grok') return FAMILIES.find(([re]) => re.test(model || ''))?.[1] ?? 'grok';
     return FAMILIES.find(([re]) => re.test(model || ''))?.[1] ?? (b === 'ollama' ? 'ollama' : 'other');
   };
   const tintBrand = (node, g, model) => { node.dataset.brand = brandOf(g, model); return node; };
@@ -776,6 +777,25 @@
         : 'Commands, scripts, and HTTP fetches (curl, wget) run in the OS sandbox: they write only in the project, temp folders, and build caches. Network stays on.',
       onToggle: (v) => { state.sandbox = v; vscode.postMessage({ type: 'selectSandbox', enabled: v }); renderToolbar(); fillSettings(); },
     });
+    if (Array.isArray(state.cliEngines) && state.cliEngines.length) {
+      menuHeader(menu, 'CLI agents (global)');
+      for (const cli of state.cliEngines) {
+        toggleRow(menu, {
+          key: `cli-${cli.id}`,
+          ic: cli.icon || 'terminal',
+          title: cli.label,
+          on: cli.enabled !== false,
+          desc: cli.enabled !== false
+            ? 'On for all VS Code windows: shown in the model menu and Limits tab.'
+            : 'Off for all VS Code windows: skipped completely (no CLI probing or polling).',
+          onToggle: (v) => {
+            state.cliEngines = state.cliEngines.map((c) => (c.id === cli.id ? { ...c, enabled: v } : c));
+            vscode.postMessage({ type: 'toggleCliEngine', id: cli.id, enabled: v });
+            fillSettings();
+          },
+        });
+      }
+    }
     // Redrawing keeps focus on the control the user was on.
     if (focus) menu.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
     menu.place?.();
@@ -3691,7 +3711,7 @@
         break;
       }
       case 'status':
-        state = { ...state, busy: m.busy, sleeping: m.sleeping ?? null, chrome: m.chrome ?? state.chrome, editMode: m.editMode ?? state.editMode, autoCommit: m.autoCommit ?? state.autoCommit, night: m.night ?? state.night, nightPlanner: m.nightPlanner ?? state.nightPlanner, nightWorker: m.nightWorker ?? state.nightWorker, refineModel: 'refineModel' in m ? m.refineModel : state.refineModel, helperModel: 'helperModel' in m ? m.helperModel : state.helperModel, agent: 'agent' in m ? m.agent : state.agent, effort: 'effort' in m ? m.effort : state.effort, sandbox: m.sandbox ?? state.sandbox, chatMode: 'chatMode' in m ? m.chatMode : state.chatMode };
+        state = { ...state, busy: m.busy, sleeping: m.sleeping ?? null, chrome: m.chrome ?? state.chrome, editMode: m.editMode ?? state.editMode, autoCommit: m.autoCommit ?? state.autoCommit, night: m.night ?? state.night, nightPlanner: m.nightPlanner ?? state.nightPlanner, nightWorker: m.nightWorker ?? state.nightWorker, refineModel: 'refineModel' in m ? m.refineModel : state.refineModel, helperModel: 'helperModel' in m ? m.helperModel : state.helperModel, agent: 'agent' in m ? m.agent : state.agent, effort: 'effort' in m ? m.effort : state.effort, sandbox: m.sandbox ?? state.sandbox, chatMode: 'chatMode' in m ? m.chatMode : state.chatMode, cliEngines: Array.isArray(m.cliEngines) ? m.cliEngines : state.cliEngines };
         if ('workspaceName' in m) {
           const fc = $('folderChip');
           const name = String(m.workspaceName || '').trim();

@@ -18,7 +18,7 @@ pub fn tools() -> Vec<ToolDef> {
     vec![
         tool(
             "replace_text",
-            "Replace an exact text span in a file. Fails if the text is missing or matches more times than expectedCount (default 1).",
+            "Replace a text span in a file (exact match first, then CRLF/trailing-space/indentation-tolerant fallback with strict uniqueness). Fails if missing or ambiguous.",
             Write,
             || {
                 object(
@@ -531,6 +531,7 @@ fn edit_files(c: &ToolCtx, input: Value) -> ToolResult {
     }
     let mut changes: Vec<Change> = Vec::new();
     let mut total = 0;
+    let mut errors: Vec<(ToolErrorKind, String)> = Vec::new();
     for (k, raw) in edits.into_iter().enumerate() {
         let mut v = raw;
         let all = v.as_object_mut().and_then(|o| o.remove("all")).is_some_and(|a| a.as_bool() == Some(true));
@@ -539,10 +540,12 @@ fn edit_files(c: &ToolCtx, input: Value) -> ToolResult {
                 o.insert("path".into(), json!(p));
             }
         }
-        if v.as_object().is_some_and(|o| !PATH_FIELDS.iter().any(|k| o.contains_key(*k))) {
-            return Err(ToolError::invalid(format!(
-                "edits[{k}] names no file: give each edit a \"path\", or put one \"path\" beside \"edits\" for edits to a single file"
-            )));
+        if v.as_object_mut().is_some_and(|o| !PATH_FIELDS.iter().any(|k| o.contains_key(*k))) {
+            errors.push((
+                ToolErrorKind::InvalidInput,
+                format!("- edits[{k}] names no file: give each edit a \"path\", or put one \"path\" beside \"edits\" for edits to a single file"),
+            ));
+            continue;
         }
         if let Some(o) = v.as_object() {
             for key in o.keys().filter(|key| !EDIT_FIELDS.contains(&key.as_str())) {
@@ -552,21 +555,46 @@ fn edit_files(c: &ToolCtx, input: Value) -> ToolResult {
                 }
             }
         }
-        let e: ReplaceIn = parse(v).map_err(|err| ToolError::invalid(format!("edits[{k}]: {}", err.message)))?;
-        let (abs, rel) = c.resolve_existing(&e.path)?;
-        let idx = match changes.iter().position(|ch| ch.rel == rel) {
-            Some(x) => x,
-            None => {
-                let text = read_existing(&abs, &rel)?;
-                changes.push(Change { abs, rel, before: Some(text.clone()), after: Some(text) });
-                changes.len() - 1
+        let e: ReplaceIn = match parse(v) {
+            Ok(e) => e,
+            Err(err) => {
+                errors.push((ToolErrorKind::InvalidInput, format!("- edits[{k}]: {}", err.message)));
+                continue;
             }
         };
+        let (abs, rel) = match c.resolve_existing(&e.path) {
+            Ok(p) => p,
+            Err(err) => {
+                errors.push((err.kind, format!("- edits[{k}]: {}", err.message)));
+                continue;
+            }
+        };
+        let idx = match changes.iter().position(|ch| ch.rel == rel) {
+            Some(x) => x,
+            None => match read_existing(&abs, &rel) {
+                Ok(text) => {
+                    changes.push(Change { abs, rel, before: Some(text.clone()), after: Some(text) });
+                    changes.len() - 1
+                }
+                Err(err) => {
+                    errors.push((err.kind, format!("- edits[{k}]: {}", err.message)));
+                    continue;
+                }
+            },
+        };
         let ch = &mut changes[idx];
-        let (after, n) = replace_in(ch.after.as_deref().unwrap_or_default(), &ch.rel, &e, all)
-            .map_err(|err| ToolError::new(err.kind, format!("edits[{k}]: {}", err.message)))?;
-        ch.after = Some(after);
-        total += n;
+        match replace_in(ch.after.as_deref().unwrap_or_default(), &ch.rel, &e, all) {
+            Ok((after, n)) => {
+                ch.after = Some(after);
+                total += n;
+            }
+            Err(err) => errors.push((err.kind, format!("- edits[{k}]: {}", err.message))),
+        }
+    }
+    if !errors.is_empty() {
+        let kind = errors[0].0;
+        let body = errors.into_iter().map(|(_, m)| m).collect::<Vec<_>>().join("\n");
+        return Err(ToolError::new(kind, format!("no edits were applied; fix these and send all the edits again:\n{body}")));
     }
     changes.retain(|ch| ch.before != ch.after);
     let mut r = commit(c, "edit_files", changes)?;
@@ -578,20 +606,175 @@ fn edit_files(c: &ToolCtx, input: Value) -> ToolResult {
     Ok(r)
 }
 
-/// Replaces `old` in `text`; `all` skips the expected-count check. Returns the new text and match count.
-fn replace_in(text: &str, rel: &str, i: &ReplaceIn, all: bool) -> Result<(String, usize), ToolError> {
-    if i.old_text.is_empty() {
-        return Err(ToolError::invalid("oldText must not be empty"));
+struct LineSpan<'a> {
+    start: usize,
+    end: usize,
+    body: &'a str,
+    nl: &'a str,
+}
+
+fn line_spans(text: &str) -> Vec<LineSpan<'_>> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    for chunk in text.split_inclusive('\n') {
+        let end = pos + chunk.len();
+        let (body, nl) = if let Some(b) = chunk.strip_suffix("\r\n") {
+            (b, "\r\n")
+        } else if let Some(b) = chunk.strip_suffix('\n') {
+            (b, "\n")
+        } else {
+            (chunk, "")
+        };
+        out.push(LineSpan { start: pos, end, body, nl });
+        pos = end;
     }
-    if i.old_text == i.new_text {
-        return Err(ToolError::invalid("oldText and newText are identical"));
+    out
+}
+
+fn split_pattern_lines(s: &str) -> (Vec<&str>, bool) {
+    let trailing_nl = s.ends_with('\n');
+    let trimmed = s.strip_suffix("\r\n").or_else(|| s.strip_suffix('\n')).unwrap_or(s);
+    let lines = trimmed.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    (lines, trailing_nl)
+}
+
+fn leading_ws(s: &str) -> &str {
+    let n = s.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+    &s[..n]
+}
+
+fn reindent_replacement(new_text: &str, old_indent: &str, file_indent: &str, nl: &str) -> String {
+    let (lines, trailing_nl) = split_pattern_lines(new_text);
+    let mut out = String::with_capacity(new_text.len() + lines.len() * file_indent.len());
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(nl);
+        }
+        if line.trim().is_empty() {
+            out.push_str(line);
+        } else if let Some(rest) = line.strip_prefix(old_indent) {
+            out.push_str(file_indent);
+            out.push_str(rest);
+        } else {
+            out.push_str(line);
+        }
     }
-    let n = text.matches(&i.old_text).count();
-    if n == 0 {
-        let hint = if text.contains(i.old_text.trim()) { " (it matches after trimming whitespace; copy the exact text)" } else { "" };
-        return Err(ToolError::new(ToolErrorKind::NoMatch, format!("oldText not found in {rel}{hint}")));
+    if trailing_nl {
+        out.push_str(nl);
     }
-    let expected = i.expected_count.unwrap_or(1);
+    out
+}
+
+fn match_line_windows(
+    spans: &[LineSpan<'_>],
+    pat: &[&str],
+    eq: fn(&str, &str) -> bool,
+) -> Vec<(usize, usize)> {
+    if pat.is_empty() || spans.len() < pat.len() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    let mut i = 0;
+    while i + pat.len() <= spans.len() {
+        if (0..pat.len()).all(|j| eq(spans[i + j].body, pat[j])) {
+            hits.push((i, i + pat.len()));
+            i += pat.len();
+        } else {
+            i += 1;
+        }
+    }
+    hits
+}
+
+fn apply_line_hits(
+    text: &str,
+    spans: &[LineSpan<'_>],
+    hits: &[(usize, usize)],
+    pat: &[&str],
+    pat_trailing_nl: bool,
+    new_text: &str,
+    reindent: bool,
+) -> String {
+    let file_nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let old_indent = pat.iter().find(|l| !l.trim().is_empty()).map(|l| leading_ws(l)).unwrap_or("");
+    let mut out = text.to_owned();
+    for &(start_line, end_line) in hits.iter().rev() {
+        let byte_start = spans[start_line].start;
+        let last = &spans[end_line - 1];
+        let byte_end = if pat_trailing_nl { last.end } else { last.end - last.nl.len() };
+        let mut repl = if reindent {
+            let file_indent = spans[start_line..end_line]
+                .iter()
+                .find(|s| !s.body.trim().is_empty())
+                .map(|s| leading_ws(s.body))
+                .unwrap_or("");
+            reindent_replacement(new_text, old_indent, file_indent, file_nl)
+        } else {
+            let norm = new_text.replace("\r\n", "\n");
+            if file_nl == "\r\n" { norm.replace('\n', "\r\n") } else { norm }
+        };
+        if pat_trailing_nl && !repl.ends_with('\n') && !last.nl.is_empty() {
+            repl.push_str(last.nl);
+        }
+        out.replace_range(byte_start..byte_end, &repl);
+    }
+    out
+}
+
+fn closest_match_hint(text: &str, rel: &str, old_text: &str) -> String {
+    if is_secret(rel) {
+        return String::new();
+    }
+    let spans = line_spans(text);
+    let (pat, _) = split_pattern_lines(old_text);
+    let pat_non_empty: Vec<&str> = pat.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    if spans.is_empty() || pat_non_empty.is_empty() {
+        return String::new();
+    }
+    let win = pat.len().clamp(1, 20).min(spans.len());
+    let mut best_score = 0.0f64;
+    let mut best_start = 0usize;
+    for i in 0..=(spans.len() - win) {
+        let mut score = 0.0f64;
+        for j in 0..win {
+            let ft = spans[i + j].body.trim();
+            if ft.is_empty() {
+                continue;
+            }
+            if pat_non_empty.contains(&ft) {
+                score += 1.0;
+            } else if win == 1 {
+                let a = pat_non_empty[0];
+                let overlap = a.split_whitespace().filter(|w| w.len() >= 3 && ft.contains(*w)).count();
+                let denom = a.split_whitespace().filter(|w| w.len() >= 3).count().max(1);
+                score += (overlap as f64 / denom as f64) * 0.9;
+            }
+        }
+        let norm = score / (pat_non_empty.len() as f64);
+        if norm > best_score {
+            best_score = norm;
+            best_start = i;
+        }
+    }
+    if best_score < 0.4 {
+        return String::new();
+    }
+    let show_start = best_start.saturating_sub(1);
+    let show_end = (best_start + win + 1).min(spans.len()).min(show_start + 12);
+    let mut snippet = String::new();
+    for (offset, s) in spans[show_start..show_end].iter().enumerate() {
+        let line_no = show_start + offset + 1;
+        let row = format!("{line_no}: {}\n", s.body);
+        if snippet.len() + row.len() > 1200 {
+            snippet.push_str("…\n");
+            break;
+        }
+        snippet.push_str(&row);
+    }
+    format!("\nClosest match in {rel} (lines {}-{}):\n{snippet}", show_start + 1, show_end)
+}
+
+fn check_count(n: usize, expected: usize, all: bool, rel: &str) -> Result<(), ToolError> {
     if !all && n != expected {
         return Err(ToolError::new(
             ToolErrorKind::Ambiguous,
@@ -600,7 +783,63 @@ fn replace_in(text: &str, rel: &str, i: &ReplaceIn, all: bool) -> Result<(String
             ),
         ));
     }
-    Ok((text.replace(&i.old_text, &i.new_text), n))
+    Ok(())
+}
+
+/// Replaces `old` in `text` using 4 safe passes (exact -> CRLF/LF -> trailing-space -> trimmed
+/// indentation-preserving) with strict uniqueness checks. Returns the new text and match count.
+fn replace_in(text: &str, rel: &str, i: &ReplaceIn, all: bool) -> Result<(String, usize), ToolError> {
+    if i.old_text.is_empty() {
+        return Err(ToolError::invalid("oldText must not be empty"));
+    }
+    if i.old_text == i.new_text {
+        return Err(ToolError::invalid("oldText and newText are identical"));
+    }
+    let expected = i.expected_count.unwrap_or(1);
+
+    // Pass 1: exact byte match.
+    let n = text.matches(&i.old_text).count();
+    if n > 0 {
+        check_count(n, expected, all, rel)?;
+        return Ok((text.replace(&i.old_text, &i.new_text), n));
+    }
+
+    // Pass 2: line-ending normalized (CRLF <-> LF) match.
+    let file_crlf = text.contains("\r\n");
+    let norm_text = if file_crlf { text.replace("\r\n", "\n") } else { text.to_owned() };
+    let norm_old = i.old_text.replace("\r\n", "\n");
+    if norm_text != text || norm_old != i.old_text {
+        let n = norm_text.matches(&norm_old).count();
+        if n > 0 {
+            check_count(n, expected, all, rel)?;
+            let norm_new = i.new_text.replace("\r\n", "\n");
+            let replaced = norm_text.replace(&norm_old, &norm_new);
+            return Ok((if file_crlf { replaced.replace('\n', "\r\n") } else { replaced }, n));
+        }
+    }
+
+    // Pass 3: line-level trailing-whitespace-insensitive match.
+    let spans = line_spans(text);
+    let (pat, pat_trailing_nl) = split_pattern_lines(&i.old_text);
+    let hits = match_line_windows(&spans, &pat, |a, b| a.trim_end() == b.trim_end());
+    if !hits.is_empty() {
+        check_count(hits.len(), expected, all, rel)?;
+        let out = apply_line_hits(text, &spans, &hits, &pat, pat_trailing_nl, &i.new_text, false);
+        return Ok((out, hits.len()));
+    }
+
+    // Pass 4: line-level indentation-flexible trimmed match (re-indents replacement to file indent).
+    if pat.iter().any(|l| !l.trim().is_empty()) {
+        let hits = match_line_windows(&spans, &pat, |a, b| a.trim() == b.trim());
+        if !hits.is_empty() {
+            check_count(hits.len(), expected, all, rel)?;
+            let out = apply_line_hits(text, &spans, &hits, &pat, pat_trailing_nl, &i.new_text, true);
+            return Ok((out, hits.len()));
+        }
+    }
+
+    let hint = closest_match_hint(text, rel, &i.old_text);
+    Err(ToolError::new(ToolErrorKind::NoMatch, format!("oldText not found in {rel}{hint}")))
 }
 
 fn replace(c: &ToolCtx, input: Value, all: bool) -> ToolResult {
@@ -1140,5 +1379,48 @@ mod tests {
         run(&c, "apply_patch", json!({ "patch": good })).unwrap();
         assert_eq!(std::fs::read_to_string(c.root.join("a.txt")).unwrap(), "A\nb\n");
         assert_eq!(std::fs::read_to_string(c.root.join("c.txt")).unwrap(), "new\n");
+    }
+
+    #[test]
+    fn replace_lenient_handles_crlf_trailing_ws_and_indent() {
+        // Pass 2: CRLF file matched with LF oldText, preserving CRLF.
+        let c = ctx(&[("win.ts", "const a = 1;\r\nconst b = 2;\r\n")]);
+        run(&c, "replace_text", json!({ "path": "win.ts", "oldText": "const a = 1;\nconst b = 2;", "newText": "const a = 10;\nconst b = 20;" })).unwrap();
+        assert_eq!(std::fs::read_to_string(c.root.join("win.ts")).unwrap(), "const a = 10;\r\nconst b = 20;\r\n");
+
+        // Pass 3: trailing whitespace difference.
+        let c = ctx(&[("ws.ts", "fn a() {   \n  return 1;\n}\n")]);
+        run(&c, "replace_text", json!({ "path": "ws.ts", "oldText": "fn a() {\n  return 1;\n}", "newText": "fn a() {\n  return 2;\n}" })).unwrap();
+        assert_eq!(std::fs::read_to_string(c.root.join("ws.ts")).unwrap(), "fn a() {\n  return 2;\n}\n");
+
+        // Pass 4: indentation-flexible match preserves the file's indentation.
+        let c = ctx(&[("ind.ts", "function run() {\n    const x = 1;\n    return x;\n}\n")]);
+        run(&c, "replace_text", json!({ "path": "ind.ts", "oldText": "  const x = 1;\n  return x;", "newText": "  const x = 42;\n  return x + 1;" })).unwrap();
+        assert_eq!(std::fs::read_to_string(c.root.join("ind.ts")).unwrap(), "function run() {\n    const x = 42;\n    return x + 1;\n}\n");
+    }
+
+    #[test]
+    fn edit_files_reports_all_failures_with_closest_match_hint() {
+        let c = ctx(&[("a.ts", "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;\n")]);
+        let err = run(
+            &c,
+            "edit_files",
+            json!({
+                "path": "a.ts",
+                "edits": [
+                    { "oldText": "const alpha = 1;", "newText": "const alpha = 10;" },
+                    { "oldText": "const beta = 999;\nconst gamma = 3;", "newText": "const beta = 20;" },
+                    { "oldText": "does_not_exist_at_all", "newText": "nope" }
+                ]
+            }),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, ToolErrorKind::NoMatch);
+        assert!(err.message.contains("edits[1]"), "reports first failing edit: {}", err.message);
+        assert!(err.message.contains("edits[2]"), "reports second failing edit: {}", err.message);
+        assert!(err.message.contains("Closest match in a.ts"), "includes closest match hint: {}", err.message);
+        assert!(err.message.contains("const beta = 2;"), "shows actual file line: {}", err.message);
+        // Atomic: edit 0 was NOT applied because edits 1 & 2 failed.
+        assert_eq!(std::fs::read_to_string(c.root.join("a.ts")).unwrap(), "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;\n");
     }
 }

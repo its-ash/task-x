@@ -696,6 +696,7 @@ impl Server {
             | "claude/run"
             | "agy/run"
             | "codex/run"
+            | "grok/run"
             | "agy/usage"
             | "agy/models"
             | "mcp/configure"
@@ -862,6 +863,7 @@ impl Server {
                 "claude/run" => this.run_claude(p, &token).await,
                 "agy/run" => this.run_agy(p, &token).await,
                 "codex/run" => this.run_codex(p, &token).await,
+                "grok/run" => this.run_grok(p, &token).await,
                 "agy/usage" => {
                     let root = this.root();
                     match params::<crate::agy_cli::QueryParams>(p) {
@@ -1438,6 +1440,12 @@ impl Server {
         let p: crate::codex_cli::Params = params(p)?;
         let _slot = self.task_slot(Some(&p.task_id), cancel).await?;
         crate::codex_cli::run(self.cli_host(), p, cancel.clone()).await.map_err(|e| RpcError::new(rpc::INVALID_PARAMS, e))
+    }
+
+    async fn run_grok(&self, p: Value, cancel: &CancellationToken) -> Result<Value, RpcError> {
+        let p: crate::grok_cli::Params = params(p)?;
+        let _slot = self.task_slot(Some(&p.task_id), cancel).await?;
+        crate::grok_cli::run(self.cli_host(), p, cancel.clone()).await.map_err(|e| RpcError::new(rpc::INVALID_PARAMS, e))
     }
 
     /// What a CLI engine (Claude Code, Antigravity) needs from the server.

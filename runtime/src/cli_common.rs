@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
@@ -1078,6 +1078,192 @@ pub fn save_turn(store: &Store, task_id: &str, prompt: &str, kind: &str, started
     r.final_text = s["text"].as_str().unwrap_or_default().to_owned();
     r.error = s["error"].as_str().map(str::to_owned);
     store.save(&r)
+}
+
+/// Configuration for running a headless JSONL CLI engine through `run_streaming_cli`.
+pub struct StreamingCliSpec {
+    pub kind: &'static str,
+    pub label: &'static str,
+    pub tool_source: &'static str,
+    pub task_id: String,
+    pub prompt: String,
+    pub chat_mode: Option<String>,
+    pub cli_path: PathBuf,
+    pub args: Vec<String>,
+    /// Optional bytes written to the CLI's stdin (closed immediately after). When `None`, stdin is null.
+    pub stdin_bytes: Option<Vec<u8>>,
+}
+
+/// Final telemetry returned by a `StreamingCliDriver` after stdout closes.
+pub struct DriverOutcome {
+    pub text: String,
+    pub session_id: Option<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost_usd: Option<f64>,
+    pub iterations: usize,
+    pub tool_calls: usize,
+    pub error: Option<String>,
+    pub transcript: Vec<Message>,
+}
+
+/// Per-CLI event mapper plugged into `run_streaming_cli`.
+pub trait StreamingCliDriver: Send {
+    fn feed(&mut self, event: &Value) -> Vec<Value>;
+    fn finish(self) -> DriverOutcome;
+}
+
+/// Unified wrapper for streaming JSONL CLI engines (`codex`, `grok`, etc.): snapshots the
+/// workspace, spawns the CLI in its own process group, maps stdout JSONL events onto `agent/event`
+/// while tracking terminals and file edits, records diffs, saves the turn, and emits `done`.
+pub async fn run_streaming_cli<D: StreamingCliDriver>(
+    host: Host,
+    spec: StreamingCliSpec,
+    driver: &mut Option<D>,
+    cancel: CancellationToken,
+) -> Result<Value, String> {
+    if !spec.cli_path.is_absolute() || !spec.cli_path.is_file() {
+        return Err(format!("{} not found at {}", spec.label, spec.cli_path.display()));
+    }
+    let root = {
+        let g = host.workspace.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        g.as_ref().map(|w| w.index.root().to_path_buf()).ok_or_else(|| "no workspace open".to_owned())?
+    };
+
+    let started_ms = store::now_ms();
+    let before = snapshot(&host.workspace);
+    let start_op = host.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).operations.len();
+    snap(&root, &spec.task_id, format!("Before: {}", clip(&spec.prompt, 120)), &host).await;
+
+    let mut cmd = Command::new(&spec.cli_path);
+    cmd.args(&spec.args)
+        .current_dir(&root)
+        .stdin(if spec.stdin_bytes.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {}: {e}", spec.label))?;
+    let _tree_guard = crate::tools::exec::ProcessTreeGuard(child.id());
+
+    let mut proc_tracker = ProcTracker::new(&spec.task_id, &root);
+    proc_tracker.set_root(child.id());
+    let mut change_tracker = ChangeTracker::with_start_op(&spec.task_id, &root, start_op);
+
+    if let Some(bytes) = spec.stdin_bytes
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        tokio::spawn(async move {
+            let _ = stdin.write_all(&bytes).await;
+            let _ = stdin.shutdown().await;
+        });
+    }
+
+    let stderr = child.stderr.take();
+    let stderr_task = tokio::spawn(async move {
+        let mut s = String::new();
+        if let Some(e) = stderr {
+            let mut lines = BufReader::new(e).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                if s.len() < 8_000 {
+                    s.push_str(&l);
+                    s.push('\n');
+                }
+            }
+        }
+        s
+    });
+
+    let mut lines = BufReader::new(child.stdout.take().ok_or("no stdout")?).lines();
+    let mut cancelled = false;
+    let drv = driver.as_mut().ok_or("missing CLI driver")?;
+
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => {
+                cancelled = true;
+                if let Some(pid) = child.id() {
+                    crate::tools::exec::kill_pid_tree(pid);
+                }
+                let _ = child.kill().await;
+                break;
+            }
+            line = lines.next_line() => {
+                match line {
+                    Ok(Some(l)) => {
+                        let trimmed = l.trim();
+                        if trimmed.is_empty() { continue; }
+                        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+                            for ev in drv.feed(&v) {
+                                proc_tracker.observe(&ev);
+                                change_tracker.observe(&ev);
+                                (host.emit)(&spec.task_id, ev);
+                            }
+                        }
+                    }
+                    Ok(None) | Err(_) => break,
+                }
+            }
+        }
+    }
+
+    let status = child.wait().await.ok();
+    let stderr_text = stderr_task.await.unwrap_or_default();
+    let outcome = driver.take().ok_or("missing CLI driver")?.finish();
+
+    let (changed, operations) = record_changes(&host, &spec.task_id, &before, spec.tool_source, &change_tracker).await?;
+    let failed = !cancelled && (outcome.error.is_some() || status.is_some_and(|s| !s.success()));
+    let status_name = if cancelled {
+        "cancelled"
+    } else if failed {
+        "failed"
+    } else {
+        "completed"
+    };
+    snap(&root, &spec.task_id, format!("End: {status_name}"), &host).await;
+
+    let error = (status_name == "failed").then(|| {
+        let msg = outcome
+            .error
+            .clone()
+            .filter(|e| !e.is_empty())
+            .unwrap_or_else(|| stderr_text.trim().lines().last().unwrap_or("CLI exited with an error").to_owned());
+        clip(&msg, 2_000)
+    });
+
+    let validations = change_tracker.validations();
+    let validation_ran = !validations.is_empty();
+    let skipped_checks = change_tracker.skipped_checks(&host.workspace, &changed);
+    let summary = json!({
+        "taskId": spec.task_id,
+        "status": status_name,
+        "chatMode": spec.chat_mode.as_deref().unwrap_or("agent"),
+        "text": outcome.text,
+        "changedFiles": changed,
+        "operations": operations,
+        "validations": validations,
+        "validationRan": validation_ran,
+        "skippedChecks": skipped_checks,
+        "usage": {
+            "inputTokens": outcome.input_tokens,
+            "outputTokens": outcome.output_tokens,
+            "cacheReadTokens": outcome.cache_read_tokens,
+            "cacheWriteTokens": outcome.cache_write_tokens,
+        },
+        "metrics": outcome.cost_usd.map(|c| json!({ "costUsd": c })),
+        "iterations": outcome.iterations.max(1),
+        "toolCalls": outcome.tool_calls,
+        "error": error,
+        "engine": spec.kind,
+        "sessionId": outcome.session_id,
+    });
+    let _ = save_turn(&host.store, &spec.task_id, &spec.prompt, spec.kind, started_ms, outcome.transcript, &summary);
+    (host.emit)(&spec.task_id, json!({ "type": "done", "summary": summary }));
+    Ok(summary)
 }
 
 #[cfg(test)]

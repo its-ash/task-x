@@ -576,6 +576,12 @@
         "icon": "$(pulse)"
       },
       {
+        "command": "task-x.grokUsage",
+        "title": "Show Grok CLI Limits",
+        "category": "task-x",
+        "icon": "$(pulse)"
+      },
+      {
         "command": "task-x.limits.refresh",
         "title": "Refresh",
         "category": "task-x Limits",
@@ -1363,16 +1369,24 @@
             "task-x",
             "claudeCode",
             "antigravity",
-            "codex"
+            "codex",
+            "grok"
           ],
           "enumDescriptions": [
             "task-x's built-in agent with the configured provider",
             "The Claude Code CLI (claude -p), using your Anthropic account (task-x: Sign In with Anthropic)",
             "The Antigravity CLI (agy), using the Google account agy is signed in with",
-            "The OpenAI Codex CLI (codex exec --json), using your Codex CLI login/API key"
+            "The OpenAI Codex CLI (codex exec --json), using your Codex CLI login/API key",
+            "The Grok CLI (grok --output-format stream-json), using your Grok CLI login"
           ],
           "default": "task-x",
-          "description": "Which agent runs chat requests. You can also pick Claude Code CLI, Antigravity CLI, or Codex CLI in the chat's model menu."
+          "description": "Which agent runs chat requests. You can also pick Claude Code CLI, Antigravity CLI, Codex CLI, or Grok CLI in the chat's model menu."
+        },
+        "task-x.codex.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Enable OpenAI Codex CLI discovery, model picker entry, and limits polling across all VS Code windows. Turn off to skip checking for Codex."
         },
         "task-x.codex.path": {
           "type": "string",
@@ -1385,6 +1399,29 @@
           "default": "",
           "markdownDescription": "Default Codex CLI model (e.g. `gpt-5.3-codex`, `o3`). Empty uses Codex CLI's configured default. The chat's model menu overrides it per tab."
         },
+        "task-x.grok.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Enable Grok CLI discovery, model picker entry, and limits polling across all VS Code windows. Turn off to skip checking for Grok."
+        },
+        "task-x.grok.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to the grok (Grok CLI) executable. Empty searches PATH and the usual install folders (~/.local/bin, /opt/homebrew/bin, /usr/local/bin)."
+        },
+        "task-x.grok.model": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Default Grok CLI model (e.g. `grok-4.7`). Empty uses Grok CLI's configured default. The chat's model menu overrides it per tab."
+        },
+        "task-x.agy.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Enable Antigravity / Gemini CLI discovery, model picker entry, and limits polling across all VS Code windows. Turn off to skip checking for agy."
+        },
         "task-x.agy.path": {
           "type": "string",
           "default": "",
@@ -1395,6 +1432,12 @@
           "type": "string",
           "default": "",
           "markdownDescription": "Default Antigravity CLI model (an id from `agy models`, e.g. `gemini-3.8-flash-low`). Empty uses agy's default. The chat's model menu overrides it per window."
+        },
+        "task-x.claudeCode.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Enable Claude Code CLI discovery, model picker entry, and limits polling across all VS Code windows. Turn off to skip checking for Claude Code."
         },
         "task-x.claudeCode.path": {
           "type": "string",

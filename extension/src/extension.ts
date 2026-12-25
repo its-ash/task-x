@@ -554,7 +554,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, chat, { webviewOptions: { retainContextWhenHidden: true } }),
     new AgentsView(chat),
     (() => {
-      const limitsView = new LimitsView(chat.agy, chat.claudeUsage, chat.codexUsage);
+      const limitsView = new LimitsView(chat.cliEngines);
       const reg = vscode.window.registerWebviewViewProvider(LimitsView.viewId, limitsView, { webviewOptions: { retainContextWhenHidden: true } });
       return vscode.Disposable.from(reg, limitsView);
     })(),
@@ -610,6 +610,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('task-x.agyUsage', () => chat.agy.show()),
     vscode.commands.registerCommand('task-x.claudeUsage', () => chat.claudeUsage.show()),
     vscode.commands.registerCommand('task-x.codexUsage', () => chat.codexUsage.show()),
+    vscode.commands.registerCommand('task-x.grokUsage', () => chat.grok.show()),
     vscode.commands.registerCommand('task-x.bestOf', () => runBestOf(ctx, client, chat, bg)),
     vscode.commands.registerCommand('task-x.clearFindings', () => findings.clear()),
     indexItem,

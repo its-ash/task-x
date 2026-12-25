@@ -4,13 +4,11 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { EDIT_MODES, type EditMode, type ProviderRef, activeRef, contextWindowFor, editMode, effort, sandboxOn, setSandbox, useTaskXTools, windowChoice, hasApiKey, isProviderKind, isProviderRef, modelFor, nightModels, setEditMode, toolModels, providerConfig, providerConfigWith, providerRefs, refKind, refLabel, refNeedsKey, setWindowChoice, settings, SECTION } from './config.js';
+import { EDIT_MODES, type EditMode, type ProviderRef, activeRef, contextWindowFor, editMode, effort, sandboxOn, setSandbox, windowChoice, hasApiKey, isProviderKind, isProviderRef, modelFor, nightModels, setEditMode, toolModels, providerConfig, providerConfigWith, providerRefs, refKind, refLabel, refNeedsKey, setWindowChoice, settings, SECTION } from './config.js';
 import {
   type AgentEvent,
   type AgentEventParams,
   type AgentSummary,
-  type AgyRunParams,
-  type CodexRunParams,
   type ApprovalDecision,
   type ApprovalRequest,
   type AskUserRequest,
@@ -38,12 +36,13 @@ import {
   type SkillInfo,
 } from './protocol.js';
 import { type PluginEntry, catalog, managePlugin, newAgent, newCommand, newSkill, setPlugin, viewPlugin } from './catalog.js';
-import { CLAUDE_KIND, CLAUDE_LABEL, claudeAuth, claudeModel, claudePermissions, claudeSignIn, claudeSubagentModel, claudeSignOut, engine, findClaude } from './claudeCode.js';
+import { CLAUDE_KIND, claudeModel, claudeSignIn, claudeSignOut, engine } from './claudeCode.js';
 import { ClaudeUsage } from './claudeUsage.js';
-import { AGY_CONVERSATIONS_KEY, AGY_KIND, AGY_LABEL, AgyCli, agyModel, agyPermissions, findAgy } from './agyCli.js';
-import { CODEX_KIND, CODEX_LABEL, CODEX_MODEL_INFO, CODEX_SESSIONS_KEY, codexModel, codexPermissions, findCodex } from './codexCli.js';
+import { AGY_KIND, AgyCli, agyModel } from './agyCli.js';
 import { CodexUsage } from './codexUsage.js';
-import { CLAUDE_MODEL_INFO, type Listed, MODEL_LIST_TTL_MS, formatTokens, listModels, missingNote, withSaved } from './models.js';
+import { GrokCli } from './grokCli.js';
+import { type CliEngineAdapter, type CliRunContext, CliEngineRegistry, isCliEngineId } from './cliEngines.js';
+import { type Listed, MODEL_LIST_TTL_MS, formatTokens, listModels, missingNote, withSaved } from './models.js';
 import { type JsonRpcClient, RpcError } from './rpc.js';
 import { diffStats, formatOutput } from './output.js';
 import { EXPORT_SIZES, PREVIEW_SIZE, exportedFiles, isWorkspaceSvg, svgPathFrom } from './vector.js';
@@ -51,7 +50,7 @@ import { formatCost, limits, routes, runParams } from './runParams.js';
 import { exportHtml, manageApprovals, showActiveAgents, showTimeline } from './sessionTools.js';
 import { commitPaths, commitSubject } from './autoCommit.js';
 import { WorkspaceSync } from './workspace.js';
-import { agyDisabledMcp, claudeDisabledMcp, claudeMcpServers, disabledMcp, mcpOrigins, runtimeMcpServers, setMcpDisabled } from './mcpSources.js';
+import { agyDisabledMcp, claudeDisabledMcp, disabledMcp, mcpOrigins, runtimeMcpServers, setMcpDisabled } from './mcpSources.js';
 import { checkCliMcpAuth, cliAuthLaunch, type CliTarget } from './mcpCliSync.js';
 import { setResourceReader, withHashContext } from './hashContext.js';
 import { activeChatMode, chatModes, setAgent, setChatMode, withAgent, withChatMode } from './chatModes.js';
@@ -69,7 +68,6 @@ const MAX_FILE_ITEMS = 50;
 const FILE_LIST_TTL_MS = 10_000;
 const MAX_LISTED_FILES = 20_000;
 const FILE_EXCLUDE = '**/{node_modules,.git,target,out,dist,build,.next,.venv,__pycache__}/**';
-const CLAUDE_SESSIONS_KEY = 'task-x.claudeSessions';
 const TASK_KEY = 'task-x.taskId';
 /** Open chat tabs and the one on screen. */
 const TABS_KEY = 'task-x.tabs';
@@ -268,6 +266,7 @@ type Inbound =
   | { type: 'slashAction'; action: string; key?: string; enable?: boolean }
   | { type: 'editWaiting'; kind: string; index: number; text: string }
   | { type: 'selectSandbox'; enabled: boolean }
+  | { type: 'toggleCliEngine'; id: string; enabled: boolean }
   | { type: 'listMcp' }
   | { type: 'restoreTo'; id: string }
   | { type: 'deletePrompt'; id?: string; promptIndex?: number }
@@ -371,7 +370,7 @@ interface ChatTab {
   /** Chrome mode: this chat's web work goes to the user's Chrome through the task-x extension. */
   chrome?: boolean;
   /** Per-tab engine/provider/model override so changing models in one tab never affects other tabs or windows. */
-  modelChoice?: { engine: 'anvil' | 'claudeCode' | 'antigravity' | 'codex'; provider?: ProviderRef; model: string };
+  modelChoice?: { engine: 'anvil' | 'claudeCode' | 'antigravity' | 'codex' | 'grok'; provider?: ProviderRef; model: string };
 }
 
 /** One chat tab's running task: each tab runs its own, at the same time as the others. */
@@ -696,14 +695,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.agy = new AgyCli(getClient);
     this.claudeUsage = new ClaudeUsage(ctx.globalState);
     this.codexUsage = new CodexUsage(ctx.globalState);
-    // New models or limits from agy / Claude / Codex redraw the model picker.
+    this.grok = new GrokCli(ctx.globalState);
+    this.cliEngines = new CliEngineRegistry(this.agy, this.claudeUsage, this.codexUsage, this.grok);
+    // Any CLI engine model, usage, or global on/off setting change refreshes the picker & settings.
     ctx.subscriptions.push(
       this.agy,
-      this.agy.onDidChange(() => void this.postModels()),
       this.claudeUsage,
-      this.claudeUsage.onDidChange(() => void this.postModels()),
       this.codexUsage,
-      this.codexUsage.onDidChange(() => void this.postModels()),
+      this.grok,
+      this.cliEngines,
+      this.cliEngines.onDidChange(() => this.refreshStatus()),
     );
   }
 
@@ -713,6 +714,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   readonly claudeUsage: ClaudeUsage;
   /** The Codex CLI engine's daily usage and rate-limit windows (`task-x.codexUsage`). */
   readonly codexUsage: CodexUsage;
+  /** The Grok CLI engine: its dynamic model list and plan usage limits (`task-x.grokUsage`). */
+  readonly grok: GrokCli;
+  /** Unified registry of all CLI agent adapters (with global on/off toggles). */
+  readonly cliEngines: CliEngineRegistry;
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
@@ -1077,7 +1082,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.post({ type: 'copySelection' });
   }
 
-  private tabEngine(tab: ChatTab = this.chat): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' {
+  private tabEngine(tab: ChatTab = this.chat): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' | 'grok' {
     return tab.modelChoice?.engine ?? engine();
   }
 
@@ -1088,10 +1093,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private tabModel(tab: ChatTab = this.chat): string {
     const eng = this.tabEngine(tab);
     if (tab.modelChoice) return tab.modelChoice.model;
-    return eng === 'claudeCode' ? claudeModel() : eng === AGY_KIND ? agyModel() : eng === CODEX_KIND ? codexModel() : modelFor(this.tabProviderRef(tab));
+    const cli = this.cliEngines.byId(eng);
+    return cli ? cli.selectedModel() : modelFor(this.tabProviderRef(tab));
   }
 
-  get activeEngine(): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' {
+  get activeEngine(): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' | 'grok' {
     return this.tabEngine(this.reviewTab() ?? this.chat);
   }
 
@@ -1108,21 +1114,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const tab = this.reviewTab() ?? this.chat;
     const eng = this.tabEngine(tab);
     if (eng === 'claudeCode') {
-      const cliPath = findClaude();
+      const cliPath = this.cliEngines.byId('claudeCode')?.findPath();
       const model = this.tabModel(tab);
       if (cliPath) return { engine: 'claudeCode', cliPath, ...(model && model !== 'default' ? { model } : {}) };
     }
     if (eng === AGY_KIND) {
-      const cliPath = findAgy();
+      const cliPath = this.cliEngines.byId(AGY_KIND)?.findPath();
       const model = this.tabModel(tab);
       if (cliPath) return { engine: 'antigravity', cliPath, ...(model && model !== 'default' ? { model } : {}) };
     }
-    const agyPath = findAgy();
+    const agyPath = this.cliEngines.byId(AGY_KIND)?.findPath();
     if (agyPath) {
       const m = agyModel();
       return { engine: 'antigravity', cliPath: agyPath, ...(m && m !== 'default' ? { model: m } : {}) };
     }
-    const claudePath = findClaude();
+    const claudePath = this.cliEngines.byId('claudeCode')?.findPath();
     if (claudePath) {
       const m = claudeModel();
       return { engine: 'claudeCode', cliPath: claudePath, ...(m && m !== 'default' ? { model: m } : {}) };
@@ -1138,14 +1144,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const tab = this.reviewTab() ?? this.chat;
     const ref = this.tabProviderRef(tab);
     const eng = this.tabEngine(tab);
-    const claude = eng === 'claudeCode';
-    const agy = eng === AGY_KIND;
-    const codex = eng === CODEX_KIND;
+    const cliEng = this.cliEngines.byId(eng);
     const root = WorkspaceSync.root();
     const workspaceName = root ? path.basename(root) : '';
     if (this.view) this.view.description = workspaceName || undefined;
     const sharedTabs = this.sharedChromeTabs();
-    this.post({ type: 'status', workspaceName, provider: claude ? CLAUDE_LABEL : agy ? AGY_LABEL : codex ? CODEX_LABEL : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null });
+    this.post({ type: 'status', workspaceName, provider: cliEng ? cliEng.label : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null, cliEngines: this.cliEngines.toggles() });
     void this.postModels();
   }
 
@@ -1330,17 +1334,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     try {
       const prompt = `${TODO_PROMPT}\n\n${request}`;
       let summary: AgentSummary;
-      if (planner.kind === CLAUDE_KIND) {
-        const cliPath = findClaude();
-        if (!cliPath) throw new Error('Claude Code CLI not found');
-        const model = planner.model === 'default' ? undefined : planner.model;
-        summary = await client.request<AgentSummary>('claude/run', { prompt, taskId: planId, cliPath, chatMode: 'plan', model, ...claudePermissions('plan') }, { signal });
-      } else if (planner.kind === AGY_KIND) {
-        const cliPath = findAgy();
-        if (!cliPath) throw new Error('Antigravity CLI not found');
-        const model = planner.model === 'default' ? undefined : planner.model;
-        const offMcp = this.agyDisabledMcpList();
-        summary = await client.request<AgentSummary>('agy/run', { prompt, taskId: planId, cliPath, chatMode: 'plan', model, useTaskTools: false, ...(offMcp.length ? { disabledMcp: offMcp } : {}), ...agyPermissions('plan') }, { signal });
+      const cliPlanner = this.cliEngines.byId(planner.kind);
+      if (cliPlanner) {
+        const cliPath = cliPlanner.findPath();
+        if (!cliPath) throw new Error(`${cliPlanner.label} not found or disabled in settings`);
+        const params = cliPlanner.buildParams({
+          extensionCtx: this.ctx,
+          mode: 'plan',
+          chromeOn: false,
+          chromePromptNote: () => '',
+          withTaskXHints: (p) => p,
+          onStatusChanged: () => this.refreshStatus(),
+          prompt,
+          taskId: planId,
+          cliPath,
+          model: planner.model,
+          images: [],
+        });
+        if (cliPlanner.id === AGY_KIND) params.useTaskTools = false;
+        summary = await client.request<AgentSummary>(cliPlanner.rpcMethod, params, { signal });
       } else {
         if (!isProviderRef(planner.kind)) throw new Error(`unknown provider ${planner.kind}`);
         const provider = await providerConfigWith(this.ctx.secrets, planner.kind, planner.model);
@@ -1559,9 +1571,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       chrome: this.isChromeOn(target),
       night: this.night,
       usageLimits: {
-        agy: this.agy.limitSummary ?? null,
-        claude: this.claudeUsage.limitSummary ?? null,
-        codex: this.codexUsage.limitSummary ?? null,
+        agy: this.cliEngines.byId(AGY_KIND)?.limitSummary() ?? null,
+        claude: this.cliEngines.byId(CLAUDE_KIND)?.limitSummary() ?? null,
+        codex: this.cliEngines.byId('codex')?.limitSummary() ?? null,
+        grok: this.cliEngines.byId('grok')?.limitSummary() ?? null,
       },
       tabs: this.tabs
         .filter((t) => t.kind === 'chat')
@@ -1627,14 +1640,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           this.refreshStatus();
           break;
         }
-        if (kind === CLAUDE_KIND) {
-          tab.modelChoice = { engine: 'claudeCode', model };
-          await this.saveTabs();
-        } else if (kind === AGY_KIND) {
-          tab.modelChoice = { engine: 'antigravity', model };
-          await this.saveTabs();
-        } else if (kind === CODEX_KIND) {
-          tab.modelChoice = { engine: 'codex', model };
+        if (isCliEngineId(kind)) {
+          tab.modelChoice = { engine: kind, model };
           await this.saveTabs();
         } else if (isProviderRef(kind)) {
           tab.modelChoice = { engine: 'anvil', provider: kind, model };
@@ -2017,28 +2024,27 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const note = [l?.note, complete ? missingNote(l.models, modelFor(ref), local) : undefined].filter(Boolean).join(' ') || undefined;
       groups.push({ kind: ref, brand: refKind(ref), label: refLabel(ref), local, models, loading: this.listing.has(ref), note, error: l?.models.length ? undefined : l?.error });
     }
-    if (findClaude()) groups.push({ kind: CLAUDE_KIND, brand: CLAUDE_KIND, label: CLAUDE_LABEL, local: false, models: withSaved(CLAUDE_MODEL_INFO, claudeModel()).map(row), loading: false, note: this.claudeUsage.note, limit: this.claudeUsage.limitSummary });
-    if (findAgy()) {
-      this.agy.loadModels();
-      const agyModels: ModelInfo[] = [{ id: 'default', capabilities: [], details: "agy's default model" }, ...this.agy.models.map((m) => ({ id: m.id, capabilities: [], details: m.label }))];
-      // Structured 5h usage bar (with weekly bar on hover) for the model picker.
-      groups.push({ kind: AGY_KIND, brand: AGY_KIND, label: AGY_LABEL, local: false, models: withSaved(agyModels, agyModel()).map(row), loading: false, note: this.agy.note, limit: this.agy.limitSummary });
-    }
-    if (findCodex()) {
-      groups.push({ kind: CODEX_KIND, brand: 'openai', label: CODEX_LABEL, local: false, models: withSaved(CODEX_MODEL_INFO, codexModel()).map(row), loading: false, note: this.codexUsage.note, limit: this.codexUsage.limitSummary });
+    for (const cli of this.cliEngines.available()) {
+      groups.push({
+        kind: cli.id,
+        brand: cli.brand,
+        label: cli.label,
+        local: false,
+        models: withSaved(cli.models(), cli.selectedModel()).map(row),
+        loading: false,
+        note: cli.note(),
+        limit: cli.limitSummary(),
+      });
     }
     // `brand` is the provider kind behind a ref (a custom endpoint is openaiCompatible), for the chip colour.
     const tab = this.reviewTab() ?? this.chat;
     const eng = this.tabEngine(tab);
     const tabRef = this.tabProviderRef(tab);
     const chosenModel = this.tabModel(tab);
-    const current = eng === 'claudeCode'
-      ? { kind: CLAUDE_KIND, brand: CLAUDE_KIND, model: chosenModel || 'default' }
-      : eng === AGY_KIND
-        ? { kind: AGY_KIND, brand: AGY_KIND, model: chosenModel || 'default' }
-        : eng === CODEX_KIND
-          ? { kind: CODEX_KIND, brand: 'openai', model: chosenModel || 'default' }
-          : { kind: tabRef, brand: refKind(tabRef), local: refKind(tabRef) === 'ollama', model: chosenModel, window: this.windowFor(tabRef, chosenModel) };
+    const activeCli = this.cliEngines.byId(eng);
+    const current = activeCli
+      ? { kind: activeCli.id, brand: activeCli.brand, model: chosenModel || 'default' }
+      : { kind: tabRef, brand: refKind(tabRef), local: refKind(tabRef) === 'ollama', model: chosenModel, window: this.windowFor(tabRef, chosenModel) };
     this.post({ type: 'models', active: current, groups });
   }
 
@@ -2076,12 +2082,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    * listed too; a failure is shown in the picker instead of hiding the provider's models.
    */
   private async loadModels(force = false): Promise<void> {
-    if (findAgy()) {
-      this.agy.loadModels(force);
-      void this.agy.refreshUsage(force);
+    for (const cli of this.cliEngines.available()) {
+      cli.refreshModels(force);
+      void cli.refreshUsage(force);
     }
-    if (findClaude()) void this.claudeUsage.refreshUsage(force);
-    if (findCodex()) void this.codexUsage.refreshUsage(force);
     const stale = (ref: string) => force || Date.now() - (this.listed.get(ref)?.at ?? 0) > MODEL_LIST_TTL_MS;
     const refs = (await this.pickerRefs()).filter((ref) => !this.listing.has(ref) && stale(ref));
     if (!refs.length) return;
@@ -2252,6 +2256,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         await setSandbox(m.enabled === true);
         this.refreshStatus();
         break;
+      case 'toggleCliEngine':
+        if (isCliEngineId(m.id)) {
+          await this.cliEngines.setEnabled(m.id, m.enabled === true);
+          this.refreshStatus();
+        }
+        break;
       case 'editWaiting':
         if (Number.isInteger(m.index) && typeof m.text === 'string') {
           const [kind, index, text] = [m.kind === 'steer' ? ('steer' as const) : ('queue' as const), m.index as number, m.text];
@@ -2272,14 +2282,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           break;
         }
         const chosen = m.model.trim();
-        if (m.kind === CLAUDE_KIND) {
-          tab.modelChoice = { engine: 'claudeCode', model: chosen };
-          await this.saveTabs();
-        } else if (m.kind === AGY_KIND) {
-          tab.modelChoice = { engine: 'antigravity', model: chosen };
-          await this.saveTabs();
-        } else if (m.kind === CODEX_KIND) {
-          tab.modelChoice = { engine: 'codex', model: chosen };
+        if (isCliEngineId(m.kind)) {
+          tab.modelChoice = { engine: m.kind, model: chosen };
           await this.saveTabs();
         } else if (isProviderRef(m.kind)) {
           tab.modelChoice = { engine: 'anvil', provider: m.kind, model: chosen };
@@ -3604,9 +3608,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (!images.length && /^\/(clear|new)\s*$/i.test(text)) return this.clear();
     const tabEng = this.tabEngine();
     // `/usage` (or `/limits`) with the Antigravity or Claude Code engine: show limits and daily usage.
-    if (!images.length && tabEng === AGY_KIND && /^\/(usage|limits)\s*$/i.test(text)) return void this.agy.show();
-    if (!images.length && tabEng === CLAUDE_KIND && /^\/(usage|limits)\s*$/i.test(text)) return void this.claudeUsage.show();
-    if (!images.length && tabEng === CODEX_KIND && /^\/(usage|limits)\s*$/i.test(text)) return void this.codexUsage.show();
+    const activeCli = this.cliEngines.byId(tabEng);
+    if (!images.length && activeCli && /^\/(usage|limits)\s*$/i.test(text)) return void activeCli.showUsage();
     this.startingTabs.add(tab);
     let run: Run;
     const abort = new AbortController();
@@ -3656,9 +3659,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     // #9 `#` items and #12 the chat mode: the model gets their context; the message shows the user's words.
     // MCP resources (`#mcp:`) are read through the runtime, so it is connected first.
     await this.getClient().then((c) => this.wire(c), () => undefined);
-    const claudeRun = tabEng === 'claudeCode' && !worker;
-    const agyRun = tabEng === AGY_KIND && !worker;
-    const codexRun = tabEng === CODEX_KIND && !worker;
+    const cliAdapter = !worker ? this.cliEngines.byId(tabEng) : undefined;
     const pickedAgent = !text.trimStart().startsWith('@') ? windowChoice().agent : undefined;
     let agentCompleted = false;
     const cleanupRun = async () => {
@@ -3690,18 +3691,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     // the tab marked as running and every later message waiting behind it.
     let full = text;
     try {
-      full = await withHashContext(withDocs(withChatMode(withAgent(text, claudeRun || agyRun || codexRun))));
+      full = await withHashContext(withDocs(withChatMode(withAgent(text, Boolean(cliAdapter)))));
     } catch (e) {
       this.log('warn', `context for the request failed, sending it without: ${describeError(e)}`);
     }
-    if (claudeRun || agyRun || codexRun) {
+    if (cliAdapter) {
       try {
         const task = this.night ? await this.nightTask(full, retry, abort.signal) : full;
-        const summary = agyRun
-          ? await this.sendAgy(text, mode, abort.signal, (o) => (off = o), task, images)
-          : codexRun
-            ? await this.sendCodex(text, mode, abort.signal, (o) => (off = o), task, images)
-            : await this.sendClaude(text, mode, abort.signal, (o) => (off = o), task, images);
+        const summary = await this.sendCli(cliAdapter, text, mode, abort.signal, (o) => (off = o), task, images);
         if (!run.cleared && summary.status === 'completed') agentCompleted = true;
       } catch (e) {
         if (!run.cleared) this.add({ kind: 'error', text: describeError(e), retryText: e instanceof RpcError && e.cancelled ? undefined : text });
@@ -3773,20 +3770,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   private async clearCliSession(taskId: string): Promise<void> {
-    const claude = { ...this.ctx.workspaceState.get<Record<string, string>>(CLAUDE_SESSIONS_KEY, {}) };
-    if (taskId in claude) {
-      delete claude[taskId];
-      await this.ctx.workspaceState.update(CLAUDE_SESSIONS_KEY, claude);
-    }
-    const agy = { ...this.ctx.workspaceState.get<Record<string, string>>(AGY_CONVERSATIONS_KEY, {}) };
-    if (taskId in agy) {
-      delete agy[taskId];
-      await this.ctx.workspaceState.update(AGY_CONVERSATIONS_KEY, agy);
-    }
-    const codex = { ...this.ctx.workspaceState.get<Record<string, string>>(CODEX_SESSIONS_KEY, {}) };
-    if (taskId in codex) {
-      delete codex[taskId];
-      await this.ctx.workspaceState.update(CODEX_SESSIONS_KEY, codex);
+    for (const cli of this.cliEngines.all()) {
+      const map = { ...this.ctx.workspaceState.get<Record<string, string>>(cli.sessionsKey, {}) };
+      if (taskId in map) {
+        delete map[taskId];
+        await this.ctx.workspaceState.update(cli.sessionsKey, map);
+      }
     }
   }
 
@@ -4070,7 +4059,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    * Claude Code agrees; the others through `task-x.plugins.disabled`.
    */
   private async togglePlugin(p: PluginEntry & { source?: string; name?: string }, enable: boolean): Promise<boolean> {
-    if (p.source === 'claude' && findClaude()) return setPlugin(p.id, enable);
+    if (p.source === 'claude' && this.cliEngines.byId(CLAUDE_KIND)?.findPath()) return setPlugin(p.id, enable);
     const c = vscode.workspace.getConfiguration(SECTION);
     const off = new Set(c.get<string[]>('plugins.disabled', []));
     for (const n of [p.id, p.name].filter((x): x is string => !!x)) enable ? off.delete(n) : off.add(n);
@@ -4139,9 +4128,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const targetName = typeof m.cliServerName === 'string' && /^[\w.-]{1,64}$/.test(m.cliServerName) ? m.cliServerName : name;
         if (!cli || !targetName) return this.postMcp();
         const launch = cliAuthLaunch(cli, targetName, {
-          agy: findAgy(),
+          agy: this.cliEngines.byId(AGY_KIND)?.findPath(),
           gemini: this.findCliBin('gemini'),
-          claude: findClaude(),
+          claude: this.cliEngines.byId(CLAUDE_KIND)?.findPath(),
           copilot: this.findCliBin('copilot'),
         });
         if ('error' in launch) {
@@ -4317,28 +4306,42 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return `<conversation_history>\nEarlier turns in this chat tab (context only):\n\n${lines.join('\n\n')}\n</conversation_history>\n\n`;
   }
 
-  /** Runs the request through the Claude Code CLI; follow-ups resume the same Claude session. */
-  private async sendClaude(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<AgentSummary> {
-    const cliPath = findClaude();
-    if (!cliPath) throw new Error('Claude Code CLI not found. Install it (https://docs.anthropic.com/claude-code) or set task-x.claudeCode.path.');
-    if (!(await claudeAuth()).loggedIn) {
-      void vscode.window.showWarningMessage('Sign in to your Anthropic account to use Claude Code.', 'Sign In').then((pick) => pick && claudeSignIn(() => this.refreshStatus()));
-      throw new Error('Not signed in to Anthropic. Run "task-x: Sign In with Anthropic".');
+  /** Unified wrapper for all CLI agent engines (Claude Code, Antigravity/Gemini, Codex, Grok). */
+  private async sendCli(
+    adapter: CliEngineAdapter,
+    text: string,
+    mode: ChatMode,
+    signal: AbortSignal,
+    setOff: (off: () => void) => void,
+    task = text,
+    images: ImageInput[] = [],
+  ): Promise<AgentSummary> {
+    if (!adapter.isEnabled()) {
+      throw new Error(`${adapter.label} is turned off in settings. Enable it in Chat Settings → CLI agents to use it.`);
     }
+    const cliPath = adapter.findPath();
+    if (!cliPath) throw new Error(`${adapter.label} executable not found. Install it or set its path in settings.`);
+    const runCtx: CliRunContext = {
+      extensionCtx: this.ctx,
+      mode,
+      chromeOn: this.isChromeOn(),
+      chromePromptNote: () => this.chromePromptNote(),
+      withTaskXHints: (p, opts) => this.withTaskXHints(p, opts),
+      onStatusChanged: () => this.refreshStatus(),
+    };
+    if (adapter.beforeRun) await adapter.beforeRun(runCtx);
+
     const client = await this.getClient();
-    // Claude Code's permission prompts (MCP tools such as Figma, Bash, edits) come back as agent/requestApproval.
     this.wire(client);
-    this.taskId ??= `c${Date.now()}${randomBytes(3).toString('hex')}`;
+    this.taskId ??= `${adapter.taskIdPrefix}${Date.now()}${randomBytes(3).toString('hex')}`;
     const taskId = this.taskId;
-    const c = vscode.workspace.getConfiguration(SECTION);
-    const sessions = this.ctx.workspaceState.get<Record<string, string>>(CLAUDE_SESSIONS_KEY, {});
+    const sessions = this.ctx.workspaceState.get<Record<string, string>>(adapter.sessionsKey, {});
     const sessionId = sessions[taskId];
     const ed = this.editorContext();
     let prompt = (sessionId ? '' : this.priorHistoryBlock()) + task;
     if (ed.selection) prompt += `\n\nSelected code in ${ed.selection.path} (lines ${ed.selection.startLine}-${ed.selection.endLine}):\n\`\`\`\n${ed.selection.text}\n\`\`\``;
     else if (ed.activeFile) prompt += `\n\n(Active file: ${ed.activeFile})`;
-    const chromeOn = this.isChromeOn();
-    if (chromeOn) prompt += this.chromePromptNote();
+    if (adapter.decoratePrompt) prompt = adapter.decoratePrompt(prompt, runCtx);
     prompt = await this.withSkills(client, prompt, [ed.selection?.path, ed.activeFile].filter((p): p is string => !!p));
     const state: { assistant?: Extract<Item, { kind: 'assistant' }> } = {};
     setOff(
@@ -4351,96 +4354,26 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         }),
       ),
     );
-    const budget = c.get<number>('claudeCode.maxBudgetUsd', 0);
-    const model = this.tabModel();
-    const summary = await client.request<AgentSummary & { sessionId?: string }>(
-      'claude/run',
-      {
-        prompt,
-        taskId,
-        cliPath,
-        chatMode: mode,
-        model: model === 'default' ? undefined : model,
-        subagentModel: claudeSubagentModel(),
-        sessionId,
-        maxBudgetUsd: budget > 0 ? budget : undefined,
-        useTaskTools: useTaskXTools(),
-        images,
-        mcpServers: claudeMcpServers(this.ctx),
-        // MCP servers turned off, and task-x tools turned off in the Tools chip (`mcp__task-x__<tool>`).
-        disabledMcp: [...claudeDisabledMcp(this.ctx), ...(windowChoice().offTools ?? []).map((t) => `task-x__${t}`)],
-        effort: effort(),
-        // Chrome mode: active automatically when Chrome tab(s) are shared via the extension.
-        ...(chromeOn ? { chrome: true } : {}),
-        ...claudePermissions(mode),
-      },
-      { signal },
-    );
-    // Read again: another tab's Claude Code run may have saved its session in the meantime.
-    if (summary.sessionId) await this.ctx.workspaceState.update(CLAUDE_SESSIONS_KEY, { ...this.ctx.workspaceState.get<Record<string, string>>(CLAUDE_SESSIONS_KEY, {}), [taskId]: summary.sessionId });
-    this.claudeUsage.recordRun(summary);
-    void this.claudeUsage.refreshUsage(true);
-    this.add({ kind: 'summary', ...summaryText(summary) });
-    this.noteOperations(summary);
-    await this.commitTask(summary, text);
-    this.finished(summary, text);
-    void this.refreshChanges();
-    return summary;
-  }
-
-  /** Runs the request through the Antigravity CLI (agy); follow-ups continue the same agy conversation. */
-  private async sendAgy(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<AgentSummary> {
-    const cliPath = findAgy();
-    if (!cliPath) throw new Error('Antigravity CLI (agy) not found. Install it, or set task-x.agy.path.');
-    const client = await this.getClient();
-    this.wire(client);
-    this.taskId ??= `c${Date.now()}${randomBytes(3).toString('hex')}`;
-    const taskId = this.taskId;
-    const conversations = this.ctx.workspaceState.get<Record<string, string>>(AGY_CONVERSATIONS_KEY, {});
-    const conversationId = conversations[taskId];
-    const ed = this.editorContext();
-    const perms = agyPermissions(mode);
-    const useTaskTools = useTaskXTools();
-    let prompt = (conversationId ? '' : this.priorHistoryBlock()) + task;
-    if (ed.selection) prompt += `\n\nSelected code in ${ed.selection.path} (lines ${ed.selection.startLine}-${ed.selection.endLine}):\n\`\`\`\n${ed.selection.text}\n\`\`\``;
-    else if (ed.activeFile) prompt += `\n\n(Active file: ${ed.activeFile})`;
-    if (perms.sandbox === false) prompt += '\n\n(Terminal sandbox is disabled for this session; run commands directly without passing BypassSandbox.)';
-    const chromeOn = this.isChromeOn();
-    prompt = this.withTaskXHints(prompt, { useTaskTools, chrome: chromeOn });
-    prompt = await this.withSkills(client, prompt, [ed.selection?.path, ed.activeFile].filter((p): p is string => !!p));
-    const state: { assistant?: Extract<Item, { kind: 'assistant' }> } = {};
-    setOff(
-      client.onNotification(
-        'agent/event',
-        // Bound to this run's tab: the event arrives outside the run's async context.
-        AsyncResource.bind((p: unknown) => {
-          const { taskId: id, event } = p as AgentEventParams;
-          if (id === taskId) this.onEvent(event, state);
-        }),
-      ),
-    );
-    const model = this.tabModel();
-    const offTools = (windowChoice().offTools ?? []).filter((t) => /^[\w.-]{1,64}$/.test(t));
-    const offMcp = this.agyDisabledMcpList();
-    const params: AgyRunParams = {
+    const params = adapter.buildParams({
+      ...runCtx,
       prompt,
       taskId,
       cliPath,
-      chatMode: mode,
-      model: model === 'default' ? undefined : model,
-      conversationId,
-      effort: effort(),
-      useTaskTools,
-      ...(offTools.length ? { disabledTools: offTools } : {}),
-      ...(offMcp.length ? { disabledMcp: offMcp } : {}),
-      ...(chromeOn ? { chrome: true } : {}),
+      model: this.tabModel(),
+      sessionId,
       images,
-      ...perms,
-    };
+    });
     try {
-      const summary = await client.request<AgentSummary & { conversationId?: string }>('agy/run', params, { signal });
-      // Read again: another tab's agy run may have saved its conversation in the meantime.
-      if (summary.conversationId) await this.ctx.workspaceState.update(AGY_CONVERSATIONS_KEY, { ...this.ctx.workspaceState.get<Record<string, string>>(AGY_CONVERSATIONS_KEY, {}), [taskId]: summary.conversationId });
+      const summary = await client.request<AgentSummary & { sessionId?: string; conversationId?: string }>(adapter.rpcMethod, params, { signal });
+      const nextSession = summary[adapter.sessionField];
+      if (nextSession) {
+        // Read again: another tab's run may have saved its session in the meantime.
+        await this.ctx.workspaceState.update(adapter.sessionsKey, {
+          ...this.ctx.workspaceState.get<Record<string, string>>(adapter.sessionsKey, {}),
+          [taskId]: nextSession,
+        });
+      }
+      if (!adapter.refreshOnFinally) adapter.recordRun(summary);
       this.add({ kind: 'summary', ...summaryText(summary) });
       this.noteOperations(summary);
       await this.commitTask(summary, text);
@@ -4448,63 +4381,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       void this.refreshChanges();
       return summary;
     } finally {
-      // Every run spends quota: show what is left.
-      void this.agy.refreshUsage(true);
+      if (adapter.refreshOnFinally) void adapter.refreshUsage(true);
     }
-  }
-
-  /** Runs the request through OpenAI's Codex CLI (`codex exec --json`); follow-ups resume the same thread. */
-  private async sendCodex(text: string, mode: ChatMode, signal: AbortSignal, setOff: (off: () => void) => void, task = text, images: ImageInput[] = []): Promise<AgentSummary> {
-    const cliPath = findCodex();
-    if (!cliPath) throw new Error('Codex CLI (codex) not found. Install @openai/codex or set task-x.codex.path.');
-    const client = await this.getClient();
-    this.wire(client);
-    this.taskId ??= `c${Date.now()}${randomBytes(3).toString('hex')}`;
-    const taskId = this.taskId;
-    const sessions = this.ctx.workspaceState.get<Record<string, string>>(CODEX_SESSIONS_KEY, {});
-    const sessionId = sessions[taskId];
-    const ed = this.editorContext();
-    let prompt = (sessionId ? '' : this.priorHistoryBlock()) + task;
-    if (ed.selection) prompt += `\n\nSelected code in ${ed.selection.path} (lines ${ed.selection.startLine}-${ed.selection.endLine}):\n\`\`\`\n${ed.selection.text}\n\`\`\``;
-    else if (ed.activeFile) prompt += `\n\n(Active file: ${ed.activeFile})`;
-    prompt = await this.withSkills(client, prompt, [ed.selection?.path, ed.activeFile].filter((p): p is string => !!p));
-    const state: { assistant?: Extract<Item, { kind: 'assistant' }> } = {};
-    setOff(
-      client.onNotification(
-        'agent/event',
-        AsyncResource.bind((p: unknown) => {
-          const { taskId: id, event } = p as AgentEventParams;
-          if (id === taskId) this.onEvent(event, state);
-        }),
-      ),
-    );
-    const model = this.tabModel();
-    const params: CodexRunParams = {
-      prompt,
-      taskId,
-      cliPath,
-      chatMode: mode,
-      model: model === 'default' ? undefined : model,
-      sessionId,
-      effort: effort(),
-      images,
-      ...codexPermissions(mode),
-    };
-    const summary = await client.request<AgentSummary & { sessionId?: string }>('codex/run', params, { signal });
-    if (summary.sessionId) {
-      await this.ctx.workspaceState.update(CODEX_SESSIONS_KEY, {
-        ...this.ctx.workspaceState.get<Record<string, string>>(CODEX_SESSIONS_KEY, {}),
-        [taskId]: summary.sessionId,
-      });
-    }
-    this.codexUsage.recordRun(summary);
-    void this.codexUsage.refreshUsage(true);
-    this.add({ kind: 'summary', ...summaryText(summary) });
-    this.noteOperations(summary);
-    await this.commitTask(summary, text);
-    this.finished(summary, text);
-    void this.refreshChanges();
-    return summary;
   }
 
   private html(webview: vscode.Webview, media: vscode.Uri): string {
