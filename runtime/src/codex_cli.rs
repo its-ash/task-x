@@ -2,7 +2,7 @@
 //! JSONL event stream onto the same `agent/event` stream as the built-in agent, Claude Code, and
 //! Antigravity engines. File edits are recorded in the edit log so they can be reviewed or undone.
 
-use crate::cli_common::{DriverOutcome, Host, StreamingCliDriver, StreamingCliSpec, clip, run_streaming_cli};
+use crate::cli_common::{DriverOutcome, Host, StreamingCliDriver, StreamingCliSpec, SubagentTracker, clip, run_streaming_cli};
 use crate::provider::{ContentPart, Message, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -163,6 +163,7 @@ fn save_images(images: &[crate::provider::types::ImageInput]) -> Option<(TempIma
 #[derive(Default)]
 struct Mapper {
     session_id: Option<String>,
+    model: String,
     text: String,
     tool_calls: usize,
     iterations: usize,
@@ -171,6 +172,7 @@ struct Mapper {
     output_tokens: u64,
     error: Option<String>,
     started_tools: HashMap<String, String>,
+    subagents: SubagentTracker,
     seen_text: HashMap<String, usize>,
     transcript: Vec<Message>,
 }
@@ -288,6 +290,11 @@ impl Mapper {
                     "tool": "edit_file",
                     "input": { "changes": item["changes"].clone() },
                 }));
+            }
+            "collab_tool_call" | "spawn_agent" | "subagent" => {
+                self.tool_calls += 1;
+                let input = if item["arguments"].is_object() { &item["arguments"] } else { item };
+                out.push(self.subagents.start(&id, KIND, input, &self.model));
             }
             _ => {}
         }
@@ -407,6 +414,19 @@ impl Mapper {
                     "output": item["query"].as_str().unwrap_or_default(),
                 }));
             }
+            "collab_tool_call" | "spawn_agent" | "subagent" => {
+                if !self.subagents.contains(&id) {
+                    self.handle_item_started(item, out);
+                }
+                let ok = item["error"].is_null() && item["status"].as_str() != Some("failed");
+                let err = (!ok).then(|| item["error"].as_str().map(str::to_owned).unwrap_or_else(|| item["error"].to_string()));
+                let output = item["result"]
+                    .as_str()
+                    .or_else(|| item["output"].as_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| if item["result"].is_null() { String::new() } else { item["result"].to_string() });
+                out.extend(self.subagents.finish(&id, ok, &output, err, None));
+            }
             _ => {}
         }
     }
@@ -459,6 +479,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     };
     let mut driver = Some(Mapper {
         session_id: p.session_id,
+        model: p.model.unwrap_or_default(),
         ..Default::default()
     });
     run_streaming_cli(host, spec, &mut driver, cancel).await

@@ -1109,6 +1109,147 @@ pub struct DriverOutcome {
     pub transcript: Vec<Message>,
 }
 
+/// Maps a CLI subagent's type or name onto task-x's 5 display roles (explicit `agent` wins over `name`).
+pub fn subagent_role(agent: &str, name: &str) -> &'static str {
+    let classify = |raw: &str| -> Option<&'static str> {
+        let s = raw.to_ascii_lowercase();
+        if s.contains("review") || s.contains("audit") || s.contains("security") {
+            Some("review")
+        } else if s.contains("test") || s.contains("qa") {
+            Some("testing")
+        } else if s.contains("doc") {
+            Some("documentation")
+        } else if s.contains("explore") || s.contains("research") || s.contains("search") || s.contains("plan") {
+            Some("research")
+        } else {
+            None
+        }
+    };
+    classify(agent).or_else(|| classify(name)).unwrap_or("implementation")
+}
+
+/// Whether a tool name represents spawning a subagent in external CLIs (Grok, Claude, Codex, etc.).
+pub fn is_subagent_tool(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "spawn_subagent" | "spawn_agent" | "invoke_subagent" | "run_subagent" | "subagent" | "task" | "agent" | "collab_tool_call"
+    )
+}
+
+struct TrackedSubagent {
+    name: String,
+    role: &'static str,
+    agent: String,
+    done: bool,
+}
+
+/// Tracks subagents spawned by any external CLI engine and emits standard `subagentStarted`,
+/// `subagent`, and `subagentFinished` events so the extension's Agents view & subagent tabs
+/// display them uniformly across Claude, Antigravity, Codex, and Grok.
+#[derive(Default)]
+pub struct SubagentTracker {
+    items: HashMap<String, TrackedSubagent>,
+}
+
+impl SubagentTracker {
+    pub fn contains(&self, id: &str) -> bool {
+        self.items.contains_key(id)
+    }
+
+    pub fn start(&mut self, id: &str, kind: &str, input: &Value, default_model: &str) -> Value {
+        let agent = input["subagent_type"]
+            .as_str()
+            .or_else(|| input["agent"].as_str())
+            .or_else(|| input["type_name"].as_str())
+            .or_else(|| input["agent_type"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("general-purpose")
+            .to_owned();
+        let desc = input["description"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let name = input["name"]
+            .as_str()
+            .or_else(|| input["role"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(desc)
+            .unwrap_or(agent.as_str())
+            .to_owned();
+        let objective = input["prompt"]
+            .as_str()
+            .or_else(|| input["message"].as_str())
+            .or_else(|| input["objective"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or(desc)
+            .unwrap_or_default();
+        let role = subagent_role(&agent, &name);
+        let model = input["model"].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default_model).to_owned();
+        let ev = json!({
+            "type": "subagentStarted",
+            "name": name,
+            "taskId": id,
+            "role": role,
+            "agent": agent,
+            "objective": clip(objective, 500),
+            "kind": kind,
+            "model": model,
+            "dir": null,
+            "step": null,
+        });
+        self.items.insert(id.to_owned(), TrackedSubagent { name, role, agent, done: false });
+        ev
+    }
+
+    pub fn finish(&mut self, id: &str, ok: bool, output: &str, error: Option<String>, worktree: Option<String>) -> Vec<Value> {
+        let Some(sub) = self.items.get_mut(id).filter(|s| !s.done) else {
+            return Vec::new();
+        };
+        sub.done = true;
+        let mut out = Vec::new();
+        if !output.trim().is_empty() {
+            out.push(json!({
+                "type": "subagent",
+                "name": sub.name,
+                "taskId": id,
+                "event": { "type": "textDelta", "text": clip(output, 40_000) },
+            }));
+        }
+        out.push(json!({
+            "type": "subagentFinished",
+            "name": sub.name,
+            "taskId": id,
+            "role": sub.role,
+            "agent": sub.agent,
+            "status": if ok { "completed" } else { "failed" },
+            "error": error,
+            "worktree": worktree,
+        }));
+        out
+    }
+
+    pub fn close_open(&mut self, status: &str) -> Vec<Value> {
+        let mut out = Vec::new();
+        for (id, sub) in &mut self.items {
+            if sub.done {
+                continue;
+            }
+            sub.done = true;
+            out.push(json!({
+                "type": "subagentFinished",
+                "name": sub.name,
+                "taskId": id,
+                "role": sub.role,
+                "agent": sub.agent,
+                "status": status,
+                "error": null,
+                "worktree": null,
+            }));
+        }
+        out
+    }
+}
+
 /// Per-CLI event mapper plugged into `run_streaming_cli`.
 pub trait StreamingCliDriver: Send {
     fn feed(&mut self, event: &Value) -> Vec<Value>;

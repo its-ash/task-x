@@ -3,7 +3,7 @@
 //! built-in agent, Claude Code, Antigravity, and Codex engines. File edits are detected and
 //! recorded in the edit log so they can be reviewed, kept, or undone like any other agent edit.
 
-use crate::cli_common::{DriverOutcome, Host, StreamingCliDriver, StreamingCliSpec, clip, run_streaming_cli};
+use crate::cli_common::{DriverOutcome, Host, StreamingCliDriver, StreamingCliSpec, SubagentTracker, clip, is_subagent_tool, run_streaming_cli};
 use crate::provider::{ContentPart, Message, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -225,9 +225,44 @@ fn format_tool_result(res: &Value) -> (bool, String) {
     (true, res.to_string())
 }
 
+fn extract_subagent_result(tc: &Value) -> (bool, String, Option<String>, Option<String>) {
+    let res = tc.get("function").and_then(|f| f.get("result")).or_else(|| {
+        tc.as_object().and_then(|o| {
+            o.iter()
+                .find(|(k, v)| *k != "startedAtMs" && *k != "completedAtMs" && v.is_object())
+                .and_then(|(_, v)| v.get("result"))
+        })
+    });
+    let Some(res) = res else {
+        return (true, String::new(), None, None);
+    };
+    if let Some(err) = res.get("error").or_else(|| res.get("rejected")) {
+        let msg = err
+            .get("error")
+            .and_then(Value::as_str)
+            .or_else(|| err.as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| err.to_string());
+        return (false, String::new(), Some(msg), None);
+    }
+    if let Some(ok) = res.get("success") {
+        let output = ok
+            .get("output")
+            .and_then(Value::as_str)
+            .or_else(|| ok.get("content").and_then(Value::as_str))
+            .or_else(|| ok.as_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| ok.to_string());
+        let worktree = ok.get("worktree_path").and_then(Value::as_str).map(str::to_owned);
+        return (true, output, None, worktree);
+    }
+    (true, res.to_string(), None, None)
+}
+
 #[derive(Default)]
 struct Mapper {
     session_id: Option<String>,
+    model: String,
     text: String,
     turn_text: String,
     tool_calls: usize,
@@ -239,6 +274,7 @@ struct Mapper {
     cost_usd: Option<f64>,
     error: Option<String>,
     started_tools: HashMap<String, String>,
+    subagents: SubagentTracker,
     transcript: Vec<Message>,
 }
 
@@ -266,6 +302,9 @@ impl Mapper {
         }
         match v["type"].as_str().unwrap_or_default() {
             "system" => {
+                if let Some(m) = v["model"].as_str().filter(|s| !s.is_empty()) {
+                    self.model = m.to_owned();
+                }
                 if v["subtype"].as_str() == Some("init") && self.iterations == 0 {
                     self.iterations = 1;
                     out.push(json!({ "type": "iteration", "n": 1 }));
@@ -310,47 +349,73 @@ impl Mapper {
                 self.flush_turn_text(&mut out);
                 let call_id = v["call_id"].as_str().unwrap_or_default().to_owned();
                 let (name, input, result) = extract_tool_info(&v["tool_call"]);
+                let is_sub = is_subagent_tool(&name) || self.subagents.contains(&call_id);
                 match v["subtype"].as_str().unwrap_or_default() {
                     "started" => {
                         self.tool_calls += 1;
-                        self.started_tools.insert(call_id.clone(), name.clone());
-                        out.push(json!({
-                            "type": "toolStarted",
-                            "callId": call_id,
-                            "tool": name,
-                            "input": input,
-                        }));
-                    }
-                    "completed" => {
-                        let tool_name = self.started_tools.remove(&call_id).unwrap_or_else(|| {
-                            self.tool_calls += 1;
+                        if is_sub {
+                            out.push(self.subagents.start(&call_id, KIND, &input, &self.model));
+                        } else {
+                            self.started_tools.insert(call_id.clone(), name.clone());
                             out.push(json!({
                                 "type": "toolStarted",
                                 "callId": call_id,
                                 "tool": name,
                                 "input": input,
                             }));
-                            name
-                        });
-                        let (ok, raw_out) = result.unwrap_or((true, String::new()));
-                        let clipped = clip(&raw_out, MAX_TOOL_OUTPUT);
-                        out.push(json!({
-                            "type": "toolFinished",
-                            "callId": call_id,
-                            "tool": tool_name,
-                            "ok": ok,
-                            "output": clipped,
-                        }));
-                        if !raw_out.is_empty() {
-                            self.transcript.push(Message {
-                                role: Role::User,
-                                content: vec![ContentPart::ToolResult {
-                                    tool_use_id: call_id,
-                                    tool_name: Some(tool_name),
-                                    content: clip(&raw_out, MAX_RECORD_OUTPUT),
-                                    is_error: !ok,
-                                }],
+                        }
+                    }
+                    "completed" => {
+                        if is_sub {
+                            if !self.subagents.contains(&call_id) {
+                                self.tool_calls += 1;
+                                out.push(self.subagents.start(&call_id, KIND, &input, &self.model));
+                            }
+                            let (ok, output, err, worktree) = extract_subagent_result(&v["tool_call"]);
+                            out.extend(self.subagents.finish(&call_id, ok, &output, err.clone(), worktree));
+                            let rec_out = if !output.is_empty() { output } else { err.unwrap_or_default() };
+                            if !rec_out.is_empty() {
+                                self.transcript.push(Message {
+                                    role: Role::User,
+                                    content: vec![ContentPart::ToolResult {
+                                        tool_use_id: call_id,
+                                        tool_name: Some(name),
+                                        content: clip(&rec_out, MAX_RECORD_OUTPUT),
+                                        is_error: !ok,
+                                    }],
+                                });
+                            }
+                        } else {
+                            let tool_name = self.started_tools.remove(&call_id).unwrap_or_else(|| {
+                                self.tool_calls += 1;
+                                out.push(json!({
+                                    "type": "toolStarted",
+                                    "callId": call_id,
+                                    "tool": name,
+                                    "input": input,
+                                }));
+                                name
                             });
+                            let (ok, raw_out) = result.unwrap_or((true, String::new()));
+                            let clipped = clip(&raw_out, MAX_TOOL_OUTPUT);
+                            out.push(json!({
+                                "type": "toolFinished",
+                                "callId": call_id,
+                                "tool": tool_name,
+                                "ok": ok,
+                                "output": clipped,
+                            }));
+                            if !raw_out.is_empty() {
+                                self.transcript.push(Message {
+                                    role: Role::User,
+                                    content: vec![ContentPart::ToolResult {
+                                        tool_use_id: call_id,
+                                        tool_name: Some(tool_name),
+                                        content: clip(&raw_out, MAX_RECORD_OUTPUT),
+                                        is_error: !ok,
+                                    }],
+                                });
+                            }
                         }
                     }
                     _ => {}
@@ -358,6 +423,8 @@ impl Mapper {
             }
             "result" => {
                 self.flush_turn_text(&mut out);
+                let is_err = v["is_error"].as_bool().unwrap_or(false) || v["subtype"].as_str() == Some("error");
+                out.extend(self.subagents.close_open(if is_err { "failed" } else { "completed" }));
                 let u = &v["usage"];
                 self.input_tokens = u["inputTokens"].as_u64().or_else(|| u["input_tokens"].as_u64()).unwrap_or(self.input_tokens);
                 self.output_tokens = u["outputTokens"].as_u64().or_else(|| u["output_tokens"].as_u64()).unwrap_or(self.output_tokens);
@@ -376,7 +443,6 @@ impl Mapper {
                     },
                     "costUsd": self.cost_usd.unwrap_or(0.0),
                 }));
-                let is_err = v["is_error"].as_bool().unwrap_or(false) || v["subtype"].as_str() == Some("error");
                 if is_err {
                     let msg = v["result"].as_str().or_else(|| v["error"].as_str()).unwrap_or("Grok CLI returned an error").to_owned();
                     self.error = Some(msg.clone());
@@ -568,5 +634,55 @@ mod tests {
         assert_eq!(m.output_tokens, 20);
         assert_eq!(m.cache_read_tokens, 10);
         assert_eq!(m.tool_calls, 1);
+    }
+
+    #[test]
+    fn maps_spawn_subagent_into_subagent_viewer_events() {
+        let mut m = Mapper::default();
+        m.feed(&json!({ "type": "system", "subtype": "init", "session_id": "s-2", "model": "grok-4.7" }));
+
+        let start = m.feed(&json!({
+            "type": "tool_call",
+            "subtype": "started",
+            "call_id": "sub-1",
+            "tool_call": {
+                "function": {
+                    "name": "spawn_subagent",
+                    "arguments": r#"{"description":"Explore tests","prompt":"List test files","subagent_type":"explore"}"#
+                }
+            }
+        }));
+        assert_eq!(start.len(), 1);
+        assert_eq!(start[0]["type"], "subagentStarted");
+        assert_eq!(start[0]["taskId"], "sub-1");
+        assert_eq!(start[0]["name"], "Explore tests");
+        assert_eq!(start[0]["role"], "research");
+        assert_eq!(start[0]["kind"], "grok");
+        assert_eq!(start[0]["model"], "grok-4.7");
+
+        let done = m.feed(&json!({
+            "type": "tool_call",
+            "subtype": "completed",
+            "call_id": "sub-1",
+            "tool_call": {
+                "function": {
+                    "name": "spawn_subagent",
+                    "arguments": r#"{"description":"Explore tests","prompt":"List test files"}"#,
+                    "result": {
+                        "success": {
+                            "type": "SubagentCompleted",
+                            "output": "Found 12 tests",
+                            "worktree_path": null
+                        }
+                    }
+                }
+            }
+        }));
+        assert_eq!(done.len(), 2);
+        assert_eq!(done[0]["type"], "subagent");
+        assert_eq!(done[0]["event"]["type"], "textDelta");
+        assert_eq!(done[0]["event"]["text"], "Found 12 tests");
+        assert_eq!(done[1]["type"], "subagentFinished");
+        assert_eq!(done[1]["status"], "completed");
     }
 }

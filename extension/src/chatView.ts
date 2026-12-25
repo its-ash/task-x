@@ -3357,7 +3357,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.claudeUsage.recordRateLimit(e.info);
         break;
       case 'subagentStarted':
-        this.add({ kind: 'lane', taskId: e.taskId, name: e.name, role: e.role, agent: e.agent ?? null, objective: e.objective, model: e.model, step: e.step, status: 'running', steps: [], dir: e.dir, stoppable: e.kind !== 'claudeCode' && e.kind !== 'antigravity', startedMs: Date.now() });
+        this.add({ kind: 'lane', taskId: e.taskId, name: e.name, role: e.role, agent: e.agent ?? null, objective: e.objective, model: e.model, step: e.step, status: 'running', steps: [], dir: e.dir, stoppable: !isCliEngineId(e.kind), startedMs: Date.now() });
         this.openSubagentTab(e);
         break;
       case 'subagentFinished': {
