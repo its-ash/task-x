@@ -99,6 +99,9 @@ pub struct Params {
     /// and a deleting command still follow their own rules.
     #[serde(default)]
     pub allow_tools: Vec<String>,
+    /// Auto mode: task-x edit tools may write files outside the workspace that the user owns.
+    #[serde(default)]
+    pub allow_outside_edit: bool,
 }
 
 /// The task-x browser tool as Claude Code names it.
@@ -435,6 +438,9 @@ pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, 
         }
         if p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
             env.insert(crate::mcp_server::READ_ONLY_ENV.into(), json!("1"));
+        }
+        if p.allow_outside_edit && !p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
+            env.insert(crate::mcp_server::ALLOW_OUTSIDE_EDIT_ENV.into(), json!("1"));
         }
         if !env.is_empty() {
             server["env"] = Value::Object(env);
@@ -1383,6 +1389,7 @@ pub(crate) async fn spawn_bridge(
     deny: Vec<String>,
     allow: Vec<String>,
     read_only: bool,
+    allow_outside_edit: bool,
 ) -> Result<Bridge, String> {
     let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("could not start the approval listener: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
@@ -1406,6 +1413,7 @@ pub(crate) async fn spawn_bridge(
                     seen: seen.clone(),
                     edits: edits.clone(),
                     task_id: Some(tid.clone()),
+                    allow_outside_edit,
                 })
             }),
             sent: sent.clone(),
@@ -1496,6 +1504,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
             p.deny_tools.clone(),
             p.allow_tools.clone(),
             read_only,
+            p.allow_outside_edit && !read_only,
         )
         .await?;
         (b.wakeups, b.sent, b.delivered, b.finished, b.finished_seen, Some(b.task), Some(b.env_value))
@@ -2091,6 +2100,7 @@ mod tests {
             chrome: false,
             deny_tools: Vec::new(),
             allow_tools: Vec::new(),
+            allow_outside_edit: false,
         };
         validate(&p).unwrap();
         assert!(validate(&Params { subagent_model: Some("--model opus".into()), ..p.clone() }).is_err(), "no flags through the model name");
@@ -2341,6 +2351,7 @@ mod tests {
                     seen: seen.clone(),
                     edits: edits.clone(),
                     task_id: None,
+                    allow_outside_edit: false,
                 })
             }),
             sent: sent.clone(),

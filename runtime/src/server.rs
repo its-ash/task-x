@@ -1059,6 +1059,7 @@ impl Server {
             seen: self.seen.clone(),
             edits: self.edits.clone(),
             task_id: None,
+            allow_outside_edit: self.policy.read().unwrap_or_else(std::sync::PoisonError::into_inner).outside_edits(),
         }))
     }
 

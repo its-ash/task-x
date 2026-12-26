@@ -424,6 +424,8 @@ export interface AgyRunParams {
   denyTools?: string[];
   /** `task-x.agent.allowTools`. Matching task-x tools never ask. */
   allowTools?: string[];
+  /** Auto mode: task-x edit tools may write files outside the workspace that the user owns. */
+  allowOutsideEdit?: boolean;
 }
 
 /**
@@ -450,7 +452,7 @@ export interface CodexRunParams {
 /**
  * `grok/run` params: one request through the Grok CLI (`grok --output-format stream-json`).
  * Returns an `AgentSummary` with `engine: 'grok'` and `sessionId` (Grok session UUID) for follow-up turns.
- * A finished turn stays `completed` when Grok then exits 1 for leftover background work or a later turn; the chat gets a `warning`.
+ * The runtime waits up to 6 hours for Grok background work. A finished turn stays `completed` when Grok then exits 1 for leftover background work or a later turn; the chat gets a `warning`.
  */
 export interface GrokRunParams {
   prompt: string;
@@ -562,6 +564,8 @@ export interface PolicyConfig {
   deny: string[];
   allowAll?: boolean;
   editMode?: EditMode;
+  /** Auto only. Edit tools may write a file outside the workspace when the user owns it. */
+  allowOutsideEdit?: boolean;
 }
 
 export type QuestionKind = 'radio' | 'checkbox';

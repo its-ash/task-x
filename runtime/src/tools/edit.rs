@@ -195,7 +195,7 @@ pub fn diff(rel: &str, before: Option<&str>, after: Option<&str>) -> String {
 }
 
 fn load(c: &ToolCtx, raw: &str) -> Result<(PathBuf, String, String), ToolError> {
-    let (abs, rel) = c.resolve_existing(raw)?;
+    let (abs, rel) = c.resolve_write_existing(raw)?;
     let text = read_existing(&abs, &rel)?;
     Ok((abs, rel, text))
 }
@@ -587,7 +587,7 @@ fn edit_files(c: &ToolCtx, input: Value) -> ToolResult {
                 continue;
             }
         };
-        let (abs, rel) = match c.resolve_existing(&e.path) {
+        let (abs, rel) = match c.resolve_write_existing(&e.path) {
             Ok(p) => p,
             Err(err) => {
                 errors.push((err.kind, format!("- edits[{k}]: {}", err.message)));
@@ -952,7 +952,7 @@ fn create_file(c: &ToolCtx, input: Value) -> ToolResult {
         overwrite: bool,
     }
     let i: In = parse(input)?;
-    let (abs, rel) = c.resolve(&i.path)?;
+    let (abs, rel) = c.resolve_write(&i.path)?;
     if abs.is_dir() {
         return Err(ToolError::invalid(format!("{rel} is a directory")));
     }
@@ -993,7 +993,7 @@ fn rename_file(c: &ToolCtx, input: Value) -> ToolResult {
     }
     let i: In = parse(input)?;
     let (from_abs, from_rel, text) = load(c, &i.from)?;
-    let (to_abs, to_rel) = c.resolve(&i.to)?;
+    let (to_abs, to_rel) = c.resolve_write(&i.to)?;
     if to_abs.exists() {
         return Err(ToolError::new(ToolErrorKind::Conflict, format!("{to_rel} already exists")));
     }
@@ -1033,7 +1033,7 @@ fn transfer(c: &ToolCtx, input: Value, moving: bool) -> ToolResult {
     let i: TransferIn = parse(input)?;
     c.check_cancel()?;
     let (from_abs, from_label, outside) = c.resolve_source(&i.from)?;
-    let (to_abs, to_rel) = c.resolve(&i.to)?;
+    let (to_abs, to_rel) = c.resolve_write(&i.to)?;
     if to_abs == from_abs {
         return Err(ToolError::invalid(format!("{to_rel} is the same file as {from_label}; nothing to do")));
     }
@@ -1111,7 +1111,7 @@ fn apply_patch(c: &ToolCtx, input: Value) -> ToolResult {
     let mut changes = Vec::new();
     for fp in &files {
         let target = fp.new_path.as_ref().or(fp.old_path.as_ref()).ok_or_else(|| ToolError::invalid("patch has no file path"))?;
-        let (abs, rel) = c.resolve(target)?;
+        let (abs, rel) = c.resolve_write(target)?;
         if changes.iter().any(|ch: &Change| ch.rel == rel) {
             return Err(ToolError::invalid(format!("{rel} appears twice in the patch")));
         }
@@ -1129,7 +1129,7 @@ fn apply_patch(c: &ToolCtx, input: Value) -> ToolResult {
         };
         if let (Some(old), Some(new)) = (&fp.old_path, &fp.new_path) {
             if old != new {
-                let (old_abs, old_rel) = c.resolve(old)?;
+                let (old_abs, old_rel) = c.resolve_write(old)?;
                 changes.push(Change { abs: old_abs, rel: old_rel, before: before.clone(), after: None });
                 changes.push(Change { abs, rel, before: None, after });
                 continue;

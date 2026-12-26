@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { editMode, effort, isProviderRef, providerConfig, providerConfigWith, settings, SECTION, toolModels, windowChoice } from './config.js';
+import { allowOutsideEdit, editMode, effort, isProviderRef, providerConfig, providerConfigWith, settings, SECTION, toolModels, windowChoice } from './config.js';
 import { type ChatMode, type EditorContext, type ImageInput, type PolicyConfig, type PriceRule, type ProviderConfig, ROLES, type Role, type RunScope } from './protocol.js';
 
 const TASK_KINDS = ['question', 'bugInvestigation', 'codeModification', 'newFeature', 'refactoring', 'testing', 'documentation', 'repositoryWide', 'architecture'];
@@ -24,7 +24,7 @@ export function policy(): PolicyConfig {
   // allowAll keeps MCP tools offered in read-only chat modes when nothing asks.
   // Tools turned off in the chat's Tools chip are refused like `agent.denyTools`.
   const off = (windowChoice().offTools ?? []).filter((t) => /^[\w.-]{1,64}$/.test(t));
-  return { mode: 'autonomous', allow: strings('agent.allowTools'), deny: [...new Set([...strings('agent.denyTools'), ...off])], allowAll: em === 'auto', editMode: em };
+  return { mode: 'autonomous', allow: strings('agent.allowTools'), deny: [...new Set([...strings('agent.denyTools'), ...off])], allowAll: em === 'auto', editMode: em, allowOutsideEdit: allowOutsideEdit() };
 }
 
 export function limits() {

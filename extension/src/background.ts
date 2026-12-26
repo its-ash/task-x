@@ -116,6 +116,7 @@ export class BackgroundTasks implements vscode.Disposable {
             ...claudePermissions(mode),
             denyTools: policy().deny,
             allowTools: policy().allow,
+            allowOutsideEdit: policy().allowOutsideEdit === true,
           },
           { signal: task.abort!.signal },
         );
@@ -138,6 +139,7 @@ export class BackgroundTasks implements vscode.Disposable {
             ...agyPermissions(mode),
             denyTools: policy().deny,
             allowTools: policy().allow,
+            allowOutsideEdit: policy().allowOutsideEdit === true,
           },
           { signal: task.abort!.signal },
         );

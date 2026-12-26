@@ -23,6 +23,7 @@ pub const SERVER_NAME: &str = "task-x";
 pub const DISABLED_TOOLS_ENV: &str = "TASK_X_DISABLED_TOOLS";
 pub const DENY_TOOLS_ENV: &str = "TASK_X_DENY_TOOLS";
 pub const READ_ONLY_ENV: &str = "TASK_X_READ_ONLY";
+pub const ALLOW_OUTSIDE_EDIT_ENV: &str = "TASK_X_ALLOW_OUTSIDE_EDIT";
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const MAX_LINE: usize = 32 * 1024 * 1024;
 /// Other processes (builds, the user) change files too; search tools rescan at most this often.
@@ -54,6 +55,8 @@ pub struct McpServer {
     deny: Vec<String>,
     /// Ask/Plan and `--read-only`: writes and commands are refused.
     read_only: bool,
+    /// `TASK_X_ALLOW_OUTSIDE_EDIT=1`: edit tools may write files outside the workspace that the user owns.
+    allow_outside_edit: bool,
     /// Where the `approve` tool and forwarded tool calls reach the live runtime (`<addr> <token>`).
     approval: Option<(String, String)>,
 }
@@ -88,6 +91,7 @@ impl McpServer {
             .map(str::to_owned)
             .collect();
         let read_only = std::env::var(READ_ONLY_ENV).ok().as_deref() == Some("1");
+        let allow_outside_edit = !read_only && std::env::var(ALLOW_OUTSIDE_EDIT_ENV).ok().as_deref() == Some("1");
         Ok(Self {
             // Opened lazily on the first local `tools/call`, so `initialize`/`tools/list` and
             // runtime-proxied calls never pay duplicate tree-sitter indexing costs.
@@ -100,6 +104,7 @@ impl McpServer {
             disabled,
             deny,
             read_only,
+            allow_outside_edit,
             approval,
         })
     }
@@ -268,6 +273,7 @@ impl McpServer {
             seen: self.seen.clone(),
             edits: self.edits.clone(),
             task_id: None,
+            allow_outside_edit: self.allow_outside_edit,
         });
         match tools::call(def, ctx, input).await {
             Ok(v) => format_tool_ok(name, v),
@@ -416,9 +422,10 @@ mod tests {
             tool_cancels: Arc::default(),
         };
         let cancel = CancellationToken::new();
-        let bridge = crate::claude_cli::spawn_bridge(&host, &root, "task-live", cancel.clone(), true, false, Vec::new(), Vec::new(), false)
-            .await
-            .unwrap();
+        let bridge =
+            crate::claude_cli::spawn_bridge(&host, &root, "task-live", cancel.clone(), true, false, Vec::new(), Vec::new(), false, false)
+                .await
+                .unwrap();
         let (addr, token) = bridge.env_value.split_once(' ').unwrap();
         let s = McpServer::open(root.clone(), true, Some((addr.to_owned(), token.to_owned()))).unwrap();
         assert!(s.workspace.read().unwrap().is_none(), "McpServer opens lazily without indexing on open");

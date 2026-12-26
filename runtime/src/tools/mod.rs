@@ -347,7 +347,7 @@ pub fn revert(ctx: &ToolCtx, paths: Option<&[String]>, task: Option<&str>) -> To
     let mut reverted = Vec::new();
     let mut conflicts = Vec::new();
     for p in &targets {
-        let (abs, rel) = ctx.resolve(&p.path)?;
+        let (abs, rel) = ctx.resolve_review(&p.path)?;
         let disk = std::fs::read_to_string(&abs).ok();
         if disk == p.current {
             changes.push(edit::Change { abs, rel, before: disk, after: p.original.clone() });
@@ -389,7 +389,7 @@ pub fn undo(ctx: &ToolCtx, id: usize) -> ToolResult {
     let mut conflicts = Vec::new();
     let mut changes = Vec::new();
     for ch in op.changes.iter().rev() {
-        let (abs, rel) = ctx.resolve(&ch.path)?;
+        let (abs, rel) = ctx.resolve_review(&ch.path)?;
         let current = std::fs::read_to_string(&abs).ok();
         if current == ch.after {
             changes.push(edit::Change { abs, rel, before: current, after: ch.before.clone() });
@@ -439,6 +439,50 @@ pub fn lexical(path: &Path) -> PathBuf {
     out
 }
 
+fn current_uid() -> Option<u32> {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn getuid() -> u32;
+        }
+        // SAFETY: getuid takes no pointer and only reads the process user id.
+        Some(unsafe { getuid() })
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+pub fn user_owns_path(path: &Path) -> bool {
+    user_owns(path)
+}
+
+fn user_owns(path: &Path) -> bool {
+    // Follow the path: a symlink the user created can still point at a folder they do not own.
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        current_uid() == Some(meta.uid())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        true
+    }
+}
+
+fn has_git_dir(path: &Path) -> bool {
+    path.components().any(|c| matches!(c, Component::Normal(s) if s.to_str().is_some_and(|n| n.eq_ignore_ascii_case(".git"))))
+}
+
+fn system_path(path: &Path) -> bool {
+    const ROOTS: &[&str] =
+        &["/etc", "/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/dev", "/proc", "/sys", "/boot"];
+    path == Path::new("/") || ROOTS.iter().any(|root| path.starts_with(root))
+}
+
 /// Whether `raw` names a file outside the workspace: an absolute path elsewhere, or one that climbs
 /// out with `..`. Copying such a file in reads something the workspace rules do not cover.
 pub fn outside_source(root: &Path, raw: &str) -> bool {
@@ -455,6 +499,9 @@ pub struct ToolCtx {
     pub seen: Arc<Mutex<HashMap<String, u64>>>,
     pub edits: Arc<Mutex<EditLog>>,
     pub task_id: Option<String>,
+    /// Auto mode, and the user turned on Allow outside edit. Write tools then accept a path
+    /// outside the workspace when the user owns the workspace and the file.
+    pub allow_outside_edit: bool,
 }
 
 impl ToolCtx {
@@ -519,6 +566,93 @@ impl ToolCtx {
             return Err(ToolError::new(ToolErrorKind::Forbidden, "the .git directory is not accessible to tools"));
         }
         Ok(())
+    }
+
+    /// A path an edit tool may write. Inside the workspace this is `resolve`. With Allow outside
+    /// edit, a path outside is accepted when the user owns the workspace and the file.
+    pub fn resolve_write(&self, raw: &str) -> Result<(PathBuf, String), ToolError> {
+        match self.resolve(raw) {
+            Ok(v) => Ok(v),
+            Err(e) if self.allow_outside_edit && e.kind == ToolErrorKind::Forbidden => self.resolve_outside_write(raw),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Like `resolve_write`, for a file that should already exist. A bare name still matches one
+    /// indexed workspace file.
+    pub fn resolve_write_existing(&self, raw: &str) -> Result<(PathBuf, String), ToolError> {
+        let (abs, rel) = self.resolve_write(raw)?;
+        if abs.exists() || Path::new(&rel).is_absolute() {
+            return Ok((abs, rel));
+        }
+        self.resolve_existing(raw)
+    }
+
+    /// Undo and revert: an outside path already in the edit log can be restored even after the
+    /// toggle is off, still only when the user owns the workspace and the file.
+    pub fn resolve_review(&self, raw: &str) -> Result<(PathBuf, String), ToolError> {
+        match self.resolve(raw) {
+            Ok(v) => Ok(v),
+            Err(e) if e.kind == ToolErrorKind::Forbidden => self.resolve_outside_write(raw).or(Err(e)),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn resolve_outside_write(&self, raw: &str) -> Result<(PathBuf, String), ToolError> {
+        let raw = raw.trim();
+        if raw.is_empty() || raw.contains('\0') {
+            return Err(ToolError::invalid("path must be a non-empty string"));
+        }
+        let forbidden = |m: String| ToolError::new(ToolErrorKind::Forbidden, m);
+        if !user_owns(&self.root) {
+            return Err(forbidden("outside edits need a workspace you own".into()));
+        }
+        let home = raw.strip_prefix("~/").and_then(|rest| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)));
+        let given = home.unwrap_or_else(|| {
+            let p = Path::new(raw);
+            if p.is_absolute() { p.to_path_buf() } else { self.root.join(p) }
+        });
+        let joined = lexical(&given);
+        if joined.starts_with(&self.root) {
+            return self.resolve(raw);
+        }
+        if has_git_dir(&joined) {
+            return Err(forbidden("the .git directory is not accessible to tools".into()));
+        }
+        if joined.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) && joined.canonicalize().is_err() {
+            return Err(forbidden(format!("{raw} is a dangling symlink")));
+        }
+        let exists = joined.symlink_metadata().is_ok();
+        let anchor = if exists {
+            joined.clone()
+        } else {
+            joined
+                .ancestors()
+                .nth(1)
+                .filter(|p| p.symlink_metadata().is_ok())
+                .ok_or_else(|| ToolError::new(ToolErrorKind::NotFound, format!("{raw}: the parent folder does not exist")))?
+                .to_path_buf()
+        };
+        if !exists && !anchor.is_dir() {
+            return Err(ToolError::new(ToolErrorKind::NotFound, format!("{raw}: the parent folder does not exist")));
+        }
+        let canon = anchor.canonicalize().map_err(|e| ToolError::io(e, raw))?;
+        if system_path(&canon) || has_git_dir(&canon) {
+            return Err(forbidden(format!("{raw} is outside the paths outside edits may change")));
+        }
+        if !user_owns(&canon) {
+            return Err(forbidden(format!("{raw} is not owned by you")));
+        }
+        let target = if exists {
+            joined.canonicalize().map_err(|e| ToolError::io(e, raw))?
+        } else {
+            let name = joined.file_name().ok_or_else(|| ToolError::invalid("path must name a file"))?;
+            canon.join(name)
+        };
+        if system_path(&target) || has_git_dir(&target) || (exists && !user_owns(&target)) {
+            return Err(forbidden(format!("{raw} is not owned by you")));
+        }
+        Ok((target.clone(), target.display().to_string()))
     }
 
     /// Like `resolve`, but a missing path that names exactly one indexed file by its trailing
@@ -1124,6 +1258,7 @@ pub(crate) mod tests {
             seen: Arc::default(),
             edits: Arc::default(),
             task_id: None,
+            allow_outside_edit: false,
         })
     }
 
@@ -1301,6 +1436,63 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn outside_edit_writes_a_file_the_user_owns() {
+        let c = ctx(&[("a.txt", "in\n")]);
+        let dir = std::env::temp_dir().join(format!("task-x-outside-edit-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        let file = dir.join("note.txt");
+        std::fs::write(&file, "outside\n").unwrap();
+        std::fs::write(dir.join(".git/config"), "x\n").unwrap();
+        let path = file.to_string_lossy().to_string();
+        assert_eq!(
+            run(&c, "replace_text", json!({ "path": path, "oldText": "outside", "newText": "changed" })).unwrap_err().kind,
+            ToolErrorKind::Forbidden
+        );
+        let mut open = ToolCtx {
+            root: c.root.clone(),
+            workspace: c.workspace.clone(),
+            cancel: c.cancel.clone(),
+            seen: c.seen.clone(),
+            edits: c.edits.clone(),
+            task_id: None,
+            allow_outside_edit: true,
+        };
+        run(&open, "replace_text", json!({ "path": path, "oldText": "outside", "newText": "changed" })).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "changed\n");
+        let created = dir.join("new.txt");
+        run(&open, "create_file", json!({ "path": created.to_string_lossy(), "content": "new\n" })).unwrap();
+        assert_eq!(std::fs::read_to_string(&created).unwrap(), "new\n");
+        assert_eq!(
+            run(&open, "replace_text", json!({ "path": dir.join(".git/config").to_string_lossy(), "oldText": "x", "newText": "y" }))
+                .unwrap_err()
+                .kind,
+            ToolErrorKind::Forbidden
+        );
+        assert_eq!(
+            run(&open, "create_file", json!({ "path": "/etc/task-x-outside", "content": "no" })).unwrap_err().kind,
+            ToolErrorKind::Forbidden
+        );
+        let link = dir.join("etc-link");
+        std::os::unix::fs::symlink("/etc", &link).unwrap();
+        assert_eq!(
+            run(&open, "create_file", json!({ "path": link.join("task-x-outside").to_string_lossy(), "content": "no" })).unwrap_err().kind,
+            ToolErrorKind::Forbidden
+        );
+        let real = dir.join("real");
+        std::fs::create_dir(&real).unwrap();
+        let alias = dir.join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        run(&open, "create_file", json!({ "path": alias.join("via.txt").to_string_lossy(), "content": "via\n" })).unwrap();
+        assert_eq!(std::fs::read_to_string(real.join("via.txt")).unwrap(), "via\n");
+        let op = open.edits.lock().unwrap().operations[0].id;
+        open.allow_outside_edit = false;
+        undo(&open, op).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "outside\n");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     #[test]
     fn secret_named_files_are_readable_writable_and_searchable() {
         let c = ctx(&[("a.txt", "x"), (".env", "KEY=old\n")]);
@@ -1376,6 +1568,7 @@ pub(crate) mod tests {
             seen: c.seen.clone(),
             edits: c.edits.clone(),
             task_id: Some(id.into()),
+            allow_outside_edit: false,
         };
         let (one, sub, two, other) = (as_task("c1"), as_task("c1-sub1"), as_task("c2"), as_task("c1x"));
         run(&one, "replace_text", json!({ "path": "a.txt", "oldText": "a", "newText": "A" })).unwrap();

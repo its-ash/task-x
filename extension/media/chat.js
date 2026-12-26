@@ -756,6 +756,19 @@
       seg.append(b);
     }
     menu.append(seg, el('div', `settings-desc ${cur}`, EDIT_MODES[cur][2]));
+    if (cur === 'auto') {
+      const owned = state.ownsWorkspace === true;
+      toggleRow(menu, {
+        key: 'outside', ic: 'go-to-file', title: 'Allow outside edit',
+        on: owned && state.outsideEditWanted === true, disabled: !owned,
+        desc: !owned
+          ? 'Off: you do not own this workspace, so edits stay inside it.'
+          : state.outsideEditWanted
+            ? 'On: in Auto, files outside the project that you own can be edited. .git and system paths stay closed.'
+            : 'Off: edits stay inside the project. Turn on to edit files outside it that you own.',
+        onToggle: (v) => { state.outsideEditWanted = v; state.allowOutsideEdit = v; vscode.postMessage({ type: 'selectOutsideEdit', enabled: v }); fillSettings(); },
+      });
+    }
     menuHeader(menu, 'Models');
     modelRowSetting(menu, 'refine', 'sparkle', 'Refine model', 'Rewrites your prompt with the sparkle button.', 'routed or chat model');
     modelRowSetting(menu, 'helper', 'zap', 'Loop model', 'A small, cheap model for file summaries and research subagents.', 'chat model');
@@ -3712,7 +3725,7 @@
         break;
       }
       case 'status':
-        state = { ...state, busy: m.busy, sleeping: m.sleeping ?? null, chrome: m.chrome ?? state.chrome, editMode: m.editMode ?? state.editMode, autoCommit: m.autoCommit ?? state.autoCommit, night: m.night ?? state.night, nightPlanner: m.nightPlanner ?? state.nightPlanner, nightWorker: m.nightWorker ?? state.nightWorker, refineModel: 'refineModel' in m ? m.refineModel : state.refineModel, helperModel: 'helperModel' in m ? m.helperModel : state.helperModel, agent: 'agent' in m ? m.agent : state.agent, effort: 'effort' in m ? m.effort : state.effort, sandbox: m.sandbox ?? state.sandbox, chatMode: 'chatMode' in m ? m.chatMode : state.chatMode, cliEngines: Array.isArray(m.cliEngines) ? m.cliEngines : state.cliEngines };
+        state = { ...state, busy: m.busy, sleeping: m.sleeping ?? null, chrome: m.chrome ?? state.chrome, editMode: m.editMode ?? state.editMode, autoCommit: m.autoCommit ?? state.autoCommit, night: m.night ?? state.night, nightPlanner: m.nightPlanner ?? state.nightPlanner, nightWorker: m.nightWorker ?? state.nightWorker, refineModel: 'refineModel' in m ? m.refineModel : state.refineModel, helperModel: 'helperModel' in m ? m.helperModel : state.helperModel, agent: 'agent' in m ? m.agent : state.agent, effort: 'effort' in m ? m.effort : state.effort, sandbox: m.sandbox ?? state.sandbox, allowOutsideEdit: m.allowOutsideEdit ?? state.allowOutsideEdit, ownsWorkspace: m.ownsWorkspace ?? state.ownsWorkspace, outsideEditWanted: m.outsideEditWanted ?? state.outsideEditWanted, chatMode: 'chatMode' in m ? m.chatMode : state.chatMode, cliEngines: Array.isArray(m.cliEngines) ? m.cliEngines : state.cliEngines };
         if ('workspaceName' in m) {
           const fc = $('folderChip');
           const name = String(m.workspaceName || '').trim();

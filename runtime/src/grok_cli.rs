@@ -43,6 +43,19 @@ pub fn post_turn_notice(message: &str) -> String {
     }
 }
 
+/// True when the finished answer can be kept: the wait line is on stderr or in the mapped error,
+/// and any mapped error is that wait line or Grok's generic exit text.
+pub fn can_keep_answer(stderr: &str, error: Option<&str>) -> bool {
+    post_turn_warning(stderr, error).is_some()
+        && error.is_none_or(|e| {
+            let e = e.trim();
+            e.is_empty() || is_post_turn_exit(e) || e == "Grok CLI returned an error" || e == "Grok CLI error"
+        })
+}
+
+/// Seconds Grok may wait for background work after the latest turn. The CLI default is 600.
+const BACKGROUND_WAIT_SECS: &str = "21600";
+
 const PERMISSION_MODES: &[&str] = &["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"];
 const MAX_TOOL_OUTPUT: usize = 120_000;
 const MAX_RECORD_OUTPUT: usize = 20_000;
@@ -109,7 +122,13 @@ fn effort_value(e: crate::provider::types::Effort) -> &'static str {
 
 /// Builds the `grok` headless argument list.
 fn args(p: &Params, prompt_file: Option<&Path>, prompt_json: Option<&str>) -> Vec<String> {
-    let mut a = vec!["--output-format".to_owned(), "stream-json".to_owned(), "--include-partial-messages".to_owned()];
+    let mut a = vec![
+        "--output-format".to_owned(),
+        "stream-json".to_owned(),
+        "--include-partial-messages".to_owned(),
+        "--background-wait-timeout".to_owned(),
+        BACKGROUND_WAIT_SECS.to_owned(),
+    ];
     if let Some(m) = p.model.as_deref().filter(|m| safe_arg(m) && *m != "default") {
         a.push("-m".into());
         a.push(m.to_owned());
@@ -508,7 +527,9 @@ impl StreamingCliDriver for Mapper {
         Mapper::feed(self, v)
     }
 
-    fn finish(self) -> DriverOutcome {
+    fn finish(mut self) -> DriverOutcome {
+        // A wait timeout can end the process before a `result` line flushes the streamed answer.
+        self.flush_turn_text(&mut Vec::new());
         DriverOutcome {
             text: self.text,
             session_id: self.session_id,
@@ -587,6 +608,8 @@ mod tests {
                 "--output-format",
                 "stream-json",
                 "--include-partial-messages",
+                "--background-wait-timeout",
+                "21600",
                 "-m",
                 "grok-4.7",
                 "--reasoning-effort",
@@ -624,7 +647,7 @@ mod tests {
 
     #[test]
     fn background_wait_timeout_is_recognized() {
-        let line = "Error: the wait for background work ran out after 600s and exit stopped 1 background task (771177). Pass --background-wait-timeout <secs> to wait longer, or --no-wait-for-background to exit as soon as the prompt's turn ends";
+        let line = "Error: the wait for background work ran out after 600s and exit stopped 1 background task (199500), and a turn the agent ran after the prompt was still running, which exit stops unless the run shares Grok's background service with other windows. Pass --background-wait-timeout <secs> to wait longer, or --no-wait-for-background to exit as soon as the prompt's turn ends";
         let plural = "the wait for background work ran out after 600s and exit stopped 2 background tasks (11, 12). Pass --background-wait-timeout <secs> to wait longer, or --no-wait-for-background to exit as soon as the prompt's turn ends";
         let stuck = "the wait for background work ran out after 30s and the exit could not stop its background work: still running";
         let later = "a turn the agent ran after the prompt failed: model overloaded";
@@ -642,6 +665,12 @@ mod tests {
         assert_eq!(post_turn_warning("", Some(line)).as_deref(), Some(warning.as_str()));
         assert!(post_turn_notice(&warning).contains("background work"));
         assert!(post_turn_notice(later).contains("later turn"));
+        assert!(can_keep_answer(&format!("{line}\n"), None));
+        assert!(can_keep_answer(&format!("{line}\n"), Some("Grok CLI returned an error")));
+        assert!(!can_keep_answer(&format!("{line}\n"), Some("model overloaded")));
+        let mut streamed = Mapper::default();
+        streamed.feed(&json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "kept" }] } }));
+        assert_eq!(streamed.finish().text, "kept", "an unfinished stream still keeps the answer");
         let mut m = Mapper::default();
         m.feed(&json!({ "type": "result", "subtype": "success", "is_error": false, "result": "done" }));
         let evs = m.feed(&json!({ "type": "error", "message": line }));

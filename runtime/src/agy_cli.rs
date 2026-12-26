@@ -93,6 +93,9 @@ pub struct Params {
     /// `task-x.agent.allowTools`: matching task-x tools never ask on the approval bridge.
     #[serde(default)]
     pub allow_tools: Vec<String>,
+    /// Auto mode: task-x edit tools may write files outside the workspace that the user owns.
+    #[serde(default)]
+    pub allow_outside_edit: bool,
 }
 
 fn default_mode() -> String {
@@ -778,6 +781,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         p.deny_tools.clone(),
         p.allow_tools.clone(),
         read_only,
+        p.allow_outside_edit && !read_only,
     )
     .await
     {
@@ -830,6 +834,9 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         }
         if p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
             cmd.env(crate::mcp_server::READ_ONLY_ENV, "1");
+        }
+        if p.allow_outside_edit && !p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
+            cmd.env(crate::mcp_server::ALLOW_OUTSIDE_EDIT_ENV, "1");
         }
         let mut child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
         proc_tracker.set_root(child.id());

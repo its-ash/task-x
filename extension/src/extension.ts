@@ -641,7 +641,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       GraphPanel.show(ctx, client, sync, rel);
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('task-x.engine') || e.affectsConfiguration('task-x.claudeCode') || e.affectsConfiguration('task-x.agy') || e.affectsConfiguration('task-x.codex') || e.affectsConfiguration('task-x.sandbox.enabled') || e.affectsConfiguration('task-x.agent.editMode')) chat.refreshStatus();
+      if (e.affectsConfiguration('task-x.engine') || e.affectsConfiguration('task-x.claudeCode') || e.affectsConfiguration('task-x.agy') || e.affectsConfiguration('task-x.codex') || e.affectsConfiguration('task-x.sandbox.enabled') || e.affectsConfiguration('task-x.agent.editMode') || e.affectsConfiguration('task-x.agent.allowOutsideEdit')) chat.refreshStatus();
       if (e.affectsConfiguration(SECTION)) {
         if (e.affectsConfiguration(`${SECTION}.customProviders`) || providerRefs().some((k) => e.affectsConfiguration(`${SECTION}.${k}.baseUrl`))) chat.invalidateModels();
         refresh();

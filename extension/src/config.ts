@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { statSync } from 'node:fs';
 import * as vscode from 'vscode';
 import { EFFORTS, type EditMode, type Effort, PROVIDER_KINDS, PROVIDER_LABELS, type ProviderConfig, type ProviderKind, requiresApiKey } from './protocol.js';
 
@@ -193,6 +194,32 @@ export function editMode(): EditMode {
 
 export async function setEditMode(m: EditMode): Promise<void> {
   await cfg().update('agent.editMode', m, vscode.ConfigurationTarget.Global);
+}
+
+/** True when this user owns the open workspace folder. Outside edits need that. */
+export function ownsWorkspace(): boolean {
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!root) return false;
+  try {
+    const uid = process.getuid?.();
+    return uid === undefined || statSync(root).uid === uid;
+  } catch {
+    return false;
+  }
+}
+
+/** The saved switch, before the Auto and ownership checks. */
+export function outsideEditWanted(): boolean {
+  return cfg().get<boolean>('agent.allowOutsideEdit', false) === true;
+}
+
+/** `task-x.agent.allowOutsideEdit`, and only in Auto when the user owns the workspace. */
+export function allowOutsideEdit(): boolean {
+  return editMode() === 'auto' && outsideEditWanted() && ownsWorkspace();
+}
+
+export async function setAllowOutsideEdit(on: boolean): Promise<void> {
+  await cfg().update('agent.allowOutsideEdit', on, vscode.ConfigurationTarget.Global);
 }
 
 export function activeRef(): ProviderRef {

@@ -65,9 +65,20 @@ pub struct PolicyConfig {
     pub allow_all: bool,
     #[serde(default)]
     pub edit_mode: Option<EditMode>,
+    /// Auto only: edit tools may write a file outside the workspace when the user owns the
+    /// workspace and that file. `.git` and system paths stay closed. Commands stay in the sandbox.
+    #[serde(default)]
+    pub allow_outside_edit: bool,
     /// Whether commands run in the OS sandbox; None asks the platform (tests set it).
     #[serde(skip)]
     pub sandboxed: Option<bool>,
+}
+
+impl PolicyConfig {
+    /// Outside writes are an Auto-mode choice. Safe and Ask keep writes inside the workspace.
+    pub fn outside_edits(&self) -> bool {
+        self.allow_outside_edit && self.mode != Mode::ReadOnly && self.edit_mode == Some(EditMode::Auto)
+    }
 }
 
 /// The name an approval for a deleting command goes by: in `allow`, `deny`, and session grants.

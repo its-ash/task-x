@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as vscode from 'vscode';
-import { EDIT_MODES, type EditMode, type ProviderRef, activeRef, contextWindowFor, editMode, effort, sandboxOn, setSandbox, windowChoice, hasApiKey, isProviderKind, isProviderRef, modelFor, nightModels, setEditMode, toolModels, providerConfig, providerConfigWith, providerRefs, refKind, refLabel, refNeedsKey, setWindowChoice, settings, SECTION } from './config.js';
+import { EDIT_MODES, type EditMode, type ProviderRef, activeRef, allowOutsideEdit, contextWindowFor, editMode, effort, outsideEditWanted, ownsWorkspace, sandboxOn, setAllowOutsideEdit, setSandbox, windowChoice, hasApiKey, isProviderKind, isProviderRef, modelFor, nightModels, setEditMode, toolModels, providerConfig, providerConfigWith, providerRefs, refKind, refLabel, refNeedsKey, setWindowChoice, settings, SECTION } from './config.js';
 import {
   type AgentEvent,
   type AgentEventParams,
@@ -267,6 +267,7 @@ type Inbound =
   | { type: 'slashAction'; action: string; key?: string; enable?: boolean }
   | { type: 'editWaiting'; kind: string; index: number; text: string }
   | { type: 'selectSandbox'; enabled: boolean }
+  | { type: 'selectOutsideEdit'; enabled: boolean }
   | { type: 'toggleCliEngine'; id: string; enabled: boolean }
   | { type: 'listMcp' }
   | { type: 'restoreTo'; id: string }
@@ -1151,7 +1152,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const workspaceName = root ? path.basename(root) : '';
     if (this.view) this.view.description = workspaceName || undefined;
     const sharedTabs = this.sharedChromeTabs();
-    this.post({ type: 'status', workspaceName, provider: cliEng ? cliEng.label : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null, cliEngines: this.cliEngines.toggles() });
+    this.post({ type: 'status', workspaceName, provider: cliEng ? cliEng.label : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), allowOutsideEdit: allowOutsideEdit(), ownsWorkspace: ownsWorkspace(), outsideEditWanted: outsideEditWanted(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null, cliEngines: this.cliEngines.toggles() });
     void this.postModels();
   }
 
@@ -2285,6 +2286,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       case 'selectSandbox':
         await setSandbox(m.enabled === true);
+        this.refreshStatus();
+        break;
+      case 'selectOutsideEdit':
+        await setAllowOutsideEdit(m.enabled === true && ownsWorkspace());
         this.refreshStatus();
         break;
       case 'toggleCliEngine':

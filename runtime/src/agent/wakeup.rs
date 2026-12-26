@@ -471,6 +471,7 @@ mod tests {
                 seen: c.seen.clone(),
                 edits: c.edits.clone(),
                 task_id: None,
+                allow_outside_edit: false,
             }))
         };
         let r = s.call(WAIT_UNTIL, &json!({ "command": ["sh", "-c", "echo up"], "match": "up", "reason": "server" }), make).unwrap();

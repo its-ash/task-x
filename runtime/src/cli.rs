@@ -42,6 +42,7 @@ Options:
   --api-key-env <NAME>      Environment variable that holds the API key
   --mode <ask|plan|agent|team>   Chat mode (default agent)
   --edit <safe|auto|ask>    What runs without asking (default safe)
+  --allow-outside-edit      In Auto, edit files outside the workspace that you own
   --read-only               Only read and search
   --yes                     Approve every call that would ask (exec)
   --allow <tool>, --deny <tool>   Never ask for, or always refuse, a tool (repeatable)
@@ -55,7 +56,7 @@ Options:
   --no-mcp-import           Start only .task-x/mcp.json servers, not the ones set up for Claude, VS Code, Copilot CLI, or Cursor
   --trust                   Trust this folder: its hooks, MCP servers, skills, and agents may run (asked once otherwise)
 
-In chat: /exit, /continue (an interrupted task; Enter on an empty line does it too), /new, /cost, /compact, /checkpoints, /rewind <n>, /fork [n], /timeline, /restore <step>, /export [turns] [file.html] (asks for the start and end turn; or give 2-5), /agents, /mcp, /ports [stop <port>], /approvals, /allow|/ask|/deny <tool or server>, and every skill and command (/init, /review, ...).";
+In chat: /exit, /continue (an interrupted task; Enter on an empty line does it too), /new, /cost, /compact, /checkpoints, /rewind <n>, /fork [n], /timeline, /restore <step>, /export [turns] [file.html] (asks for the start and end turn; or give 2-5), /agents, /mcp, /ports [stop <port>], /approvals, /allow|/ask|/deny <tool or server>, /outside-edit [on|off], and every skill and command (/init, /review, ...).";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
@@ -68,6 +69,7 @@ pub struct Options {
     pub api_key_env: Option<String>,
     pub mode: ChatMode,
     pub edit: EditMode,
+    pub allow_outside_edit: bool,
     pub read_only: bool,
     pub yes: bool,
     pub allow: Vec<String>,
@@ -100,6 +102,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         api_key_env: None,
         mode: ChatMode::Agent,
         edit: EditMode::Safe,
+        allow_outside_edit: false,
         read_only: false,
         yes: false,
         allow: Vec::new(),
@@ -131,6 +134,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                 let v = value(a)?;
                 o.edit = serde_json::from_value(json!(v)).map_err(|_| format!("--edit is safe, auto, or ask, not '{v}'"))?;
             }
+            "--allow-outside-edit" => o.allow_outside_edit = true,
             "--read-only" => o.read_only = true,
             "--yes" | "-y" => o.yes = true,
             "--allow" => o.allow.push(value(a)?),
@@ -938,6 +942,7 @@ impl Session {
             deny: o.deny.clone(),
             allow_all: false,
             edit_mode: (!o.read_only).then_some(o.edit),
+            allow_outside_edit: o.allow_outside_edit && o.edit == EditMode::Auto && !o.read_only,
             sandboxed: None,
         }
     }
@@ -1108,6 +1113,25 @@ impl Session {
                 };
                 Ok(format!("Exported {what} to {} ({} KB).", path.display(), bytes.div_ceil(1024)))
             }),
+            "/outside-edit" => {
+                let on = match arg {
+                    "" => !self.options.allow_outside_edit,
+                    "on" => true,
+                    "off" => false,
+                    _ => return Some(Err("use /outside-edit, /outside-edit on, or /outside-edit off".into())),
+                };
+                self.options.allow_outside_edit = on;
+                let owned = self.root().ok().is_some_and(|r| crate::tools::user_owns_path(&r));
+                Ok(if !on {
+                    "Outside edit is off. Writes stay in the workspace.".into()
+                } else if self.options.edit != EditMode::Auto {
+                    "Outside edit is on. It applies in Auto edit mode only.".into()
+                } else if !owned {
+                    "Outside edit is on, but you do not own this workspace, so writes stay inside it.".into()
+                } else {
+                    "Outside edit is on. In Auto, files outside the workspace that you own can be edited.".into()
+                })
+            }
             "/approvals" => Ok(self.approvals().await),
             "/ports" => {
                 let (root, arg) = (self.root().ok(), arg.to_owned());
@@ -1165,6 +1189,7 @@ impl Session {
                             seen: self.host.seen.clone(),
                             edits: self.host.edits.clone(),
                             task_id: self.task_id.clone(),
+                            allow_outside_edit: self.policy().outside_edits(),
                         };
                         let undone = ops.iter().filter(|op| tools::undo(&ctx, **op).is_ok()).count();
                         Ok(format!("Rewound the conversation; undid {undone} of {} edits.", ops.len()))
@@ -1342,6 +1367,8 @@ mod tests {
         let o = parse_args(&args("exec --mode plan --edit auto --deny run_command --max-turns 5 --json fix the login bug")).unwrap();
         assert_eq!((o.command.as_str(), o.prompt.as_str()), ("exec", "fix the login bug"));
         assert_eq!((o.mode, o.edit, o.max_turns, o.json), (ChatMode::Plan, EditMode::Auto, Some(5), true));
+        assert!(!o.allow_outside_edit);
+        assert!(parse_args(&args("exec --edit auto --allow-outside-edit fix")).unwrap().allow_outside_edit);
         assert_eq!(o.deny, ["run_command"]);
         assert!(parse_args(&args("exec")).is_err(), "exec needs a prompt");
         assert!(parse_args(&args("exec --resume t1")).is_ok(), "or a task to continue");

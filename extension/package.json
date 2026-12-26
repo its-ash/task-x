@@ -1164,6 +1164,11 @@
           "default": "auto",
           "markdownDescription": "How much the agent does without asking. Change it from the settings button in the chat toolbar. `task-x.agent.denyTools` always refuses a tool, and `task-x.agent.allowTools` never asks."
         },
+        "task-x.agent.allowOutsideEdit": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "In Auto edit mode, let edit tools change files outside the workspace when you own the workspace and the file. `.git` folders and system paths stay closed. Commands still run in the sandbox. The chat settings dialog shows this switch under Auto."
+        },
         "task-x.agent.subagentDepth": {
           "type": "integer",
           "default": 2,

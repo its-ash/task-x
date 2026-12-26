@@ -186,6 +186,7 @@ export class CliEngineRegistry implements vscode.Disposable {
           ...claudePermissions(mode),
           denyTools: policy().deny,
           allowTools: policy().allow,
+          allowOutsideEdit: policy().allowOutsideEdit === true,
         };
       },
     };
@@ -277,6 +278,7 @@ export class CliEngineRegistry implements vscode.Disposable {
           ...perms,
           denyTools: policy().deny,
           allowTools: policy().allow,
+          allowOutsideEdit: policy().allowOutsideEdit === true,
         };
       },
     };

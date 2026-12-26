@@ -573,7 +573,7 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 fn mode_note(chat: ChatMode, p: &PolicyConfig) -> String {
-    match (chat, p.mode) {
+    let mut note: String = match (chat, p.mode) {
         (ChatMode::Team, Mode::AskBeforeEdit) => {
             "subagents edit their own worktrees; the user approves the plan, edits in the working tree, and commands".into()
         }
@@ -581,7 +581,11 @@ fn mode_note(chat: ChatMode, p: &PolicyConfig) -> String {
         (_, Mode::AskBeforeEdit) => "the user approves each edit and command".into(),
         (_, Mode::AskBeforeExecution) => "edits apply directly; the user approves commands and deletions".into(),
         (_, Mode::Autonomous) => "edits and project commands run without asking; deletions need approval".into(),
+    };
+    if p.outside_edits() {
+        note.push_str(". Outside edit is on: you may write a file outside the workspace when the user owns it. Use an absolute path. Do not edit any .git directory.");
     }
+    note
 }
 
 /// The wait before retry `attempt` (1-based): what the provider asked for (`Retry-After`), else
@@ -1635,6 +1639,7 @@ impl Run {
             seen: self.host.seen.clone(),
             edits: self.host.edits.clone(),
             task_id: Some(self.rec.id.clone()),
+            allow_outside_edit: self.policy_cfg.outside_edits(),
         }))
     }
 

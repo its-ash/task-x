@@ -1449,10 +1449,10 @@ pub async fn run_streaming_cli<D: StreamingCliDriver>(
     let stderr_text = stderr_task.await.unwrap_or_default();
     let mut outcome = driver.take().ok_or("missing CLI driver")?.finish();
     // Grok exits 1 after a finished turn for leftover background work or a later turn. Keep the answer.
-    let wait_warning = (spec.kind == crate::grok_cli::KIND && !cancelled && !outcome.text.trim().is_empty())
-        .then(|| crate::grok_cli::post_turn_warning(&stderr_text, outcome.error.as_deref()))
-        .flatten()
-        .filter(|_| outcome.error.as_deref().is_none_or(crate::grok_cli::is_post_turn_exit));
+    let wait_warning =
+        (spec.kind == crate::grok_cli::KIND && !cancelled && crate::grok_cli::can_keep_answer(&stderr_text, outcome.error.as_deref()))
+            .then(|| crate::grok_cli::post_turn_warning(&stderr_text, outcome.error.as_deref()))
+            .flatten();
     if wait_warning.is_some() {
         outcome.error = None;
     }

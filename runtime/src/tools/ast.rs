@@ -170,7 +170,7 @@ fn ast_search(c: &ToolCtx, input: Value) -> ToolResult {
         None => None,
     };
     let targets: Vec<(PathBuf, String, String)> = if let Some(p) = i.path.as_deref().filter(|s| !s.trim().is_empty()) {
-        let (abs, rel) = c.resolve_existing(p)?;
+        let (abs, rel) = c.resolve_read(p)?;
         let content = std::fs::read_to_string(&abs).map_err(|e| ToolError::io(e, &rel))?;
         vec![(abs, rel, content)]
     } else {
@@ -216,7 +216,7 @@ struct AstReplaceIn {
 
 fn ast_replace(c: &ToolCtx, input: Value) -> ToolResult {
     let i: AstReplaceIn = parse(input)?;
-    let (abs, rel) = c.resolve_existing(&i.path)?;
+    let (abs, rel) = c.resolve_write_existing(&i.path)?;
     let lang =
         parser_lang(&abs).ok_or_else(|| ToolError::invalid(format!("no Tree-sitter parser for {rel}; use replace_text or apply_patch")))?;
     let before = std::fs::read_to_string(&abs).map_err(|e| ToolError::io(e, &rel))?;
