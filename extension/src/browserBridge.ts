@@ -28,7 +28,7 @@ export function normalizeCdpEndpoint(raw: string): string {
   } catch {
     throw new Error(`Set a http:// URL for the browser endpoint, not "${raw}"`);
   }
-  if (u.protocol !== 'http:' || !/127\.0\.0\.1|localhost|\[::1\]/.test(u.hostname)) {
+  if (u.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)) {
     throw new Error('The browser endpoint must be http on 127.0.0.1, localhost, or [::1]');
   }
   const port = u.port || '80';

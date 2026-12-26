@@ -3,7 +3,9 @@
 //! built-in agent, Claude Code, Antigravity, and Codex engines. File edits are detected and
 //! recorded in the edit log so they can be reviewed, kept, or undone like any other agent edit.
 
-use crate::cli_common::{DriverOutcome, Host, StreamingCliDriver, StreamingCliSpec, SubagentTracker, clip, is_subagent_tool, run_streaming_cli};
+use crate::cli_common::{
+    DriverOutcome, Host, StreamingCliDriver, StreamingCliSpec, SubagentTracker, clip, is_subagent_tool, run_streaming_cli,
+};
 use crate::provider::{ContentPart, Message, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,6 +15,34 @@ use tokio_util::sync::CancellationToken;
 
 /// The record's `providerKind` and the summary's `engine`.
 pub const KIND: &str = "grok";
+
+/// Grok headless exits 1 after a finished turn for leftover background work or a later turn.
+/// The prompt's answer is already in the stream, so the run can keep it.
+pub fn is_post_turn_exit(text: &str) -> bool {
+    text.contains("the wait for background work ran out after")
+        || text.contains("the exit could not stop its background work")
+        || text.contains("a turn the agent ran after the prompt failed")
+        || text.contains("a turn the agent ran after the prompt stopped at its output limit")
+}
+
+/// The post-turn exit line from Grok's stderr or from a mapped error, if that is what ended the run.
+pub fn post_turn_warning(stderr: &str, error: Option<&str>) -> Option<String> {
+    error
+        .filter(|e| is_post_turn_exit(e))
+        .or_else(|| stderr.lines().rev().map(str::trim).find(|l| is_post_turn_exit(l)))
+        .map(|line| line.trim().trim_start_matches("Error: ").trim().to_owned())
+        .filter(|line| !line.is_empty())
+}
+
+/// Chat warning for a recovered post-turn exit.
+pub fn post_turn_notice(message: &str) -> String {
+    if message.contains("the wait for background work ran out after") || message.contains("the exit could not stop its background work") {
+        format!("Grok stopped background work that was still running. The answer is kept. {message}")
+    } else {
+        format!("Grok ended after a later turn did not finish. The earlier answer is kept. {message}")
+    }
+}
+
 const PERMISSION_MODES: &[&str] = &["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"];
 const MAX_TOOL_OUTPUT: usize = 120_000;
 const MAX_RECORD_OUTPUT: usize = 20_000;
@@ -45,6 +75,14 @@ pub struct Params {
     /// Images attached to the prompt; passed via `--prompt-json` content blocks.
     #[serde(default)]
     pub images: Vec<crate::provider::types::ImageInput>,
+    /// `task-x.agent.denyTools`. A non-empty list turns off `bypassPermissions` and `--always-approve`.
+    #[serde(default)]
+    pub deny_tools: Vec<String>,
+    /// `task-x.agent.allowTools`. Grok owns its approvals, so this list cannot skip a prompt.
+    /// A non-empty `denyTools` still turns bypass and always-approve off.
+    #[serde(default)]
+    #[expect(dead_code, reason = "Grok owns approvals; allowTools is accepted from the client")]
+    pub allow_tools: Vec<String>,
 }
 
 fn default_permission_mode() -> String {
@@ -71,11 +109,7 @@ fn effort_value(e: crate::provider::types::Effort) -> &'static str {
 
 /// Builds the `grok` headless argument list.
 fn args(p: &Params, prompt_file: Option<&Path>, prompt_json: Option<&str>) -> Vec<String> {
-    let mut a = vec![
-        "--output-format".to_owned(),
-        "stream-json".to_owned(),
-        "--include-partial-messages".to_owned(),
-    ];
+    let mut a = vec!["--output-format".to_owned(), "stream-json".to_owned(), "--include-partial-messages".to_owned()];
     if let Some(m) = p.model.as_deref().filter(|m| safe_arg(m) && *m != "default") {
         a.push("-m".into());
         a.push(m.to_owned());
@@ -89,21 +123,24 @@ fn args(p: &Params, prompt_file: Option<&Path>, prompt_json: Option<&str>) -> Ve
         a.push(effort_value(e).into());
     }
     let read_only = p.chat_mode.as_deref().is_some_and(|m| m != "agent");
+    let bypass = p.always_approve && p.deny_tools.is_empty();
     let perm = if read_only {
         "plan"
-    } else if p.always_approve {
+    } else if bypass {
         "bypassPermissions"
-    } else if PERMISSION_MODES.contains(&p.permission_mode.as_str()) {
+    } else if PERMISSION_MODES.contains(&p.permission_mode.as_str()) && p.permission_mode != "bypassPermissions" {
         p.permission_mode.as_str()
+    } else if p.permission_mode == "bypassPermissions" && p.deny_tools.is_empty() {
+        "bypassPermissions"
     } else {
         "acceptEdits"
     };
     a.push("--permission-mode".into());
     a.push(perm.into());
-    if p.always_approve && !read_only {
+    if bypass && !read_only {
         a.push("--always-approve".into());
     }
-    if !p.always_approve || read_only {
+    if !bypass || read_only {
         a.push("--sandbox".into());
         a.push(if p.sandbox { "enabled" } else { "disabled" }.into());
     }
@@ -228,21 +265,14 @@ fn format_tool_result(res: &Value) -> (bool, String) {
 fn extract_subagent_result(tc: &Value) -> (bool, String, Option<String>, Option<String>) {
     let res = tc.get("function").and_then(|f| f.get("result")).or_else(|| {
         tc.as_object().and_then(|o| {
-            o.iter()
-                .find(|(k, v)| *k != "startedAtMs" && *k != "completedAtMs" && v.is_object())
-                .and_then(|(_, v)| v.get("result"))
+            o.iter().find(|(k, v)| *k != "startedAtMs" && *k != "completedAtMs" && v.is_object()).and_then(|(_, v)| v.get("result"))
         })
     });
     let Some(res) = res else {
         return (true, String::new(), None, None);
     };
     if let Some(err) = res.get("error").or_else(|| res.get("rejected")) {
-        let msg = err
-            .get("error")
-            .and_then(Value::as_str)
-            .or_else(|| err.as_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| err.to_string());
+        let msg = err.get("error").and_then(Value::as_str).or_else(|| err.as_str()).map(str::to_owned).unwrap_or_else(|| err.to_string());
         return (false, String::new(), Some(msg), None);
     }
     if let Some(ok) = res.get("success") {
@@ -289,10 +319,7 @@ impl Mapper {
         }
         self.text.push_str(&finished);
         out.push(json!({ "type": "assistantMessage", "text": finished, "toolCalls": 0 }));
-        self.transcript.push(Message {
-            role: Role::Assistant,
-            content: vec![ContentPart::Text { text: finished }],
-        });
+        self.transcript.push(Message { role: Role::Assistant, content: vec![ContentPart::Text { text: finished }] });
     }
 
     fn feed(&mut self, v: &Value) -> Vec<Value> {
@@ -334,7 +361,10 @@ impl Mapper {
                     if !combined.is_empty() {
                         if !self.turn_text.is_empty() && combined == self.turn_text {
                             // Final flush of already-streamed partial deltas.
-                        } else if !self.turn_text.is_empty() && combined.starts_with(&self.turn_text) && combined.len() > self.turn_text.len() {
+                        } else if !self.turn_text.is_empty()
+                            && combined.starts_with(&self.turn_text)
+                            && combined.len() > self.turn_text.len()
+                        {
                             let delta = &combined[self.turn_text.len()..];
                             out.push(json!({ "type": "delta", "text": delta }));
                             self.turn_text = combined;
@@ -428,8 +458,10 @@ impl Mapper {
                 let u = &v["usage"];
                 self.input_tokens = u["inputTokens"].as_u64().or_else(|| u["input_tokens"].as_u64()).unwrap_or(self.input_tokens);
                 self.output_tokens = u["outputTokens"].as_u64().or_else(|| u["output_tokens"].as_u64()).unwrap_or(self.output_tokens);
-                self.cache_read_tokens = u["cacheReadTokens"].as_u64().or_else(|| u["cache_read_input_tokens"].as_u64()).unwrap_or(self.cache_read_tokens);
-                self.cache_write_tokens = u["cacheWriteTokens"].as_u64().or_else(|| u["cache_creation_input_tokens"].as_u64()).unwrap_or(self.cache_write_tokens);
+                self.cache_read_tokens =
+                    u["cacheReadTokens"].as_u64().or_else(|| u["cache_read_input_tokens"].as_u64()).unwrap_or(self.cache_read_tokens);
+                self.cache_write_tokens =
+                    u["cacheWriteTokens"].as_u64().or_else(|| u["cache_creation_input_tokens"].as_u64()).unwrap_or(self.cache_write_tokens);
                 if let Some(c) = v["total_cost_usd"].as_f64().or_else(|| v["cost_usd"].as_f64()) {
                     self.cost_usd = Some(c);
                 }
@@ -446,23 +478,24 @@ impl Mapper {
                 if is_err {
                     let msg = v["result"].as_str().or_else(|| v["error"].as_str()).unwrap_or("Grok CLI returned an error").to_owned();
                     self.error = Some(msg.clone());
-                    out.push(json!({ "type": "error", "error": { "kind": "server", "message": msg } }));
+                    if !is_post_turn_exit(&msg) {
+                        out.push(json!({ "type": "error", "error": { "kind": "server", "message": msg } }));
+                    }
                 } else if self.text.is_empty()
                     && let Some(res_text) = v["result"].as_str().filter(|s| !s.is_empty())
                 {
                     self.text = res_text.to_owned();
                     out.push(json!({ "type": "delta", "text": res_text }));
                     out.push(json!({ "type": "assistantMessage", "text": res_text, "toolCalls": 0 }));
-                    self.transcript.push(Message {
-                        role: Role::Assistant,
-                        content: vec![ContentPart::Text { text: res_text.to_owned() }],
-                    });
+                    self.transcript.push(Message { role: Role::Assistant, content: vec![ContentPart::Text { text: res_text.to_owned() }] });
                 }
             }
             "error" => {
                 let msg = v["message"].as_str().or_else(|| v["error"].as_str()).unwrap_or("Grok CLI error").to_owned();
                 self.error = Some(msg.clone());
-                out.push(json!({ "type": "error", "error": { "kind": "server", "message": msg } }));
+                if !is_post_turn_exit(&msg) {
+                    out.push(json!({ "type": "error", "error": { "kind": "server", "message": msg } }));
+                }
             }
             _ => {}
         }
@@ -518,10 +551,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         args: cli_args,
         stdin_bytes: None,
     };
-    let mut driver = Some(Mapper {
-        session_id: p.session_id,
-        ..Default::default()
-    });
+    let mut driver = Some(Mapper { session_id: p.session_id, ..Default::default() });
     run_streaming_cli(host, spec, &mut driver, cancel).await
 }
 
@@ -542,6 +572,8 @@ mod tests {
             sandbox: true,
             effort: Some(crate::provider::types::Effort::High),
             images: Vec::new(),
+            deny_tools: Vec::new(),
+            allow_tools: Vec::new(),
         }
     }
 
@@ -575,6 +607,12 @@ mod tests {
         assert!(a2.contains(&"--resume".to_owned()));
         assert!(a2.contains(&"--always-approve".to_owned()));
         assert!(a2.contains(&"bypassPermissions".to_owned()));
+        p2.deny_tools = vec!["run_command".into()];
+        let a_deny = args(&p2, Some(Path::new("/tmp/p.txt")), None);
+        assert!(
+            !a_deny.contains(&"--always-approve".to_owned()) && !a_deny.contains(&"bypassPermissions".to_owned()),
+            "denyTools keeps approvals"
+        );
 
         let mut p3 = sample_params();
         p3.chat_mode = Some("ask".into());
@@ -582,6 +620,36 @@ mod tests {
         let a3 = args(&p3, Some(Path::new("/tmp/p.txt")), None);
         assert!(a3.contains(&"plan".to_owned()));
         assert!(!a3.contains(&"--always-approve".to_owned()));
+    }
+
+    #[test]
+    fn background_wait_timeout_is_recognized() {
+        let line = "Error: the wait for background work ran out after 600s and exit stopped 1 background task (771177). Pass --background-wait-timeout <secs> to wait longer, or --no-wait-for-background to exit as soon as the prompt's turn ends";
+        let plural = "the wait for background work ran out after 600s and exit stopped 2 background tasks (11, 12). Pass --background-wait-timeout <secs> to wait longer, or --no-wait-for-background to exit as soon as the prompt's turn ends";
+        let stuck = "the wait for background work ran out after 30s and the exit could not stop its background work: still running";
+        let later = "a turn the agent ran after the prompt failed: model overloaded";
+        let cut = "a turn the agent ran after the prompt stopped at its output limit, so its reply is cut short";
+        assert!(
+            is_post_turn_exit(line)
+                && is_post_turn_exit(plural)
+                && is_post_turn_exit(stuck)
+                && is_post_turn_exit(later)
+                && is_post_turn_exit(cut)
+        );
+        assert!(!is_post_turn_exit("Grok CLI returned an error"));
+        let warning = post_turn_warning(&format!("note\n{line}\n"), None).unwrap();
+        assert!(warning.starts_with("the wait for background work ran out after 600s"), "{warning}");
+        assert_eq!(post_turn_warning("", Some(line)).as_deref(), Some(warning.as_str()));
+        assert!(post_turn_notice(&warning).contains("background work"));
+        assert!(post_turn_notice(later).contains("later turn"));
+        let mut m = Mapper::default();
+        m.feed(&json!({ "type": "result", "subtype": "success", "is_error": false, "result": "done" }));
+        let evs = m.feed(&json!({ "type": "error", "message": line }));
+        assert!(evs.is_empty(), "the wait timeout is not a chat error: {evs:?}");
+        assert!(m.error.as_deref().is_some_and(is_post_turn_exit));
+        assert_eq!(m.text, "done");
+        let evs = m.feed(&json!({ "type": "result", "subtype": "error", "is_error": true, "result": later }));
+        assert!(evs.iter().all(|e| e["type"] != "error"), "a later-turn failure is not a chat error: {evs:?}");
     }
 
     #[test]
@@ -595,9 +663,11 @@ mod tests {
         assert_eq!(evs[0]["type"], "thinkingDelta");
         assert_eq!(evs[0]["text"], "plan");
 
-        let d1 = m.feed(&json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Hel" }] } }));
+        let d1 =
+            m.feed(&json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Hel" }] } }));
         let d2 = m.feed(&json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "lo" }] } }));
-        let flush = m.feed(&json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Hello" }] } }));
+        let flush =
+            m.feed(&json!({ "type": "assistant", "message": { "role": "assistant", "content": [{ "type": "text", "text": "Hello" }] } }));
         assert_eq!(d1[0]["text"], "Hel");
         assert_eq!(d2[0]["text"], "lo");
         assert!(flush.is_empty());

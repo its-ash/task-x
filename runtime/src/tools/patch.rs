@@ -39,7 +39,9 @@ fn parse_range(s: &str) -> Result<usize, String> {
 }
 
 pub fn parse(text: &str) -> Result<Vec<FilePatch>, String> {
-    if text.contains("*** Begin Patch") || text.lines().any(|l| l.starts_with("*** Update File:") || l.starts_with("*** Add File:") || l.starts_with("*** Delete File:")) {
+    if text.contains("*** Begin Patch")
+        || text.lines().any(|l| l.starts_with("*** Update File:") || l.starts_with("*** Add File:") || l.starts_with("*** Delete File:"))
+    {
         return parse_envelope(text);
     }
     let mut out: Vec<FilePatch> = Vec::new();
@@ -171,10 +173,7 @@ fn leading_ws(s: &str) -> &str {
 
 fn find_anchor(lines: &[String], anchor: &str) -> usize {
     let a = anchor.trim();
-    lines
-        .iter()
-        .position(|l| l.trim() == a || l.contains(a))
-        .unwrap_or(0)
+    lines.iter().position(|l| l.trim() == a || l.contains(a)).unwrap_or(0)
 }
 
 /// Applies hunks to `original` using 4-pass progressive lenient matching (exact → trim-end →
@@ -210,20 +209,15 @@ pub fn apply(original: &str, fp: &FilePatch) -> Result<String, String> {
             chosen = Some((expected.min(lines.len()), Pass::Exact));
         } else {
             for pass in [Pass::Exact, Pass::TrimEnd, Pass::TrimBoth, Pass::Unicode] {
-                let matches_at = |i: usize| {
-                    i + old.len() <= lines.len() && lines[i..i + old.len()].iter().zip(&old).all(|(a, b)| line_eq(a, b, pass))
-                };
+                let matches_at =
+                    |i: usize| i + old.len() <= lines.len() && lines[i..i + old.len()].iter().zip(&old).all(|(a, b)| line_eq(a, b, pass));
                 if h.anchor.is_none() && matches_at(expected) {
                     chosen = Some((expected, pass));
                     break;
                 }
                 let max_i = lines.len().saturating_sub(old.len());
                 let scoped: Vec<usize> = (search_start..=max_i).filter(|&i| matches_at(i)).collect();
-                let found = if !scoped.is_empty() || search_start == 0 {
-                    scoped
-                } else {
-                    (0..=max_i).filter(|&i| matches_at(i)).collect()
-                };
+                let found = if !scoped.is_empty() || search_start == 0 { scoped } else { (0..=max_i).filter(|&i| matches_at(i)).collect() };
                 match found.len() {
                     1 => {
                         chosen = Some((found[0], pass));

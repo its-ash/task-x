@@ -69,7 +69,14 @@ pub fn server_pattern(server: &str) -> String {
     format!("{}*", crate::mcp::qualify(server, ""))
 }
 
-fn approval(policy: &Policy, grants: &HashSet<String>, name: String, server: Option<String>, tool: String, permission: Permission) -> ToolApproval {
+fn approval(
+    policy: &Policy,
+    grants: &HashSet<String>,
+    name: String,
+    server: Option<String>,
+    tool: String,
+    permission: Permission,
+) -> ToolApproval {
     let decision = policy.decide(&name, permission);
     let deny_rule = policy.config.deny.iter().find(|d| tool_matches(d, &name));
     let allow_rule = policy.config.allow.iter().find(|a| tool_matches(a, &name));
@@ -89,8 +96,10 @@ pub fn list(config: &PolicyConfig, grants: &HashSet<String>, mcp: &[McpTool]) ->
     for g in grants {
         policy.grant_session(g);
     }
-    let mut tools: Vec<ToolApproval> =
-        crate::tools::registry().iter().map(|t| approval(&policy, grants, t.name.to_owned(), None, t.name.to_owned(), t.permission)).collect();
+    let mut tools: Vec<ToolApproval> = crate::tools::registry()
+        .iter()
+        .map(|t| approval(&policy, grants, t.name.to_owned(), None, t.name.to_owned(), t.permission))
+        .collect();
     let mut servers: BTreeMap<String, ServerApproval> = BTreeMap::new();
     for t in mcp {
         let a = approval(&policy, grants, t.qualified.clone(), Some(t.server.clone()), t.name.clone(), Permission::Network);
@@ -172,7 +181,13 @@ mod tests {
     use serde_json::json;
 
     fn mcp(server: &str, name: &str) -> McpTool {
-        McpTool { server: server.into(), name: name.into(), qualified: crate::mcp::qualify(server, name), description: String::new(), input_schema: json!({}) }
+        McpTool {
+            server: server.into(),
+            name: name.into(),
+            qualified: crate::mcp::qualify(server, name),
+            description: String::new(),
+            input_schema: json!({}),
+        }
     }
 
     fn safe(allow: &[&str], deny: &[&str]) -> PolicyConfig {
@@ -193,9 +208,15 @@ mod tests {
         let a = list(&safe(&["mcp__chrome-devtools__*"], &["mcp__chrome-devtools__evaluate_script", "web_fetch"]), &grants, &tools);
         let get = |n: &str| a.tools.iter().find(|t| t.name == n).unwrap();
         assert_eq!((get("read_file").decision, get("read_file").why, get("read_file").server.clone()), (Decision::Allow, Why::Mode, None));
-        assert_eq!((get("web_fetch").decision, get("web_fetch").why, get("web_fetch").rule.as_deref()), (Decision::Deny, Why::Denied, Some("web_fetch")));
+        assert_eq!(
+            (get("web_fetch").decision, get("web_fetch").why, get("web_fetch").rule.as_deref()),
+            (Decision::Deny, Why::Denied, Some("web_fetch"))
+        );
         let np = get("mcp__chrome-devtools__new_page");
-        assert_eq!((np.decision, np.why, np.rule.as_deref(), np.tool.as_str()), (Decision::Allow, Why::Allowed, Some("mcp__chrome-devtools__*"), "new_page"));
+        assert_eq!(
+            (np.decision, np.why, np.rule.as_deref(), np.tool.as_str()),
+            (Decision::Allow, Why::Allowed, Some("mcp__chrome-devtools__*"), "new_page")
+        );
         assert_eq!(get("mcp__chrome-devtools__evaluate_script").decision, Decision::Deny, "the deny entry wins over the server pattern");
         assert_eq!((get("mcp__figma__get").decision, get("mcp__figma__get").why), (Decision::Allow, Why::Session));
         assert_eq!(a.servers.len(), 2);
@@ -203,7 +224,11 @@ mod tests {
         assert_eq!((chrome.name.as_str(), chrome.pattern.as_str()), ("chrome-devtools", "mcp__chrome-devtools__*"));
         assert_eq!((chrome.tools, chrome.allowed, chrome.asks, chrome.denied, chrome.allow_listed), (2, 1, 0, 1, true));
         let figma = list(&safe(&[], &[]), &HashSet::new(), &tools);
-        assert_eq!(figma.tools.iter().find(|t| t.name == "mcp__figma__get").unwrap().decision, Decision::Ask, "safe mode asks before MCP tools");
+        assert_eq!(
+            figma.tools.iter().find(|t| t.name == "mcp__figma__get").unwrap().decision,
+            Decision::Ask,
+            "safe mode asks before MCP tools"
+        );
     }
 
     #[test]
@@ -212,9 +237,16 @@ mod tests {
         let e = set(&c, "mcp__chrome-devtools__evaluate_script", Choice::Allow).unwrap();
         assert!(e.allow.contains(&"mcp__chrome-devtools__evaluate_script".to_string()) && e.deny.is_empty() && e.covered_by.is_none());
         let e = set(&c, "mcp__chrome-devtools__*", Choice::Ask).unwrap();
-        assert_eq!((e.allow, e.deny.len(), e.covered_by), (vec!["run_tests".to_string()], 0, None), "the whole server goes back to asking, exceptions too");
+        assert_eq!(
+            (e.allow, e.deny.len(), e.covered_by),
+            (vec!["run_tests".to_string()], 0, None),
+            "the whole server goes back to asking, exceptions too"
+        );
         let e = set(&c, "mcp__chrome-devtools__*", Choice::Allow).unwrap();
-        assert!(e.deny.is_empty() && e.allow.contains(&"mcp__chrome-devtools__*".to_string()), "enable all: no tool of the server stays refused");
+        assert!(
+            e.deny.is_empty() && e.allow.contains(&"mcp__chrome-devtools__*".to_string()),
+            "enable all: no tool of the server stays refused"
+        );
         let e = set(&c, "mcp__chrome-devtools__*", Choice::Deny).unwrap();
         assert_eq!((e.allow, e.deny), (vec!["run_tests".to_string()], vec!["mcp__chrome-devtools__*".to_string()]), "disable all");
         let e = set(&c, "mcp__chrome-devtools__new_page", Choice::Ask).unwrap();

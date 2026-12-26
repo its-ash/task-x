@@ -157,9 +157,9 @@ impl RelayDb {
         Ok(RegisteredDevice { token, device_id, group_id })
     }
 
-    pub fn auth_token(&self, token: &str) -> Option<DeviceRow> {
+    pub fn auth_token(&self, token: &str) -> rusqlite::Result<Option<DeviceRow>> {
         if token.len() < 16 {
-            return None;
+            return Ok(None);
         }
         let hash = hash_token(token);
         let conn = self.lock();
@@ -180,11 +180,10 @@ impl RelayDb {
                     })
                 },
             )
-            .optional()
-            .ok()
-            .flatten()?;
-        let _ = conn.execute("UPDATE devices SET last_seen = ?1 WHERE id = ?2", params![now_ms(), row.id]);
-        Some(row)
+            .optional()?;
+        let Some(row) = row else { return Ok(None) };
+        conn.execute("UPDATE devices SET last_seen = ?1 WHERE id = ?2", params![now_ms(), row.id])?;
+        Ok(Some(row))
     }
 
     pub fn create_pairing(&self, group_id: &str, created_by: &str) -> rusqlite::Result<PairingCode> {

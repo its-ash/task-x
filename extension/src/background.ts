@@ -6,7 +6,7 @@ import { type ChatViewProvider, describeError } from './chatView.js';
 import { claudeModel, claudePermissions, claudeSubagentModel, findClaude } from './claudeCode.js';
 import type { AgentSummary, ApprovalDecision, ApprovalRequest, ChatMode } from './protocol.js';
 import type { JsonRpcClient } from './rpc.js';
-import { formatCost, runParams } from './runParams.js';
+import { formatCost, policy, runParams } from './runParams.js';
 
 const MAX_FINISHED = 20;
 const MAX_TITLE = 60;
@@ -114,6 +114,8 @@ export class BackgroundTasks implements vscode.Disposable {
             disabledMcp: [...this.chat.claudeDisabledMcpList(), ...offTools.map((t) => `task-x__${t}`)],
             effort: effort(),
             ...claudePermissions(mode),
+            denyTools: policy().deny,
+            allowTools: policy().allow,
           },
           { signal: task.abort!.signal },
         );
@@ -134,6 +136,8 @@ export class BackgroundTasks implements vscode.Disposable {
             ...(offTools.length ? { disabledTools: offTools } : {}),
             ...(this.chat.agyDisabledMcpList().length ? { disabledMcp: this.chat.agyDisabledMcpList() } : {}),
             ...agyPermissions(mode),
+            denyTools: policy().deny,
+            allowTools: policy().allow,
           },
           { signal: task.abort!.signal },
         );

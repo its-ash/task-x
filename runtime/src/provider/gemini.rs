@@ -77,17 +77,11 @@ fn contents(cfg: &ResolvedConfig, req: &ChatRequest) -> Vec<Value> {
                     parts.push(part);
                 }
                 ContentPart::ToolResult { tool_use_id, tool_name, content, is_error } => {
-                    let name = tool_name
-                        .as_deref()
-                        .or_else(|| id_to_name.get(tool_use_id.as_str()).copied())
-                        .unwrap_or("tool");
+                    let name = tool_name.as_deref().or_else(|| id_to_name.get(tool_use_id.as_str()).copied()).unwrap_or("tool");
                     let resp = if *is_error {
                         json!({ "error": content })
                     } else {
-                        serde_json::from_str::<Value>(content)
-                            .ok()
-                            .filter(Value::is_object)
-                            .unwrap_or_else(|| json!({ "result": content }))
+                        serde_json::from_str::<Value>(content).ok().filter(Value::is_object).unwrap_or_else(|| json!({ "result": content }))
                     };
                     parts.push(json!({ "functionResponse": { "name": name, "response": resp } }));
                 }
@@ -120,11 +114,8 @@ pub fn chat_request(cfg: &ResolvedConfig, req: &ChatRequest) -> HttpRequest {
         body["systemInstruction"] = json!({ "parts": [{ "text": s }] });
     }
     if !req.tools.is_empty() {
-        let decls: Vec<Value> = req
-            .tools
-            .iter()
-            .map(|t| json!({ "name": t.name, "description": t.description, "parameters": t.input_schema }))
-            .collect();
+        let decls: Vec<Value> =
+            req.tools.iter().map(|t| json!({ "name": t.name, "description": t.description, "parameters": t.input_schema })).collect();
         body["tools"] = json!([{ "functionDeclarations": decls }]);
     }
     HttpRequest::post(cfg.endpoint(&format!("{}:streamGenerateContent?alt=sse", model_path(&cfg.model))), headers(cfg), body)
@@ -173,11 +164,7 @@ pub fn context_window(model: &str) -> Option<usize> {
 
 pub fn output_tokens(model: &str) -> u32 {
     let m = model.trim_start_matches("models/");
-    if m.starts_with("gemini-4") || m.starts_with("gemini-3") || m.starts_with("gemini-2.5") {
-        65_536
-    } else {
-        8_192
-    }
+    if m.starts_with("gemini-4") || m.starts_with("gemini-3") || m.starts_with("gemini-2.5") { 65_536 } else { 8_192 }
 }
 
 #[derive(Default)]
@@ -193,8 +180,7 @@ impl StreamDecoder for Decoder {
         if ev.data.is_empty() || ev.data == "[DONE]" {
             return Ok(Vec::new());
         }
-        let v: Value = serde_json::from_str(&ev.data)
-            .map_err(|e| ProviderError::protocol(format!("invalid gemini SSE json: {e}")))?;
+        let v: Value = serde_json::from_str(&ev.data).map_err(|e| ProviderError::protocol(format!("invalid gemini SSE json: {e}")))?;
         if let Some(err) = v.get("error") {
             return Err(ProviderError::from_stream_error(err));
         }

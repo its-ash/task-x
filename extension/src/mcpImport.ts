@@ -16,8 +16,8 @@ export interface McpServer {
   disabled?: boolean;
 }
 
-export type ImportSource = 'claude' | 'vscode' | 'copilotCli' | 'gemini';
-export const IMPORT_SOURCES: ImportSource[] = ['claude', 'vscode', 'copilotCli', 'gemini'];
+export type ImportSource = 'claude' | 'vscode' | 'copilotCli' | 'cursor' | 'gemini';
+export const IMPORT_SOURCES: ImportSource[] = ['claude', 'vscode', 'copilotCli', 'cursor', 'gemini'];
 
 /** One config file to read: the key that holds the servers, and whether it belongs to the workspace. */
 interface ConfigFile {
@@ -62,7 +62,7 @@ export interface Imported {
 }
 
 const MAX_SERVERS = 50;
-const NAME = /^[\w.-]{1,64}$/;
+const NAME = /^[\w./-]{1,128}$/;
 /** Stands for the `mcp.servers` setting in the file list. */
 const SETTING = '<mcp.servers setting>';
 
@@ -83,6 +83,7 @@ export function configFiles(o: ImportOptions): ConfigFile[] {
   // ~/.claude.json: user servers, then this project's servers.
   add('claude', 'Claude Code', join(o.home, '.claude.json'), (j) => ({ ...obj(j.mcpServers), ...(o.root ? obj(obj(obj(j.projects)?.[o.root])?.mcpServers) : undefined) }));
   add('copilotCli', 'Copilot CLI', join(o.home, '.copilot', 'mcp-config.json'), (j) => j.mcpServers);
+  add('cursor', 'Cursor', join(o.home, '.cursor', 'mcp.json'), (j) => j.mcpServers);
   add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'config', 'mcp_config.json'), (j) => j.mcpServers);
   add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'antigravity-cli', '.task-x-disabled-mcp.json'), (j) => j.mcpServers);
   add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'settings.json'), (j) => j.mcpServers);
@@ -92,6 +93,7 @@ export function configFiles(o: ImportOptions): ConfigFile[] {
   add('claude', 'Claude Code project', o.root && join(o.root, '.mcp.json'), (j) => j.mcpServers, true);
   add('gemini', 'Gemini CLI workspace', o.root && join(o.root, '.gemini', 'settings.json'), (j) => j.mcpServers, true);
   add('vscode', 'VS Code workspace', o.root && join(o.root, '.vscode', 'mcp.json'), (j) => j.servers, true);
+  add('cursor', 'Cursor workspace', o.root && join(o.root, '.cursor', 'mcp.json'), (j) => j.mcpServers, true);
   return files;
 }
 
@@ -127,9 +129,9 @@ export function normalize(raw: unknown, o: Pick<ImportOptions, 'home' | 'root' |
   const command = str(s.command);
   const url = str(s.url) ?? str(s.serverUrl);
   if (!command && !url) return 'no command or url';
-  if (type && !['stdio', 'http', 'sse', 'streamable-http'].includes(type)) return `unsupported type "${type}"`;
+  if (type && !['stdio', 'local', 'http', 'sse', 'streamable-http'].includes(type)) return `unsupported type "${type}"`;
   const out: McpServer = {};
-  if (type) out.type = type === 'streamable-http' ? 'http' : type;
+  if (type) out.type = type === 'streamable-http' || type === 'local' ? (type === 'local' ? 'stdio' : 'http') : type;
   if (command) out.command = x(command);
   if (Array.isArray(s.args)) out.args = s.args.filter((a): a is string => typeof a === 'string').map(x);
   const env = strMap(s.env);

@@ -138,9 +138,22 @@ impl Store {
     }
 
     pub fn load(&self, id: &str) -> Option<TaskRecord> {
-        let p = self.path(id)?;
-        let r: TaskRecord = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
-        (r.version <= RECORD_VERSION).then_some(r)
+        self.try_load(id).ok().flatten()
+    }
+
+    /// Like `load`, but an existing unreadable or corrupt record is an error, so a follow-up cannot overwrite it.
+    pub fn try_load(&self, id: &str) -> Result<Option<TaskRecord>, String> {
+        let Some(p) = self.path(id) else { return Ok(None) };
+        let bytes = match std::fs::read(&p) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("could not read task {id}: {e}")),
+        };
+        let r: TaskRecord = serde_json::from_slice(&bytes).map_err(|e| format!("task {id} is unreadable: {e}"))?;
+        if r.version > RECORD_VERSION {
+            return Err(format!("task {id} was saved by a newer runtime"));
+        }
+        Ok(Some(r))
     }
 
     /// Newest first: id, title, status, updated time.

@@ -12,7 +12,7 @@ import { GraphPanel } from './graphView.js';
 import { claudeSignIn, claudeSignOut } from './claudeCode.js';
 import { LogView, levelOf } from './logView.js';
 import { registerLspBridge } from './lspBridge.js';
-import { agyDisabledMcp, runtimeMcpServers, setExtensionServers } from './mcpSources.js';
+import { agyDisabledMcp, mcpImportSources, runtimeMcpServers, setExtensionServers } from './mcpSources.js';
 import { syncMcpToClis } from './mcpCliSync.js';
 import { type LmToolsHost, lmToolsServer, startLmToolsHost } from './lmToolsMcp.js';
 import { addMarketplace, installPlugin, plugins, setLocalPluginMcp } from './catalog.js';
@@ -114,6 +114,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         disabled: agyDisabledMcp(ctx),
         workspaceTrusted,
         lazy: !eagerMcp,
+        import: mcpImportSources(),
       });
       for (const sv of m.servers) {
         if (sv.error) out.warn(`MCP ${sv.name}: ${sv.error}`);
@@ -252,7 +253,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     void rt.stop();
   }, 60_000);
   ctx.subscriptions.push({ dispose: () => clearInterval(idleCheck) });
-  // Review findings (an anvil-findings block in the answer) appear in the Problems panel.
+  // Review findings (a task-x-findings or anvil-findings block in the answer) appear in the Problems panel.
   const findings = vscode.languages.createDiagnosticCollection('task-x-review');
   // #4: the pending edits inside the editor, scoped strictly to the active chat tab.
   const review = new InlineReview({ keep: (rel) => chat.settle('keep', [rel]), undoFile: (rel) => chat.settle('revert', [rel]), diff: (rel) => chat.diffFile(rel) });
@@ -264,7 +265,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const findingsByTask = new Map<string, Set<string>>();
   chat.onSummary = (s) => {
     const root = WorkspaceSync.root();
-    if (!root || !s.text.includes('```anvil-findings')) return;
+    if (!root || !/```(?:task-x|anvil)-findings/.test(s.text)) return;
     // Replace only this task's prior diagnostics so concurrent review agents do not wipe each other.
     for (const prev of findingsByTask.get(s.taskId) ?? []) findings.delete(vscode.Uri.parse(prev));
     const byFile = new Map<string, vscode.Diagnostic[]>();

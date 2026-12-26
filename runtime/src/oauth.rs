@@ -119,7 +119,8 @@ async fn get_json(http: &reqwest::Client, u: &url::Url) -> Option<Value> {
 
 /// Finds the authorization server of an MCP server.
 async fn discover(http: &reqwest::Client, server: &url::Url, www_authenticate: Option<&str>) -> Result<AuthServer, String> {
-    let mut resource_urls: Vec<url::Url> = www_authenticate.and_then(resource_metadata).and_then(|u| endpoint(&u).ok()).into_iter().collect();
+    let mut resource_urls: Vec<url::Url> =
+        www_authenticate.and_then(resource_metadata).and_then(|u| endpoint(&u).ok()).into_iter().collect();
     resource_urls.extend(well_known(server, "oauth-protected-resource"));
     let mut issuer: Option<url::Url> = None;
     let mut resource: Option<String> = None;
@@ -158,10 +159,8 @@ async fn discover(http: &reqwest::Client, server: &url::Url, www_authenticate: O
     if methods.is_some_and(|a| !a.iter().any(|x| x == "S256")) {
         return Err("the authorization server does not support PKCE S256".into());
     }
-    let auth_methods: Vec<&str> = m["token_endpoint_auth_methods_supported"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+    let auth_methods: Vec<&str> =
+        m["token_endpoint_auth_methods_supported"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let token_endpoint_auth_method = if auth_methods.is_empty() || auth_methods.contains(&"none") {
         "none"
     } else if auth_methods.contains(&"client_secret_post") {
@@ -174,7 +173,10 @@ async fn discover(http: &reqwest::Client, server: &url::Url, www_authenticate: O
         authorization_endpoint: endpoint(m["authorization_endpoint"].as_str().unwrap_or_default())?,
         token_endpoint: endpoint(m["token_endpoint"].as_str().ok_or("the authorization server names no token endpoint")?)?,
         registration_endpoint: m["registration_endpoint"].as_str().map(endpoint).transpose()?,
-        scopes: m["scopes_supported"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
+        scopes: m["scopes_supported"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default(),
         token_endpoint_auth_method,
         resource: resource.unwrap_or_else(|| server.as_str().to_owned()),
     })
@@ -182,7 +184,10 @@ async fn discover(http: &reqwest::Client, server: &url::Url, www_authenticate: O
 
 /// RFC 7591 dynamic registration as a public client with this redirect URI.
 async fn register(http: &reqwest::Client, a: &AuthServer, redirect: &str) -> Result<(String, Option<String>), String> {
-    let reg = a.registration_endpoint.clone().ok_or("the authorization server does not allow client registration; put a token in the server's headers instead")?;
+    let reg = a
+        .registration_endpoint
+        .clone()
+        .ok_or("the authorization server does not allow client registration; put a token in the server's headers instead")?;
     let body = serde_json::json!({
         "client_name": "task-x",
         "redirect_uris": [redirect],
@@ -242,7 +247,10 @@ async fn token_request(http: &reqwest::Client, token_endpoint: &str, pairs: &[(&
     let status = r.status();
     let v: Value = r.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
-        return Err(format!("the token endpoint answered HTTP {status}: {}", v["error_description"].as_str().or(v["error"].as_str()).unwrap_or("no reason given")));
+        return Err(format!(
+            "the token endpoint answered HTTP {status}: {}",
+            v["error_description"].as_str().or(v["error"].as_str()).unwrap_or("no reason given")
+        ));
     }
     if !v["access_token"].is_string() {
         return Err("the token endpoint returned no access_token".into());
@@ -250,7 +258,14 @@ async fn token_request(http: &reqwest::Client, token_endpoint: &str, pairs: &[(&
     Ok(v)
 }
 
-fn tokens_from(v: &Value, client_id: &str, client_secret: Option<String>, token_endpoint: &str, resource: &str, old_refresh: Option<String>) -> Tokens {
+fn tokens_from(
+    v: &Value,
+    client_id: &str,
+    client_secret: Option<String>,
+    token_endpoint: &str,
+    resource: &str,
+    old_refresh: Option<String>,
+) -> Tokens {
     Tokens {
         access_token: v["access_token"].as_str().unwrap_or_default().to_owned(),
         refresh_token: v["refresh_token"].as_str().map(str::to_owned).or(old_refresh),
@@ -265,7 +280,12 @@ fn tokens_from(v: &Value, client_id: &str, client_secret: Option<String>, token_
 /// New tokens from the refresh token.
 pub async fn refresh(t: &Tokens) -> Result<Tokens, String> {
     let rt = t.refresh_token.as_deref().ok_or("no refresh token; sign in again")?;
-    let mut pairs = vec![("grant_type", "refresh_token"), ("refresh_token", rt), ("client_id", t.client_id.as_str()), ("resource", t.resource.as_str())];
+    let mut pairs = vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", rt),
+        ("client_id", t.client_id.as_str()),
+        ("resource", t.resource.as_str()),
+    ];
     if let Some(s) = &t.client_secret {
         pairs.push(("client_secret", s));
     }
@@ -294,12 +314,26 @@ async fn wait_code(v4: tokio::net::TcpListener, v6: Option<tokio::net::TcpListen
         }
         let q: std::collections::HashMap<String, String> = u.query_pairs().into_owned().collect();
         let (ok, page) = match (q.get("code"), q.get("state"), q.get("error")) {
-            (_, _, Some(e)) => (Err(format!("sign-in failed: {e} {}", q.get("error_description").map_or("", String::as_str))), "Sign-in failed. You can close this tab."),
-            (Some(code), Some(s), None) if s == state => (Ok(code.clone()), "Signed in to the MCP server. You can close this tab and return to task-x."),
+            (_, _, Some(e)) => (
+                Err(format!("sign-in failed: {e} {}", q.get("error_description").map_or("", String::as_str))),
+                "Sign-in failed. You can close this tab.",
+            ),
+            (Some(code), Some(s), None) if s == state => {
+                (Ok(code.clone()), "Signed in to the MCP server. You can close this tab and return to task-x.")
+            }
             _ => (Err("the sign-in answer did not match this request (state)".to_owned()), "This sign-in link is not valid."),
         };
-        let body = format!("<!doctype html><meta charset=utf-8><title>task-x</title><p style=\"font:16px system-ui;margin:3em\">{page}</p>");
-        let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+        let body =
+            format!("<!doctype html><meta charset=utf-8><title>task-x</title><p style=\"font:16px system-ui;margin:3em\">{page}</p>");
+        let _ = sock
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await;
         return ok;
     }
 }
@@ -369,7 +403,8 @@ pub(crate) mod tests {
         assert_eq!(v.len(), 43);
         assert_eq!(c, b64url(ring::digest::digest(&ring::digest::SHA256, v.as_bytes()).as_ref()));
         assert_eq!(
-            resource_metadata(r#"Bearer realm="mcp", resource_metadata="https://a.example/.well-known/oauth-protected-resource""#).as_deref(),
+            resource_metadata(r#"Bearer realm="mcp", resource_metadata="https://a.example/.well-known/oauth-protected-resource""#)
+                .as_deref(),
             Some("https://a.example/.well-known/oauth-protected-resource")
         );
         assert_eq!(resource_metadata("Bearer resource_metadata=https://x/m, error=\"invalid\"").as_deref(), Some("https://x/m"));
@@ -400,16 +435,29 @@ pub(crate) mod tests {
                     let authorized = req.lines().any(|l| l.eq_ignore_ascii_case("authorization: Bearer tok-1"));
                     if !authorized {
                         let h = format!("Bearer resource_metadata=\"{b}/.well-known/oauth-protected-resource\"");
-                        let _ = c.write_all(format!("HTTP/1.1 401 Unauthorized\r\nwww-authenticate: {h}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes()).await;
+                        let _ = c
+                            .write_all(
+                                format!(
+                                    "HTTP/1.1 401 Unauthorized\r\nwww-authenticate: {h}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                                )
+                                .as_bytes(),
+                            )
+                            .await;
                         continue;
                     }
                     let msg: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
                     let result = match msg["method"].as_str() {
-                        Some("initialize") => serde_json::json!({ "protocolVersion": "2025-06-18", "capabilities": { "tools": {} }, "serverInfo": { "name": "secure" } }),
+                        Some("initialize") => {
+                            serde_json::json!({ "protocolVersion": "2025-06-18", "capabilities": { "tools": {} }, "serverInfo": { "name": "secure" } })
+                        }
                         Some("tools/list") => serde_json::json!({ "tools": [{ "name": "whoami", "inputSchema": { "type": "object" } }] }),
                         _ => serde_json::json!({}),
                     };
-                    let out = if msg["id"].is_null() { String::new() } else { serde_json::json!({ "jsonrpc": "2.0", "id": msg["id"], "result": result }).to_string() };
+                    let out = if msg["id"].is_null() {
+                        String::new()
+                    } else {
+                        serde_json::json!({ "jsonrpc": "2.0", "id": msg["id"], "result": result }).to_string()
+                    };
                     let status = if out.is_empty() { "202 Accepted" } else { "200 OK" };
                     let _ = c.write_all(format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{out}", out.len()).as_bytes()).await;
                     continue;
@@ -417,7 +465,9 @@ pub(crate) mod tests {
                 let json = if path.starts_with("/.well-known/oauth-protected-resource") {
                     format!(r#"{{"resource":"{b}/mcp","authorization_servers":["{b}"]}}"#)
                 } else if path.starts_with("/.well-known/oauth-authorization-server") {
-                    format!(r#"{{"issuer":"{b}","authorization_endpoint":"{b}/authorize","token_endpoint":"{b}/token","registration_endpoint":"{b}/register","code_challenge_methods_supported":["S256"],"scopes_supported":["mcp"]}}"#)
+                    format!(
+                        r#"{{"issuer":"{b}","authorization_endpoint":"{b}/authorize","token_endpoint":"{b}/token","registration_endpoint":"{b}/register","code_challenge_methods_supported":["S256"],"scopes_supported":["mcp"]}}"#
+                    )
                 } else if path == "/register" {
                     r#"{"client_id":"client-1"}"#.into()
                 } else if path == "/token" && body.contains("grant_type=refresh_token") {
@@ -428,7 +478,15 @@ pub(crate) mod tests {
                     let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
                     continue;
                 };
-                let _ = c.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}", json.len()).as_bytes()).await;
+                let _ = c
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{json}",
+                            json.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
             }
         });
         (base, seen)
@@ -467,7 +525,11 @@ pub(crate) mod tests {
         old.expires_at_ms = Some(1);
         assert!(old.expired());
         let r = refresh(&old).await.unwrap();
-        assert_eq!((r.access_token.as_str(), r.refresh_token.as_deref()), ("tok-2", Some("ref-1")), "the refresh token is kept when none comes back");
+        assert_eq!(
+            (r.access_token.as_str(), r.refresh_token.as_deref()),
+            ("tok-2", Some("ref-1")),
+            "the refresh token is kept when none comes back"
+        );
         let none = Tokens { refresh_token: None, ..old };
         assert!(refresh(&none).await.is_err());
     }

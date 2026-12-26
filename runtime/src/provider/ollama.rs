@@ -80,7 +80,12 @@ pub fn embed_request(cfg: &ResolvedConfig, texts: &[String]) -> HttpRequest {
 }
 
 pub fn parse_embeddings(v: &Value) -> Vec<Vec<f32>> {
-    v["embeddings"].as_array().into_iter().flatten().map(|e| e.as_array().into_iter().flatten().filter_map(|x| x.as_f64().map(|f| f as f32)).collect()).collect()
+    v["embeddings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| e.as_array().into_iter().flatten().filter_map(|x| x.as_f64().map(|f| f as f32)).collect())
+        .collect()
 }
 
 pub fn models_request(cfg: &ResolvedConfig) -> HttpRequest {
@@ -159,7 +164,9 @@ impl StreamDecoder for Decoder {
         for tc in msg["tool_calls"].as_array().into_iter().flatten() {
             let f = &tc["function"];
             let input = match &f["arguments"] {
-                Value::String(s) => serde_json::from_str(s).map_err(|e| ProviderError::bad_tool_call(format!("invalid tool arguments: {e}")))?,
+                Value::String(s) => {
+                    serde_json::from_str(s).map_err(|e| ProviderError::bad_tool_call(format!("invalid tool arguments: {e}")))?
+                }
                 Value::Null => json!({}),
                 other => other.clone(),
             };
@@ -216,9 +223,16 @@ mod tests {
 
     #[test]
     fn builds_chat_request_without_key_against_default_host() {
-        let cfg = ProviderConfig { kind: ProviderKind::Ollama, model: "qwen3".into(), base_url: None, api_key: None, timeout_ms: None, context_window: None }
-            .resolve()
-            .unwrap();
+        let cfg = ProviderConfig {
+            kind: ProviderKind::Ollama,
+            model: "qwen3".into(),
+            base_url: None,
+            api_key: None,
+            timeout_ms: None,
+            context_window: None,
+        }
+        .resolve()
+        .unwrap();
         let req = ChatRequest {
             system: Some("s".into()),
             messages: vec![
@@ -253,10 +267,20 @@ mod tests {
 
     #[test]
     fn uses_provider_context_window_as_num_ctx_when_request_omits_it() {
-        let cfg = ProviderConfig { kind: ProviderKind::Ollama, model: "qwen3".into(), base_url: None, api_key: None, timeout_ms: None, context_window: Some(16_384) }
-            .resolve()
-            .unwrap();
-        let req = ChatRequest { messages: vec![Message { role: Role::User, content: vec![ContentPart::Text { text: "q".into() }] }], ..Default::default() };
+        let cfg = ProviderConfig {
+            kind: ProviderKind::Ollama,
+            model: "qwen3".into(),
+            base_url: None,
+            api_key: None,
+            timeout_ms: None,
+            context_window: Some(16_384),
+        }
+        .resolve()
+        .unwrap();
+        let req = ChatRequest {
+            messages: vec![Message { role: Role::User, content: vec![ContentPart::Text { text: "q".into() }] }],
+            ..Default::default()
+        };
         assert_eq!(chat_request(&cfg, &req).body.unwrap()["options"]["num_ctx"], 16_384);
         let req_override = ChatRequest { context_window: Some(65_536), ..req };
         assert_eq!(chat_request(&cfg, &req_override).body.unwrap()["options"]["num_ctx"], 65_536);
@@ -292,7 +316,10 @@ mod tests {
             }
             out.text
         };
-        let only = [r#"{"message":{"content":"","thinking":"Missing: color, "},"done":false}"#, r#"{"message":{"content":"","thinking":"config."},"done":true}"#];
+        let only = [
+            r#"{"message":{"content":"","thinking":"Missing: color, "},"done":false}"#,
+            r#"{"message":{"content":"","thinking":"config."},"done":true}"#,
+        ];
         assert_eq!(run(&only), "Missing: color, config.");
         let both = [r#"{"message":{"content":"Answer","thinking":"why"},"done":false}"#, r#"{"message":{"content":""},"done":true}"#];
         assert_eq!(run(&both), "Answer");

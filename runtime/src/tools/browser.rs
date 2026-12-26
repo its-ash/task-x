@@ -161,15 +161,29 @@ struct Target {
 fn http() -> Result<reqwest::Client, ToolError> {
     reqwest::Client::builder()
         .timeout(CDP_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| ToolError::new(ToolErrorKind::Failed, format!("could not create an HTTP client: {e}")))
 }
 
+/// The page debugger URL must stay on this machine. The endpoint listed it, so a redirect or a
+/// remote `webSocketDebuggerUrl` must not send the runtime to another host.
+fn check_ws(ws_url: &str) -> Result<(), ToolError> {
+    let url = url::Url::parse(ws_url).map_err(|e| ToolError::invalid(format!("bad DevTools address: {e}")))?;
+    if !matches!(url.scheme(), "ws" | "wss") {
+        return Err(ToolError::invalid("the DevTools address must be ws or wss"));
+    }
+    let host = url.host_str().ok_or_else(|| ToolError::invalid("the DevTools address needs a host"))?;
+    let name = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let local = if let Ok(ip) = name.parse::<IpAddr>() { ip.is_loopback() } else { name == "localhost" };
+    if !local {
+        return Err(ToolError::invalid(format!("the DevTools address must be this machine ({host} is not loopback)")));
+    }
+    Ok(())
+}
+
 fn unreachable(e: &reqwest::Error) -> ToolError {
-    ToolError::new(
-        ToolErrorKind::Failed,
-        format!("no browser answered at the DevTools endpoint ({e}). {START_HINT}"),
-    )
+    ToolError::new(ToolErrorKind::Failed, format!("no browser answered at the DevTools endpoint ({e}). {START_HINT}"))
 }
 
 /// Page targets the endpoint lists, newest first as Chrome reports them.
@@ -236,6 +250,7 @@ struct Cdp {
 
 impl Cdp {
     async fn connect(ws_url: &str) -> Result<Self, ToolError> {
+        check_ws(ws_url)?;
         let (ws, _) = tokio::time::timeout(CDP_TIMEOUT, tokio_tungstenite::connect_async(ws_url))
             .await
             .map_err(|_| ToolError::new(ToolErrorKind::Timeout, "connecting to the browser timed out"))?
@@ -577,7 +592,7 @@ async fn page_action(cdp: &mut Cdp, p: &BrowserInput, timeout: Duration, tab: &s
             })?;
             let data = r["data"].as_str().unwrap_or_default();
             Ok(
-                json!({ "format": "png", "base64": data, "bytes": data.len() * 3 / 4, "url": cdp.eval("location.href").await.unwrap_or(Value::Null) }),
+                json!({ "format": "png", "image": true, "mediaType": "image/png", "base64": data, "bytes": data.len() * 3 / 4, "url": cdp.eval("location.href").await.unwrap_or(Value::Null) }),
             )
         }
         "text" => {
@@ -723,7 +738,10 @@ fn vscode_call(p: &BrowserInput, page: &str, timeout: Duration) -> Result<(&'sta
         "html" => ("run_playwright_code", json!({ "pageId": page, "code": "return await page.content()", "timeoutMs": ms })),
         "eval" => {
             let script = required(&p.script, "script", action)?;
-            ("run_playwright_code", json!({ "pageId": page, "code": format!("return await page.evaluate({})", json!(script)), "timeoutMs": ms }))
+            (
+                "run_playwright_code",
+                json!({ "pageId": page, "code": format!("return await page.evaluate({})", json!(script)), "timeoutMs": ms }),
+            )
         }
         "wait" => {
             let sel = required(&p.selector, "selector", action)?;
@@ -753,28 +771,33 @@ async fn run_vscode(p: &BrowserInput, b: &Bridge, timeout: Duration) -> ToolResu
             let url = required(&p.url, "url", action)?;
             check_page_url(url)?;
             let text = text_of(&b.call("open_browser_page", json!({ "url": url })).await?);
-            let id = page_id_of(&text).ok_or_else(|| ToolError::new(ToolErrorKind::Failed, format!("VS Code did not open the page: {text}")))?;
+            let id =
+                page_id_of(&text).ok_or_else(|| ToolError::new(ToolErrorKind::Failed, format!("VS Code did not open the page: {text}")))?;
             remember(&id);
             return Ok(json!({ "browser": "vscode", "id": id, "url": url, "summary": text }));
         }
         "close" => return Err(ToolError::invalid("VS Code's integrated browser pages are closed from their editor tab, not by the agent")),
         _ => {}
     }
-    let page = p
-        .target
-        .clone()
-        .filter(|t| !t.trim().is_empty())
-        .or_else(|| LAST_PAGE.lock().ok().and_then(|l| l.clone()))
-        .ok_or_else(|| ToolError::new(ToolErrorKind::NotFound, "no VS Code browser page yet; use open with a url, or pass a page id from tabs as target"))?;
+    let page =
+        p.target.clone().filter(|t| !t.trim().is_empty()).or_else(|| LAST_PAGE.lock().ok().and_then(|l| l.clone())).ok_or_else(|| {
+            ToolError::new(
+                ToolErrorKind::NotFound,
+                "no VS Code browser page yet; use open with a url, or pass a page id from tabs as target",
+            )
+        })?;
     let (tool, input) = vscode_call(p, &page, timeout)?;
     let parts = b.call(tool, input).await?;
     remember(&page);
     if action == "screenshot" {
-        let img = parts.iter().find(|x| x["type"] == "image").ok_or_else(|| {
-            ToolError::new(ToolErrorKind::Failed, format!("VS Code returned no image: {}", text_of(&parts)))
-        })?;
+        let img = parts
+            .iter()
+            .find(|x| x["type"] == "image")
+            .ok_or_else(|| ToolError::new(ToolErrorKind::Failed, format!("VS Code returned no image: {}", text_of(&parts))))?;
         let data = img["base64"].as_str().unwrap_or_default();
-        return Ok(json!({ "format": img["mimeType"], "base64": data, "bytes": data.len() * 3 / 4, "page": page }));
+        return Ok(
+            json!({ "format": img["mimeType"], "mediaType": "image/png", "image": true, "base64": data, "bytes": data.len() * 3 / 4, "page": page }),
+        );
     }
     Ok(json!({ "browser": "vscode", "page": page, "result": text_of(&parts) }))
 }
@@ -902,6 +925,12 @@ mod tests {
         }
         for bad in ["https://127.0.0.1:9222", "http://10.0.0.5:9222", "http://example.com:9222"] {
             assert!(check_endpoint(&url_of(bad)).is_err(), "{bad} must be refused");
+        }
+        for ok in ["ws://127.0.0.1:9222/devtools/page/1", "ws://localhost:9222/devtools/page/1", "ws://[::1]:9222/devtools/page/1"] {
+            assert!(check_ws(ok).is_ok(), "{ok} is loopback");
+        }
+        for bad in ["ws://10.0.0.5:9222/devtools/page/1", "ws://example.com/devtools/page/1", "http://127.0.0.1:9222/devtools/page/1"] {
+            assert!(check_ws(bad).is_err(), "{bad} must be refused");
         }
     }
 

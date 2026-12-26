@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { checkPageUrl, describe, ICON_ACTIVE, ICON_INACTIVE, iconColor, isDrivable, isQuiet, parseTabId, pushLog, resolveTarget, withDefaults } from '../lib.js';
+import { CDP_METHODS, checkPageUrl, describe, ICON_ACTIVE, ICON_INACTIVE, iconColor, isDrivable, isQuiet, parseTabId, pushLog, resolveTarget, withDefaults } from '../lib.js';
 
 test('only http(s) pages with a host are opened', () => {
   assert.equal(checkPageUrl(' https://example.com/a?b=1 '), 'https://example.com/a?b=1');
@@ -37,6 +37,15 @@ test('the default tab is the last one used, then the active one, and only when a
   assert.equal(pick({ lastTab: 1, activeTab: 2 }), 1);
   assert.equal(pick({ lastTab: 9, activeTab: 2 }), 2, 'a closed last tab falls back to the active one');
   assert.throws(() => pick({ activeTab: 3 }), /no task-x tab yet/, 'an active tab nobody shared is not used');
+});
+
+test('only the CDP methods the runtime sends are allowed', () => {
+  for (const m of ['Page.enable', 'Page.navigate', 'Page.captureScreenshot', 'Runtime.evaluate', 'Input.insertText', 'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent']) {
+    assert.ok(CDP_METHODS.includes(m), m);
+  }
+  for (const m of ['Browser.close', 'Network.getAllCookies', 'Runtime.callFunctionOn', 'Page.crash']) {
+    assert.ok(!CDP_METHODS.includes(m), m);
+  }
 });
 
 test('the activity log names methods, never page content', () => {

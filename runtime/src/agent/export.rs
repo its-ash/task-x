@@ -125,7 +125,9 @@ fn table_cells(l: &str) -> Vec<&str> {
 /// `|---|:---:|---:|`: a table's separator row.
 fn is_table_rule(l: &str) -> bool {
     let t = l.trim();
-    t.starts_with('|') && t.contains('-') && table_cells(t).iter().all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
+    t.starts_with('|')
+        && t.contains('-')
+        && table_cells(t).iter().all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
 }
 
 /// The cell alignment a separator cell asks for, as a class attribute.
@@ -194,7 +196,10 @@ pub fn markdown(text: &str) -> String {
             }
             out.push_str("</tbody></table></div>\n");
             continue;
-        } else if t.starts_with("- ") || t.starts_with("* ") || t.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) {
+        } else if t.starts_with("- ")
+            || t.starts_with("* ")
+            || t.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        {
             flush(&mut para, &mut out);
             let ordered = !(t.starts_with("- ") || t.starts_with("* "));
             out.push_str(if ordered { "<ol>\n" } else { "<ul>\n" });
@@ -266,7 +271,9 @@ fn result_text(s: &str) -> String {
 
 /// The few words that say what a call did: its path, command, pattern, or query.
 fn call_hint(input: &Value) -> String {
-    let v = ["path", "command", "pattern", "query", "objective", "name", "url", "id"].iter().find_map(|k| input.get(*k).filter(|v| !v.is_null()));
+    let v = ["path", "command", "pattern", "query", "objective", "name", "url", "id"]
+        .iter()
+        .find_map(|k| input.get(*k).filter(|v| !v.is_null()));
     let s = v.map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned)).unwrap_or_default().replace('\n', " ");
     if s.chars().count() > 90 { format!("{}…", s.chars().take(89).collect::<String>()) } else { s }
 }
@@ -351,7 +358,11 @@ impl Span {
 /// the first starts at the beginning, and the marks never go backwards (a compacted
 /// conversation can leave checkpoints past its end).
 fn marks(rec: &TaskRecord) -> Vec<(usize, usize, u64)> {
-    let mut m: Vec<(usize, usize, u64)> = rec.checkpoints.iter().map(|c| (c.messages.min(rec.messages.len()), c.operations.min(rec.operations.len()), c.created_ms)).collect();
+    let mut m: Vec<(usize, usize, u64)> = rec
+        .checkpoints
+        .iter()
+        .map(|c| (c.messages.min(rec.messages.len()), c.operations.min(rec.operations.len()), c.created_ms))
+        .collect();
     if m.is_empty() {
         m.push((0, 0, 0));
     }
@@ -380,7 +391,11 @@ pub fn span(rec: &TaskRecord, r: Range) -> Result<Span, String> {
     let total = m.len();
     let (from, to) = (r.from.unwrap_or(1), r.to.unwrap_or(total));
     if from < 1 || to > total || from > to {
-        return Err(if total == 1 { format!("this task has one turn; got {from} to {to}") } else { format!("turns run from 1 to {total}; got {from} to {to}") });
+        return Err(if total == 1 {
+            format!("this task has one turn; got {from} to {to}")
+        } else {
+            format!("turns run from 1 to {total}; got {from} to {to}")
+        });
     }
     let end = m.get(to);
     Ok(Span {
@@ -403,9 +418,11 @@ fn message_html(m: &Message, results: &HashMap<&str, (&str, bool)>) -> Option<(b
             for p in &m.content {
                 match p {
                     ContentPart::Text { text } => html.push_str(&user_text(text)),
-                    ContentPart::Image { media_type, data } => {
-                        html.push_str(&format!("<p><img alt=\"Attached image\" src=\"data:{};base64,{}\"></p>\n", esc(media_type), esc(data)))
-                    }
+                    ContentPart::Image { media_type, data } => html.push_str(&format!(
+                        "<p><img alt=\"Attached image\" src=\"data:{};base64,{}\"></p>\n",
+                        esc(media_type),
+                        esc(data)
+                    )),
                     _ => {}
                 }
             }
@@ -630,7 +647,9 @@ pub fn render(rec: &TaskRecord, ops: &[Operation], timeline: &[Snapshot], span: 
         esc(&rec.id),
         rec.error.as_deref().map(|e| format!("<div class=\"error-box\"><b>Error:</b> {}</div>", esc(e))).unwrap_or_default(),
     ));
-    let stat = |k: &str, v: String, s: &str| format!("<div class=\"stat\"><div class=\"k\">{}</div><div class=\"v\">{}</div><div class=\"s\">{}</div></div>", esc(k), v, esc(s));
+    let stat = |k: &str, v: String, s: &str| {
+        format!("<div class=\"stat\"><div class=\"k\">{}</div><div class=\"v\">{}</div><div class=\"s\">{}</div></div>", esc(k), v, esc(s))
+    };
     body.push_str("<section class=\"stats\">");
     body.push_str(&stat("Range", esc(&range_text), ""));
     body.push_str(&stat("Model", esc(&rec.model), &rec.provider_kind));
@@ -640,7 +659,11 @@ pub fn render(rec: &TaskRecord, ops: &[Operation], timeline: &[Snapshot], span: 
         if whole.is_empty() { "input / output" } else { "input / output · whole task" },
     ));
     body.push_str(&stat("Cost", format!("≈ ${:.4}", rec.metrics.cost_usd), whole));
-    body.push_str(&stat("Activity", format!("{} tool calls", rec.tool_calls), &format!("{} model turns{}", rec.iterations, if whole.is_empty() { "" } else { " · whole task" })));
+    body.push_str(&stat(
+        "Activity",
+        format!("{} tool calls", rec.tool_calls),
+        &format!("{} model turns{}", rec.iterations, if whole.is_empty() { "" } else { " · whole task" }),
+    ));
     body.push_str("</section>\n");
 
     if span.to > span.from {
@@ -660,12 +683,21 @@ pub fn render(rec: &TaskRecord, ops: &[Operation], timeline: &[Snapshot], span: 
     for k in span.from..=span.to {
         let start = marks[k - 1].0;
         let end = marks.get(k).map_or(rec.messages.len(), |m| m.0);
-        let when = all_turns.get(k - 1).map(|t| t.created_ms).filter(|ms| *ms > 0).map(|ms| format!("<span>{}</span>", esc(&date(ms)))).unwrap_or_default();
-        body.push_str(&format!("<section class=\"turn\" id=\"turn-{k}\"><div class=\"turn-head\"><span class=\"pill\">Turn {k}</span>{when}</div>\n"));
+        let when = all_turns
+            .get(k - 1)
+            .map(|t| t.created_ms)
+            .filter(|ms| *ms > 0)
+            .map(|ms| format!("<span>{}</span>", esc(&date(ms))))
+            .unwrap_or_default();
+        body.push_str(&format!(
+            "<section class=\"turn\" id=\"turn-{k}\"><div class=\"turn-head\"><span class=\"pill\">Turn {k}</span>{when}</div>\n"
+        ));
         for m in &rec.messages[start..end] {
             if let Some((user, html)) = message_html(m, &results) {
                 let (class, who, avatar) = if user { ("msg user", "You", "Y") } else { ("msg", "Agent", "A") };
-                body.push_str(&format!("<section class=\"{class}\"><div class=\"who\"><span class=\"avatar\">{avatar}</span>{who}</div>{html}</section>\n"));
+                body.push_str(&format!(
+                    "<section class=\"{class}\"><div class=\"who\"><span class=\"avatar\">{avatar}</span>{who}</div>{html}</section>\n"
+                ));
             }
         }
         body.push_str("</section>\n");
@@ -689,12 +721,19 @@ pub fn render(rec: &TaskRecord, ops: &[Operation], timeline: &[Snapshot], span: 
         }
         body.push_str("</tbody></table></div>\n");
         for (i, c) in changes.iter().enumerate() {
-            body.push_str(&format!("<details id=\"file-{i}\"><summary><code>{}</code></summary>{}</details>\n", esc(&c.path), diff_html(&c.diff)));
+            body.push_str(&format!(
+                "<details id=\"file-{i}\"><summary><code>{}</code></summary>{}</details>\n",
+                esc(&c.path),
+                diff_html(&c.diff)
+            ));
         }
     }
 
     if !timeline.is_empty() {
-        body.push_str(&format!("<h2 id=\"timeline\">Timeline <span class=\"count\">{}</span></h2>\n<ol class=\"timeline\">\n", timeline.len()));
+        body.push_str(&format!(
+            "<h2 id=\"timeline\">Timeline <span class=\"count\">{}</span></h2>\n<ol class=\"timeline\">\n",
+            timeline.len()
+        ));
         for s in timeline {
             let files = if s.base {
                 "The workspace before the task".to_owned()
@@ -751,7 +790,13 @@ pub fn default_path(root: &Path, rec: &TaskRecord, span: Option<&Span>) -> PathB
 /// Renders the turns of `rec` in `range` (with their edits from `log` and, in a workspace, their
 /// timeline snapshots) and writes them to `path`, or to `default_path` in the workspace.
 /// Returns the path, the size in bytes, and the span exported.
-pub fn export_task(rec: &TaskRecord, log: &crate::tools::EditLog, root: Option<&Path>, path: Option<&str>, range: Range) -> Result<(PathBuf, usize, Span), String> {
+pub fn export_task(
+    rec: &TaskRecord,
+    log: &crate::tools::EditLog,
+    root: Option<&Path>,
+    path: Option<&str>,
+    range: Range,
+) -> Result<(PathBuf, usize, Span), String> {
     let span = span(rec, range)?;
     let path = match path.map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) if Path::new(p).is_absolute() => PathBuf::from(p),
@@ -826,7 +871,10 @@ mod tests {
     fn three_turns() -> TaskRecord {
         let mut r = task();
         for (i, text) in ["Now add a test", "Then update the docs"].iter().enumerate() {
-            r.messages.push(Message { role: Role::User, content: vec![ContentPart::Text { text: format!("<user_request>\n{text}\n</user_request>") }] });
+            r.messages.push(Message {
+                role: Role::User,
+                content: vec![ContentPart::Text { text: format!("<user_request>\n{text}\n</user_request>") }],
+            });
             r.messages.push(Message { role: Role::Assistant, content: vec![ContentPart::Text { text: format!("Answer {}", i + 2) }] });
         }
         r.operations = vec![0, 1];
@@ -858,7 +906,15 @@ mod tests {
             undone: false,
             expired: false,
         }];
-        let snap = Snapshot { id: "0123456789abcdef".into(), task_id: "abc123".into(), step: 0, label: "Before: fix".into(), time_ms: 0, base: true, files: vec![] };
+        let snap = Snapshot {
+            id: "0123456789abcdef".into(),
+            task_id: "abc123".into(),
+            step: 0,
+            label: "Before: fix".into(),
+            time_ms: 0,
+            base: true,
+            files: vec![],
+        };
         let rec = task();
         let html = render(&rec, &ops, &[snap], &whole(&rec));
         assert!(html.starts_with("<!DOCTYPE html>"));
@@ -873,20 +929,33 @@ mod tests {
         assert!(html.contains("&quot;changed&quot;"), "the result is attached to its call");
         assert!(html.contains("<h4>Done</h4>") && html.contains("<li>fixed the check</li>"));
         assert!(html.contains("<pre data-lang=\"rust\"><code>if a &lt;= b {}</code></pre>"));
-        assert!(html.contains("<div class=\"table-wrap\"><table><thead><tr><th>File</th><th class=\"c\">Change</th><th class=\"r\">Lines</th>"), "tables are framed and aligned");
+        assert!(
+            html.contains("<div class=\"table-wrap\"><table><thead><tr><th>File</th><th class=\"c\">Change</th><th class=\"r\">Lines</th>"),
+            "tables are framed and aligned"
+        );
         assert!(html.contains("<td><code>login.rs</code></td><td class=\"c\">fixed</td><td class=\"r\">2</td>"));
         assert!(html.contains("<span class=\"add\">+a &lt;= b</span>"));
         assert!(html.contains("<td class=\"num add\">+1</td><td class=\"num del\">−1</td>"), "the changed-files table counts lines");
-        assert!(html.contains("Changed files <span class=\"count\">1</span>") && html.contains("<h2 id=\"timeline\">") && html.contains("The workspace before the task"));
+        assert!(
+            html.contains("Changed files <span class=\"count\">1</span>")
+                && html.contains("<h2 id=\"timeline\">")
+                && html.contains("The workspace before the task")
+        );
         assert_eq!(html.matches("class=\"msg user\"").count(), 1, "a message of tool results is not shown as the user");
-        assert!(html.contains("<span class=\"pill\">Turn 1</span>") && !html.contains("id=\"contents\""), "one turn needs no contents list");
+        assert!(
+            html.contains("<span class=\"pill\">Turn 1</span>") && !html.contains("id=\"contents\""),
+            "one turn needs no contents list"
+        );
     }
 
     #[test]
     fn turns_and_ranges_follow_the_checkpoints() {
         let rec = three_turns();
         let t = turns(&rec);
-        assert_eq!(t.iter().map(|t| t.prompt.as_str()).collect::<Vec<_>>(), ["Fix the login bug", "Now add a test", "Then update the docs"]);
+        assert_eq!(
+            t.iter().map(|t| t.prompt.as_str()).collect::<Vec<_>>(),
+            ["Fix the login bug", "Now add a test", "Then update the docs"]
+        );
         let s = span(&rec, Range { from: Some(2), to: Some(2) }).unwrap();
         assert_eq!((s.messages.clone(), s.operations.clone(), s.since_ms, s.until_ms), (4..6, 1..2, 2_000, 3_000));
         let s = span(&rec, Range { from: Some(2), to: None }).unwrap();
@@ -924,7 +993,10 @@ mod tests {
         assert!(html.contains("Press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, H<sub>2</sub>O<br>"), "{html}");
         assert!(html.contains("<code>&lt;kbd&gt;x&lt;/kbd&gt;</code>"), "code stays literal: {html}");
         let html = markdown(r#"<kbd onclick="x">a</kbd> <mark>open <kbd><img src=x></kbd>"#);
-        assert!(!html.contains("<kbd onclick") && !html.contains("<mark>") && !html.contains("<img"), "attributes, unclosed tags, and other tags stay text: {html}");
+        assert!(
+            !html.contains("<kbd onclick") && !html.contains("<mark>") && !html.contains("<img"),
+            "attributes, unclosed tags, and other tags stay text: {html}"
+        );
         assert!(html.contains("<kbd>&lt;img src=x&gt;</kbd>"), "{html}");
     }
 

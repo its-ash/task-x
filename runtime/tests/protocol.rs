@@ -27,13 +27,7 @@ impl Runtime {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap()).lines();
         Self { child, stdin, stdout }
@@ -280,10 +274,14 @@ async fn approvals_list_and_set() {
     assert_eq!((get("web_fetch")["decision"].clone(), get("web_fetch")["rule"].clone()), (json!("deny"), json!("web_fetch")));
     assert_eq!(r["result"]["servers"], json!([]), "no MCP server is configured");
 
-    rt.send(json!({"jsonrpc":"2.0","id":11,"method":"tools/setApproval","params":{ "policy": policy, "tool": "web_fetch", "choice": "allow" }})).await;
+    rt.send(
+        json!({"jsonrpc":"2.0","id":11,"method":"tools/setApproval","params":{ "policy": policy, "tool": "web_fetch", "choice": "allow" }}),
+    )
+    .await;
     let (r, _) = rt.until_response(11).await;
     assert_eq!(r["result"], json!({ "allow": ["git_*", "web_fetch"], "deny": [] }));
-    rt.send(json!({"jsonrpc":"2.0","id":12,"method":"tools/setApproval","params":{ "policy": policy, "tool": "*", "choice": "allow" }})).await;
+    rt.send(json!({"jsonrpc":"2.0","id":12,"method":"tools/setApproval","params":{ "policy": policy, "tool": "*", "choice": "allow" }}))
+        .await;
     let (r, _) = rt.until_response(12).await;
     assert_eq!(r["error"]["code"], -32602);
 }
@@ -305,10 +303,15 @@ async fn mcp_discover_imports_other_tools_servers() {
     rt.send(json!({"jsonrpc":"2.0","id":1,"method":"mcp/discover","params":{ "import": ["copilotCli"], "disabled": [] }})).await;
     let (r, _) = rt.until_response(1).await;
     let s = &r["result"]["servers"][0];
-    assert_eq!((s["name"].clone(), s["type"].clone(), s["command"].clone()), (json!("chrome-devtools"), json!("stdio"), json!("npx")), "{r}");
+    assert_eq!(
+        (s["name"].clone(), s["type"].clone(), s["command"].clone()),
+        (json!("chrome-devtools"), json!("stdio"), json!("npx")),
+        "{r}"
+    );
     assert!(s["origin"].as_str().unwrap().starts_with("Copilot CLI"));
     assert!(!r.to_string().contains("s3cret"), "env values stay out");
-    rt.send(json!({"jsonrpc":"2.0","id":2,"method":"mcp/discover","params":{ "import": ["copilotCli"], "disabled": ["chrome-devtools"] }})).await;
+    rt.send(json!({"jsonrpc":"2.0","id":2,"method":"mcp/discover","params":{ "import": ["copilotCli"], "disabled": ["chrome-devtools"] }}))
+        .await;
     assert_eq!(rt.until_response(2).await.0["result"]["servers"][0]["disabled"], true);
     rt.send(json!({"jsonrpc":"2.0","id":3,"method":"mcp/discover","params":{ "import": ["plod"] }})).await;
     assert_eq!(rt.until_response(3).await.0["error"]["code"], -32602);
@@ -316,11 +319,16 @@ async fn mcp_discover_imports_other_tools_servers() {
     // No `import` (a client with its own import): only what the client's servers lack is filled in.
     let some = json!({ "servers": { "neon": { "url": "https://mcp.neon.tech/mcp" } } });
     rt.send(json!({"jsonrpc":"2.0","id":4,"method":"mcp/discover","params": some})).await;
-    let names: Vec<Value> = rt.until_response(4).await.0["result"]["servers"].as_array().unwrap().iter().map(|s| s["name"].clone()).collect();
+    let names: Vec<Value> =
+        rt.until_response(4).await.0["result"]["servers"].as_array().unwrap().iter().map(|s| s["name"].clone()).collect();
     assert_eq!(names, [json!("chrome-devtools"), json!("neon")], "the skipped server is filled in");
     let same = json!({ "servers": { "chrome": { "command": "npx", "args": ["-y", "chrome-devtools-mcp@latest"] } } });
     rt.send(json!({"jsonrpc":"2.0","id":5,"method":"mcp/discover","params": same})).await;
-    assert_eq!(rt.until_response(5).await.0["result"]["servers"].as_array().unwrap().len(), 1, "the same command under another name is not started twice");
+    assert_eq!(
+        rt.until_response(5).await.0["result"]["servers"].as_array().unwrap().len(),
+        1,
+        "the same command under another name is not started twice"
+    );
     rt.send(json!({"jsonrpc":"2.0","id":6,"method":"mcp/discover","params":{ "import": [] }})).await;
     assert_eq!(rt.until_response(6).await.0["result"]["servers"], json!([]), "import: [] imports nothing");
     std::fs::remove_dir_all(home).ok();
@@ -349,7 +357,10 @@ async fn plugins_bring_agents_skills_and_commands() {
     assert_eq!(rt.recv().await["result"], json!({ "plugins": 1, "enabled": 1 }));
     rt.send(json!({"jsonrpc":"2.0","id":3,"method":"plugins/list"})).await;
     let p = rt.recv().await["result"][0].clone();
-    assert_eq!((p["name"].clone(), p["version"].clone(), p["agents"].clone(), p["commands"].clone()), (json!("kit"), json!("1.2.0"), json!(1), json!(1)));
+    assert_eq!(
+        (p["name"].clone(), p["version"].clone(), p["agents"].clone(), p["commands"].clone()),
+        (json!("kit"), json!("1.2.0"), json!(1), json!(1))
+    );
     rt.send(json!({"jsonrpc":"2.0","id":4,"method":"agents/list"})).await;
     let agents = rt.recv().await["result"].clone();
     let names: Vec<&str> = agents.as_array().unwrap().iter().filter_map(|a| a["name"].as_str()).collect();
@@ -383,7 +394,21 @@ async fn the_cli_runs_one_task_and_exits_with_its_status() {
         let (home, ws) = (home.clone(), ws.clone());
         async move {
             Command::new(env!("CARGO_BIN_EXE_task-x-runtime"))
-                .args(["exec", "--cwd", &ws.to_string_lossy(), "--provider", "openaiCompatible", "--model", "m", "--base-url", &base, "--api-key-env", "MOCK_KEY", "--json", "say hi"])
+                .args([
+                    "exec",
+                    "--cwd",
+                    &ws.to_string_lossy(),
+                    "--provider",
+                    "openaiCompatible",
+                    "--model",
+                    "m",
+                    "--base-url",
+                    &base,
+                    "--api-key-env",
+                    "MOCK_KEY",
+                    "--json",
+                    "say hi",
+                ])
                 .env("HOME", &home)
                 .env("USERPROFILE", &home)
                 .env("MOCK_KEY", "k")

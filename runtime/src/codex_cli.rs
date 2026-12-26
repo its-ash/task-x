@@ -41,6 +41,14 @@ pub struct Params {
     /// Images attached to the prompt; saved to a temp folder and passed via `-i <FILE>`.
     #[serde(default)]
     pub images: Vec<crate::provider::types::ImageInput>,
+    /// `task-x.agent.denyTools`. A non-empty list turns off `--dangerously-bypass-approvals-and-sandbox`.
+    #[serde(default)]
+    pub deny_tools: Vec<String>,
+    /// `task-x.agent.allowTools`. Codex owns its approvals, so this list cannot skip a prompt.
+    /// A non-empty `denyTools` still turns skip-permissions off.
+    #[serde(default)]
+    #[expect(dead_code, reason = "Codex owns approvals; allowTools is accepted from the client")]
+    pub allow_tools: Vec<String>,
 }
 
 fn default_sandbox() -> String {
@@ -78,7 +86,7 @@ fn args(p: &Params, image_paths: &[PathBuf]) -> Vec<String> {
         a.push("-c".into());
         a.push(format!("model_reasoning_effort=\"{}\"", effort_value(e)));
     }
-    if p.skip_permissions {
+    if p.skip_permissions && p.deny_tools.is_empty() {
         a.push("--dangerously-bypass-approvals-and-sandbox".into());
     } else if resuming.is_none() {
         let mode = if p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
@@ -321,10 +329,7 @@ impl Mapper {
                     }
                     self.text.push_str(txt);
                     out.push(json!({ "type": "assistantMessage", "text": txt, "toolCalls": 0 }));
-                    self.transcript.push(Message {
-                        role: Role::Assistant,
-                        content: vec![ContentPart::Text { text: txt.to_owned() }],
-                    });
+                    self.transcript.push(Message { role: Role::Assistant, content: vec![ContentPart::Text { text: txt.to_owned() }] });
                 }
             }
             "command_execution" => {
@@ -388,11 +393,7 @@ impl Mapper {
                 }
                 let name = self.started_tools.remove(&id).unwrap_or_else(|| "mcp_tool".into());
                 let ok = item["error"].is_null() && item["status"].as_str() != Some("failed");
-                let output = if !item["error"].is_null() {
-                    item["error"].to_string()
-                } else {
-                    item["result"].to_string()
-                };
+                let output = if !item["error"].is_null() { item["error"].to_string() } else { item["result"].to_string() };
                 out.push(json!({
                     "type": "toolFinished",
                     "callId": id,
@@ -477,11 +478,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         args: cli_args,
         stdin_bytes: Some(full_prompt.into_bytes()),
     };
-    let mut driver = Some(Mapper {
-        session_id: p.session_id,
-        model: p.model.unwrap_or_default(),
-        ..Default::default()
-    });
+    let mut driver = Some(Mapper { session_id: p.session_id, model: p.model.unwrap_or_default(), ..Default::default() });
     run_streaming_cli(host, spec, &mut driver, cancel).await
 }
 
@@ -501,6 +498,8 @@ mod tests {
             skip_permissions: false,
             effort: Some(crate::provider::types::Effort::High),
             images: Vec::new(),
+            deny_tools: Vec::new(),
+            allow_tools: Vec::new(),
         }
     }
 

@@ -364,7 +364,7 @@ export class RemoteBridge implements vscode.Disposable {
       }
       this.panel.reveal();
       const qrPayload = JSON.stringify({ url: auth.serverUrl, code: pair.code });
-      this.panel.webview.html = this.pairHtml(auth.serverUrl, pair.code, qrSvg(qrPayload, 220), devices, auth.deviceId);
+      this.panel.webview.html = this.pairHtml(auth.serverUrl, pair.code, qrSvg(qrPayload, 220), devices, auth.deviceId, this.panel.webview.cspSource);
     } catch (e) {
       void vscode.window.showErrorMessage(`task-x Mobile Pairing failed: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -383,18 +383,19 @@ export class RemoteBridge implements vscode.Disposable {
     }
   }
 
-  private pairHtml(serverUrl: string, code: string, svg: string, devices: DeviceInfo[], selfId: string): string {
-    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  private pairHtml(serverUrl: string, code: string, svg: string, devices: DeviceInfo[], selfId: string, csp: string): string {
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const nonce = randomBytes(16).toString('hex');
     const rows = devices
       .map(
         (d) => `<div class="dev">
-          <div><strong>${esc(d.name)}</strong> <span class="badge">${d.kind}</span>${d.id === selfId ? ' <span class="badge">this machine</span>' : ''}</div>
-          ${d.id !== selfId ? `<button class="danger" onclick="post('revoke','${esc(d.id)}')">Revoke</button>` : ''}
+          <div><strong>${esc(d.name)}</strong> <span class="badge">${esc(d.kind)}</span>${d.id === selfId ? ' <span class="badge">this machine</span>' : ''}</div>
+          ${d.id !== selfId ? `<button class="danger" data-revoke="${esc(d.id)}">Revoke</button>` : ''}
         </div>`,
       )
       .join('');
     return `<!doctype html>
-<html><head><meta charset="utf-8"><style>
+<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${csp} data:; style-src ${csp} 'unsafe-inline'; script-src 'nonce-${nonce}';"><style>
 body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:20px;max-width:520px;margin:0 auto;line-height:1.5}
 .card{background:var(--vscode-editorWidget-background);border:1px solid var(--vscode-widget-border);border-radius:12px;padding:20px;margin-bottom:16px}
 .qr{display:flex;justify-content:center;margin:16px 0}
@@ -413,15 +414,15 @@ button.danger{background:#c62828;color:#fff;padding:4px 10px;font-size:12px}
   <div class="code">${esc(code)}</div>
   <p class="muted" style="text-align:center;margin-top:10px">Relay: ${esc(serverUrl)} · Code expires in 5 min</p>
   <div class="row">
-    <button onclick="post('refresh')">New Code</button>
-    <button onclick="post('toggle')">Mode (${this.enabled ? (this.readOnly ? 'Read-Only' : 'Full Control') : 'Off'})</button>
+    <button data-post="refresh">New Code</button>
+    <button data-post="toggle">Mode (${this.enabled ? (this.readOnly ? 'Read-Only' : 'Full Control') : 'Off'})</button>
   </div>
 </div>
 <div class="card">
   <h3>Paired Devices (${devices.length})</h3>
   ${rows || '<p class="muted">No devices yet.</p>'}
 </div>
-<script>const vscode=acquireVsCodeApi();function post(type,deviceId){vscode.postMessage({type,deviceId});}</script>
+<script nonce="${nonce}">const vscode=acquireVsCodeApi();function post(type,deviceId){vscode.postMessage({type,deviceId});}document.querySelectorAll('[data-post]').forEach((b)=>b.addEventListener('click',()=>post(b.getAttribute('data-post'))));document.querySelectorAll('[data-revoke]').forEach((b)=>b.addEventListener('click',()=>post('revoke',b.getAttribute('data-revoke'))));</script>
 </body></html>`;
   }
 }

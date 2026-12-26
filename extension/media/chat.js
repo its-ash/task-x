@@ -1879,7 +1879,8 @@
         if (it.raiseLimit) acts.append(button('btn small secondary', [icon('settings-gear'), 'Raise limit'], () => vscode.postMessage({ type: 'openSettings', query: 'task-x.agent.maxIterations' }), 'Change the turn limit'));
         if (it.canContinue) {
           acts.append(button('btn small secondary', [icon('debug-continue'), 'Continue'], () => {
-            vscode.postMessage({ type: 'send', text: 'Continue the task from where you stopped. Check what is already done, finish the remaining work, then run the build and tests.' });
+            if (it.status === 'interrupted') vscode.postMessage({ type: 'resume' });
+            else vscode.postMessage({ type: 'send', text: 'Continue the task from where you stopped. Check what is already done, finish the remaining work, then run the build and tests.' });
           }, 'Continue this task'));
         }
         if (acts.childElementCount) s.append(acts);

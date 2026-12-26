@@ -90,7 +90,17 @@ fn git(c: &ToolCtx, args: &[&str]) -> Result<String, ToolError> {
     let mut argv: Vec<String> =
         ["git", "--no-pager", "-c", "core.quotepath=off", "-c", "color.ui=false"].iter().chain(SAFE_GIT).map(|s| s.to_string()).collect();
     argv.extend(args.iter().map(|s| s.to_string()));
-    let o = exec::run(&argv, &c.root, ".", GIT_TIMEOUT, &c.cancel)?;
+    // A broken user git config (for example `gpg.format=ssh` on git 2.33) makes `git log` and
+    // `git show` fail even though status still works. These tools read the repository, not the
+    // user's signing setup.
+    let o = exec::run_with_env(
+        &argv,
+        &c.root,
+        ".",
+        GIT_TIMEOUT,
+        &c.cancel,
+        &[("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null")],
+    )?;
     if o.timed_out {
         return Err(ToolError::new(ToolErrorKind::Timeout, "git timed out"));
     }
@@ -257,12 +267,7 @@ fn git_branch(c: &ToolCtx, input: Value) -> ToolResult {
     }
     let mut res = json!({ "current": current, "branches": branches });
     if i.include_tags {
-        let tags: Vec<String> = git(c, &["tag", "--sort=-creatordate"])
-            .unwrap_or_default()
-            .lines()
-            .take(50)
-            .map(str::to_owned)
-            .collect();
+        let tags: Vec<String> = git(c, &["tag", "--sort=-creatordate"]).unwrap_or_default().lines().take(50).map(str::to_owned).collect();
         res["tags"] = json!(tags);
     }
     Ok(res)
@@ -276,10 +281,19 @@ mod tests {
     #[test]
     fn reads_status_diff_log_and_rejects_option_injection() {
         let c = ctx(&[("a.txt", "one\n")]);
-        let g = |a: &[&str]| std::process::Command::new("git").args(a).current_dir(&c.root).output().unwrap();
+        let g = |a: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(a)
+                .current_dir(&c.root)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
         g(&["init", "-q", "-b", "main"]);
         g(&["-c", "user.email=t@t", "-c", "user.name=t", "add", "."]);
-        g(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "first"]);
+        g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "first"]);
         std::fs::write(c.root.join("a.txt"), "two\n").unwrap();
         let s = run(&c, "git_status", json!({})).unwrap();
         assert_eq!(s["files"], json!([{ "status": "M", "path": "a.txt" }]));

@@ -296,7 +296,8 @@ fn read_image(abs: &Path, rel: &str) -> Result<Option<Value>, ToolError> {
         return Err(ToolError::invalid(format!("{rel} is {} bytes; images can be up to {MAX_IMAGE_BYTES} bytes", meta.len())));
     }
     let bytes = std::fs::read(abs).map_err(|e| ToolError::io(e, rel))?;
-    let media = image_type(&bytes).ok_or_else(|| ToolError::invalid(format!("{rel} has an image name, but it is not a PNG, JPEG, GIF, or WebP image")))?;
+    let media = image_type(&bytes)
+        .ok_or_else(|| ToolError::invalid(format!("{rel} has an image name, but it is not a PNG, JPEG, GIF, or WebP image")))?;
     Ok(Some(json!({ "path": rel, "image": true, "mediaType": media, "bytes": bytes.len(), "base64": base64(&bytes) })))
 }
 
@@ -381,7 +382,9 @@ fn stream_range(c: &ToolCtx, abs: &Path, rel: &str, start: usize, end: usize) ->
         return Err(ToolError::invalid(format!("{rel} has {total} lines; start {start} is past the end (valid 1..={total})")));
     }
     let end = end.min(total);
-    Ok(json!({ "path": rel, "startLine": start, "endLine": end, "totalLines": total, "content": lines.join("\n"), "more": end < total, "streamed": true }))
+    Ok(
+        json!({ "path": rel, "startLine": start, "endLine": end, "totalLines": total, "content": lines.join("\n"), "more": end < total, "streamed": true }),
+    )
 }
 
 fn range_result(rel: &str, text: &str, start: usize, end: usize) -> ToolResult {
@@ -518,12 +521,14 @@ fn read_multiple_files(c: &ToolCtx, input: Value) -> ToolResult {
     let files: Vec<Value> = i
         .paths
         .iter()
-        .map(|p| match large_file(c, p).and_then(|big| match big {
-            Some((abs, rel)) => stream_range(c, &abs, &rel, 1, MAX_READ_LINES / 4),
-            None => read_text(c, p).and_then(|(rel, t)| range_result(&rel, &t, 1, MAX_READ_LINES / 4)),
-        }) {
-            Ok(v) => v,
-            Err(e) => json!({ "path": p, "error": e }),
+        .map(|p| {
+            match large_file(c, p).and_then(|big| match big {
+                Some((abs, rel)) => stream_range(c, &abs, &rel, 1, MAX_READ_LINES / 4),
+                None => read_text(c, p).and_then(|(rel, t)| range_result(&rel, &t, 1, MAX_READ_LINES / 4)),
+            }) {
+                Ok(v) => v,
+                Err(e) => json!({ "path": p, "error": e }),
+            }
         })
         .collect();
     Ok(json!({ "files": files }))
@@ -648,18 +653,27 @@ mod tests {
         assert_eq!(run(&c, "read_multiple_files", json!({ "paths": [path] })).unwrap()["files"][0]["totalLines"], 1);
         assert_eq!(run(&c, "get_file_metadata", json!({ "path": path })).unwrap()["size"], 13);
         let climbed = pathdiff_up(&c.root, &file);
-        assert!(run(&c, "read_file", json!({ "path": climbed })).unwrap()["content"].as_str().unwrap().contains("outside text"), "a path that climbs out");
+        assert!(
+            run(&c, "read_file", json!({ "path": climbed })).unwrap()["content"].as_str().unwrap().contains("outside text"),
+            "a path that climbs out"
+        );
         let listed = run(&c, "list_files", json!({ "path": dir.to_string_lossy() })).unwrap();
         assert!(listed["entries"].to_string().contains("note.txt") && listed["entries"].to_string().contains("sub/"), "{listed}");
         std::fs::create_dir_all(c.root.join(".git")).unwrap();
         std::fs::write(c.root.join(".git/HEAD"), "ref: x\n").unwrap();
         assert!(run(&c, "read_file", json!({ "path": ".git/HEAD" })).unwrap()["content"].as_str().unwrap().contains("ref: x"));
         assert_eq!(run(&c, "read_file", json!({ "path": "a.txt" })).unwrap()["path"], "a.txt", "workspace paths stay relative");
-        assert_eq!(run(&c, "read_file", json!({ "path": dir.join("missing").to_string_lossy() })).unwrap_err().kind, ToolErrorKind::NotFound);
+        assert_eq!(
+            run(&c, "read_file", json!({ "path": dir.join("missing").to_string_lossy() })).unwrap_err().kind,
+            ToolErrorKind::NotFound
+        );
 
         let edit = run(&c, "replace_text", json!({ "path": path, "oldText": "outside", "newText": "changed" })).unwrap_err();
         assert_eq!(edit.kind, ToolErrorKind::Forbidden, "a read does not open the file for edits");
-        assert_eq!(run(&c, "create_file", json!({ "path": dir.join("new.txt").to_string_lossy(), "content": "x" })).unwrap_err().kind, ToolErrorKind::Forbidden);
+        assert_eq!(
+            run(&c, "create_file", json!({ "path": dir.join("new.txt").to_string_lossy(), "content": "x" })).unwrap_err().kind,
+            ToolErrorKind::Forbidden
+        );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "outside text\n");
         std::fs::remove_dir_all(dir).ok();
     }

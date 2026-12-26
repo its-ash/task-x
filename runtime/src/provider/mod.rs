@@ -250,9 +250,7 @@ impl Providers {
             ProviderKind::Anthropic => {
                 anthropic::parse_model_infos(&self.get_json(anthropic::models_request(&r), r.timeout, cancel).await?)
             }
-            ProviderKind::Gemini => {
-                gemini::parse_model_infos(&self.get_json(gemini::models_request(&r), r.timeout, cancel).await?)
-            }
+            ProviderKind::Gemini => gemini::parse_model_infos(&self.get_json(gemini::models_request(&r), r.timeout, cancel).await?),
             ProviderKind::OpenAi | ProviderKind::OpenAiCompatible => {
                 openai::parse_model_infos(r.kind, &self.get_json(openai::models_request(&r), r.timeout, cancel).await?)
             }
@@ -405,7 +403,16 @@ mod output_tests {
 
     #[test]
     fn agent_turns_get_room_to_write() {
-        let p = |kind, model: &str| output_tokens(&ProviderConfig { kind, model: model.into(), base_url: None, api_key: None, timeout_ms: None, context_window: None });
+        let p = |kind, model: &str| {
+            output_tokens(&ProviderConfig {
+                kind,
+                model: model.into(),
+                base_url: None,
+                api_key: None,
+                timeout_ms: None,
+                context_window: None,
+            })
+        };
         assert_eq!(p(ProviderKind::Anthropic, "claude-opus-5-5"), 64_000);
         assert_eq!(p(ProviderKind::Anthropic, "claude-haiku-4-5"), 64_000);
         assert_eq!(p(ProviderKind::Anthropic, "claude-opus-4-1-20250805"), 32_000);
@@ -425,7 +432,14 @@ mod tests {
     use super::*;
 
     fn cfg(kind: ProviderKind, base: Option<&str>, key: Option<&str>) -> ProviderConfig {
-        ProviderConfig { kind, model: "m".into(), base_url: base.map(Into::into), api_key: key.map(Into::into), timeout_ms: Some(5), context_window: None }
+        ProviderConfig {
+            kind,
+            model: "m".into(),
+            base_url: base.map(Into::into),
+            api_key: key.map(Into::into),
+            timeout_ms: Some(5),
+            context_window: None,
+        }
     }
 
     #[test]

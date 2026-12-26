@@ -1157,7 +1157,7 @@
             "ask"
           ],
           "enumDescriptions": [
-            "Every tool runs with no approval prompt: edits, deletes, commands, installs, network, git writes, and MCP tools. Commands still run in the sandbox.",
+            "Ordinary tools run with no approval prompt: edits, commands, installs, network, git writes, and MCP tools. Commands that delete files still ask. Chrome-mode browser calls still ask. Commands still run in the sandbox.",
             "Free inside the project: edits, deletes, and sandboxed commands. Asks before anything that can write or delete beyond it: installs, git writes, network calls, files from outside the workspace, MCP tools, and commands when the OS sandbox is off.",
             "Asks before every edit, delete, and command."
           ],
@@ -1274,6 +1274,7 @@
               "claude",
               "vscode",
               "copilotCli",
+              "cursor",
               "gemini"
             ]
           },

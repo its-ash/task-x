@@ -14,9 +14,9 @@ export async function configs(secrets: vscode.SecretStorage, refs: unknown[]): P
 }
 
 /**
- * The edit mode decides what asks: auto runs everything, safe asks only before what can reach beyond
- * the workspace, ask asks before every write and command. Commands run in the OS sandbox; tools in
- * `agent.allowTools` never ask, tools in `agent.denyTools` never run.
+ * The edit mode decides what asks: auto runs ordinary tools, safe asks only before what can reach beyond
+ * the workspace, ask asks before every write and command. Deletes and Chrome-mode browser calls still ask
+ * in auto. Commands run in the OS sandbox; tools in `agent.allowTools` never ask, tools in `agent.denyTools` never run.
  */
 export function policy(): PolicyConfig {
   const strings = (k: string) => cfg().get<string[]>(k, []).filter((x) => typeof x === 'string');

@@ -54,9 +54,11 @@ function asObj(v: unknown): Record<string, unknown> | undefined {
 function readJson(file: string): Record<string, unknown> | undefined {
   if (!existsSync(file)) return undefined;
   try {
-    return asObj(JSON.parse(readFileSync(file, 'utf8')));
-  } catch {
-    return undefined;
+    const parsed = asObj(JSON.parse(readFileSync(file, 'utf8')));
+    if (!parsed) throw new Error('not an object');
+    return parsed;
+  } catch (e) {
+    throw new Error(`${file} could not be read: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -139,7 +141,13 @@ function syncIntoFile(
   servers: [string, McpServer][],
   errors: string[],
 ): string[] {
-  const root = readJson(file) ?? {};
+  let root: Record<string, unknown>;
+  try {
+    root = readJson(file) ?? {};
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : String(e));
+    return [];
+  }
   const map = { ...(asObj(root.mcpServers) ?? {}) };
   const addedOrUpdated: string[] = [];
   let changed = false;

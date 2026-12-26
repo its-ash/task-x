@@ -347,7 +347,11 @@ impl Index {
                 let Some(child) = relative(&self.root, &e.path()) else { continue };
                 let Ok(ty) = e.file_type() else { continue };
                 if ty.is_dir() {
-                    if self.dirs.contains_key(&child) || !hidden_dir_indexed(&e.file_name()) || build_dir_reason(&e.path()).is_some() || self.is_excluded(&format!("{child}/")) {
+                    if self.dirs.contains_key(&child)
+                        || !hidden_dir_indexed(&e.file_name())
+                        || build_dir_reason(&e.path()).is_some()
+                        || self.is_excluded(&format!("{child}/"))
+                    {
                         continue;
                     }
                     seen_dirs += 1;
@@ -523,7 +527,12 @@ impl Index {
                 }
             }
             changed += 1;
-            if !abs.is_file() || self.is_excluded(&rel) || in_hidden_dir(&rel) || self.in_build_dir(&rel, &mut stats) || self.is_gitignored(&abs) {
+            if !abs.is_file()
+                || self.is_excluded(&rel)
+                || in_hidden_dir(&rel)
+                || self.in_build_dir(&rel, &mut stats)
+                || self.is_gitignored(&abs)
+            {
                 continue;
             }
             if let Some(e) = self.load(&rel, &abs, prev, &mut budget, &mut stats) {

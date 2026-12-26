@@ -133,7 +133,8 @@ const HOME_READ_ONLY: &[(&str, bool)] = &[(".cargo/bin", true), (".cargo/config.
 
 /// The read-only paths that exist, as absolute paths.
 fn read_only_paths(root: &Path) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = WORKSPACE_READ_ONLY.iter().map(|(p, dir)| (root.join(p).to_string_lossy().into_owned(), *dir)).collect();
+    let mut out: Vec<(String, bool)> =
+        WORKSPACE_READ_ONLY.iter().map(|(p, dir)| (root.join(p).to_string_lossy().into_owned(), *dir)).collect();
     if let Some(h) = home() {
         out.extend(HOME_READ_ONLY.iter().map(|(p, dir)| (h.join(p).to_string_lossy().into_owned(), *dir)));
     }
@@ -209,10 +210,10 @@ pub fn run_sandboxed(
 ) -> Result<Output, ToolError> {
     let track = sb.terminal.then(|| Track { command: crate::procs::display(argv), task_id: sb.task_id });
     if !SANDBOX.load(std::sync::atomic::Ordering::Relaxed) {
-        return spawn_and_wait(argv, cwd, cwd_label, timeout, cancel, None, track);
+        return spawn_and_wait(argv, cwd, cwd_label, timeout, cancel, None, track, &[]);
     }
     let (wrapped, applied) = sandboxed_argv(argv, sb);
-    let mut out = spawn_and_wait(&wrapped, cwd, cwd_label, timeout, cancel, None, track)?;
+    let mut out = spawn_and_wait(&wrapped, cwd, cwd_label, timeout, cancel, None, track, &[])?;
     out.argv = argv.to_vec();
     out.sandboxed = applied;
     Ok(out)
@@ -346,7 +347,8 @@ pub fn kill_pid_tree(pid: u32) {
             i += 1;
         }
     }
-    let _ = Command::new("kill").args(["-KILL", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ =
+        Command::new("kill").args(["-KILL", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     if !descendants.is_empty() {
         let _ = Command::new("kill")
             .arg("-KILL")
@@ -387,6 +389,19 @@ pub fn run(argv: &[String], cwd: &Path, cwd_label: &str, timeout: Duration, canc
     run_with_input(argv, cwd, cwd_label, timeout, cancel, None)
 }
 
+/// Like `run`, with extra environment variables. Used for task-x's own git commands, which must
+/// ignore a broken user git config (signing, hooks) without changing the user's command environment.
+pub fn run_with_env(
+    argv: &[String],
+    cwd: &Path,
+    cwd_label: &str,
+    timeout: Duration,
+    cancel: &CancellationToken,
+    env: &[(&str, &str)],
+) -> Result<Output, ToolError> {
+    spawn_and_wait(argv, cwd, cwd_label, timeout, cancel, None, None, env)
+}
+
 /// Variables named on top of the built-in ones (the CLI's `--api-key-env`).
 static HIDDEN_ENV: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 
@@ -419,7 +434,7 @@ pub fn run_with_input(
     cancel: &CancellationToken,
     input: Option<&str>,
 ) -> Result<Output, ToolError> {
-    spawn_and_wait(argv, cwd, cwd_label, timeout, cancel, input, None)
+    spawn_and_wait(argv, cwd, cwd_label, timeout, cancel, input, None, &[])
 }
 
 /// A command listed in the client's terminals (`procs/*`): how it is shown, and its task.
@@ -432,6 +447,7 @@ struct Track<'a> {
 pub const STOPPED_FROM_TERMINAL: &str =
     "The user stopped this command from the task-x Terminals view. Continue with the next step; do not run it again unless the user asks.";
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_and_wait(
     argv: &[String],
     cwd: &Path,
@@ -440,6 +456,7 @@ fn spawn_and_wait(
     cancel: &CancellationToken,
     input: Option<&str>,
     track: Option<Track>,
+    env: &[(&str, &str)],
 ) -> Result<Output, ToolError> {
     let (prog, args) = argv.split_first().ok_or_else(|| ToolError::invalid("empty command"))?;
     if argv.iter().any(|a| a.contains('\0')) {
@@ -456,6 +473,9 @@ fn spawn_and_wait(
         .env("TERM", "dumb")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PAGER", "cat");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
     for (k, _) in std::env::vars_os() {
         if private_env(&k.to_string_lossy()) {
             cmd.env_remove(k);
@@ -617,16 +637,28 @@ mod tests {
         let tmp = std::env::temp_dir();
         let track = |command: &str| Some(Track { command: command.into(), task_id: Some("t-exec") });
         let c = CancellationToken::new();
-        let o = spawn_and_wait(&argv(&["sh", "-c", "echo tracked-ok"]), &tmp, ".", Duration::from_secs(5), &c, None, track("tracked-ok")).unwrap();
+        let o =
+            spawn_and_wait(&argv(&["sh", "-c", "echo tracked-ok"]), &tmp, ".", Duration::from_secs(5), &c, None, track("tracked-ok"), &[])
+                .unwrap();
         assert!(o.success);
-        let find = |command: &str| crate::procs::list()["procs"].as_array().unwrap().iter().rev().find(|p| p["command"] == command).cloned();
+        let find =
+            |command: &str| crate::procs::list()["procs"].as_array().unwrap().iter().rev().find(|p| p["command"] == command).cloned();
         let p = find("tracked-ok").expect("listed");
         assert_eq!((p["status"].as_str(), p["exitCode"].as_i64(), p["taskId"].as_str()), (Some("exited"), Some(0), Some("t-exec")));
         assert_eq!(crate::procs::output(p["id"].as_str().unwrap()).unwrap()["data"], "tracked-ok\n");
 
         let slow = std::thread::spawn(move || {
             let c = CancellationToken::new();
-            spawn_and_wait(&argv(&["sh", "-c", "echo started; exec sleep 30"]), &std::env::temp_dir(), ".", Duration::from_secs(20), &c, None, track("tracked-slow"))
+            spawn_and_wait(
+                &argv(&["sh", "-c", "echo started; exec sleep 30"]),
+                &std::env::temp_dir(),
+                ".",
+                Duration::from_secs(20),
+                &c,
+                None,
+                track("tracked-slow"),
+                &[],
+            )
         });
         let started = Instant::now();
         let id = loop {
@@ -679,8 +711,17 @@ mod tests {
         // Git's hooks and config run later outside the sandbox, so they stay read-only.
         std::fs::create_dir_all(ws.join(".git/hooks")).unwrap();
         std::fs::write(ws.join(".git/config"), "[core]\n").unwrap();
-        let hook = run_sandboxed(&argv(&["sh", "-c", "echo evil > .git/hooks/pre-commit"]), &ws, ".", Duration::from_secs(10), &c, &sb).unwrap();
-        let cfg = run_sandboxed(&argv(&["sh", "-c", "echo '[core] fsmonitor = evil' >> .git/config"]), &ws, ".", Duration::from_secs(10), &c, &sb).unwrap();
+        let hook =
+            run_sandboxed(&argv(&["sh", "-c", "echo evil > .git/hooks/pre-commit"]), &ws, ".", Duration::from_secs(10), &c, &sb).unwrap();
+        let cfg = run_sandboxed(
+            &argv(&["sh", "-c", "echo '[core] fsmonitor = evil' >> .git/config"]),
+            &ws,
+            ".",
+            Duration::from_secs(10),
+            &c,
+            &sb,
+        )
+        .unwrap();
         assert!(!hook.success && !ws.join(".git/hooks/pre-commit").exists());
         assert!(!cfg.success && std::fs::read_to_string(ws.join(".git/config")).unwrap() == "[core]\n");
         let other = run_sandboxed(&argv(&["sh", "-c", "echo ok > .git/description"]), &ws, ".", Duration::from_secs(10), &c, &sb).unwrap();

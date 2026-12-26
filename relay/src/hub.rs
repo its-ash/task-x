@@ -88,7 +88,9 @@ fn rand_hex(len: usize) -> String {
 }
 
 fn send_json(tx: &mpsc::Sender<Outbound>, val: &Value) {
-    let _ = tx.try_send(Outbound::Text(val.to_string()));
+    if tx.try_send(Outbound::Text(val.to_string())).is_err() {
+        eprintln!("task-x-relay: dropped an outbound message (queue full or closed)");
+    }
 }
 
 impl Default for RelayHub {

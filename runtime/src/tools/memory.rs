@@ -72,7 +72,11 @@ fn remember(c: &ToolCtx, input: Value) -> ToolResult {
             if n.chars().count() > MAX_NOTE_CHARS {
                 return Err(ToolError::invalid(format!("a note is one fact of up to {MAX_NOTE_CHARS} characters")));
             }
-            let old = std::fs::read_to_string(&file).unwrap_or_else(|_| HEADER.to_owned());
+            let old = match std::fs::read_to_string(&file) {
+                Ok(s) => s,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
+                Err(e) => return Err(ToolError::io(e, MEMORY_FILE)),
+            };
             if old.lines().any(|l| l.trim_start_matches("- ").trim() == n) {
                 return Ok(json!({ "path": MEMORY_FILE, "unchanged": true }));
             }

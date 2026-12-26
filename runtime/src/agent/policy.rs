@@ -24,7 +24,8 @@ pub enum Mode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EditMode {
-    /// Every tool runs with no prompt; only `deny` refuses.
+    /// Ordinary tools run with no prompt. `deny` still refuses. Commands that delete files still
+    /// ask as `run_command:delete`, and Chrome-mode `browser` still asks.
     Auto,
     /// Free inside the workspace: edits, deletes (both undoable through the edit log), and
     /// sandboxed commands. Asks before anything that can write or delete beyond it: commands when
@@ -196,7 +197,13 @@ mod tests {
     #[test]
     fn a_supervised_tool_always_asks_the_user() {
         let p = Permission::Network;
-        let auto = Policy::new(PolicyConfig { mode: Mode::Autonomous, edit_mode: Some(EditMode::Auto), allow_all: true, allow: vec!["browser".into()], ..Default::default() });
+        let auto = Policy::new(PolicyConfig {
+            mode: Mode::Autonomous,
+            edit_mode: Some(EditMode::Auto),
+            allow_all: true,
+            allow: vec!["browser".into()],
+            ..Default::default()
+        });
         assert_eq!(auto.decide("browser", p), Decision::Allow);
         assert_eq!(auto.decide_supervised("browser", p), Decision::Ask, "no mode or list approves it");
         let mut granted = auto.clone();
@@ -313,7 +320,11 @@ mod tests {
                 ..Default::default()
             })
         };
-        assert_eq!(with(Some(EditMode::Auto), &["run_command", "run_*"], &[]).decide_command_delete(), Decision::Ask, "auto, allowAll, and run_command in allow still ask");
+        assert_eq!(
+            with(Some(EditMode::Auto), &["run_command", "run_*"], &[]).decide_command_delete(),
+            Decision::Ask,
+            "auto, allowAll, and run_command in allow still ask"
+        );
         assert_eq!(with(Some(EditMode::Safe), &[COMMAND_DELETE], &[]).decide_command_delete(), Decision::Allow);
         assert_eq!(with(None, &[COMMAND_DELETE], &["run_command"]).decide_command_delete(), Decision::Deny);
         let mut p = with(Some(EditMode::Auto), &[], &[]);

@@ -89,7 +89,8 @@ fn clip(line: &str) -> String {
     format!("{cut}…")
 }
 
-static ANSI_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").expect("ansi regex"));
+static ANSI_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)").expect("ansi regex"));
 static SEP_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*[-=*_~#]{8,}\s*$").expect("sep regex"));
 
 /// RTK-style native Rust CLI output compressor: strips ANSI codes and decorative separators,

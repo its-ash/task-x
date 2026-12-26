@@ -5,8 +5,8 @@
 //! `image: false` and works from the report alone. Rendering is local (resvg): nothing leaves the
 //! machine, and the SVG may not load other files or URLs.
 
-use super::schema::{int, object};
 use super::edit::{Change, record};
+use super::schema::{int, object};
 use super::{Permission, ToolCtx, ToolDef, ToolError, ToolErrorKind, ToolResult, parse, tool};
 use regex::Regex;
 use resvg::tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
@@ -29,41 +29,43 @@ const MANY_COLORS: usize = 6;
 const VISIBLE_ALPHA: u8 = 8;
 
 pub fn tools() -> Vec<ToolDef> {
-    vec![tool(
-        "render_svg",
-        "Render an SVG file (a logo, icon, or illustration you wrote with create_file) to a PNG and look at it, with a report: size, viewBox, element counts, colours, where the artwork sits on the canvas, and warnings (clipped, empty, text that depends on fonts, external or raster images). Write the SVG first, render it, fix what looks wrong, and render again. Pass image false for the report only, when you cannot see images.",
-        Permission::Read,
-        || {
-            object(
-                json!({
-                    "path": { "type": "string", "description": "The .svg file" },
-                    "size": int("Long side of the PNG in pixels (default 512, 16 to 1024)", 16),
-                    "background": { "type": "string", "description": "white (default), black, transparent, or #rrggbb; check a logo on both white and black" },
-                    "image": { "type": "boolean", "description": "Return the PNG to look at (default true); false gives the report only" },
-                }),
-                &["path"],
-            )
-        },
-        render_svg,
-    ),
-    tool(
-        "export_png",
-        "Export an SVG file as PNG files at the given sizes, written as <name>-<size>.png next to the SVG (or in `out`). Use it for favicons and app icons (16, 32, 48, 180, 192, 512) once the SVG looks right.",
-        Permission::Write,
-        || {
-            object(
-                json!({
-                    "path": { "type": "string", "description": "The .svg file" },
-                    "sizes": { "type": "array", "items": { "type": "integer", "minimum": 16, "maximum": 4096 }, "description": "Long side of each PNG in pixels (default [512]; at most 12 sizes)" },
-                    "background": { "type": "string", "description": "transparent (default), white, black, or #rrggbb" },
-                    "out": { "type": "string", "description": "Folder for the PNGs, inside the workspace (default: the SVG's folder)" },
-                    "overwrite": { "type": "boolean", "description": "Replace PNGs that exist (default false)" },
-                }),
-                &["path"],
-            )
-        },
-        export_png,
-    )]
+    vec![
+        tool(
+            "render_svg",
+            "Render an SVG file (a logo, icon, or illustration you wrote with create_file) to a PNG and look at it, with a report: size, viewBox, element counts, colours, where the artwork sits on the canvas, and warnings (clipped, empty, text that depends on fonts, external or raster images). Write the SVG first, render it, fix what looks wrong, and render again. Pass image false for the report only, when you cannot see images.",
+            Permission::Read,
+            || {
+                object(
+                    json!({
+                        "path": { "type": "string", "description": "The .svg file" },
+                        "size": int("Long side of the PNG in pixels (default 512, 16 to 1024)", 16),
+                        "background": { "type": "string", "description": "white (default), black, transparent, or #rrggbb; check a logo on both white and black" },
+                        "image": { "type": "boolean", "description": "Return the PNG to look at (default true); false gives the report only" },
+                    }),
+                    &["path"],
+                )
+            },
+            render_svg,
+        ),
+        tool(
+            "export_png",
+            "Export an SVG file as PNG files at the given sizes, written as <name>-<size>.png next to the SVG (or in `out`). Use it for favicons and app icons (16, 32, 48, 180, 192, 512) once the SVG looks right.",
+            Permission::Write,
+            || {
+                object(
+                    json!({
+                        "path": { "type": "string", "description": "The .svg file" },
+                        "sizes": { "type": "array", "items": { "type": "integer", "minimum": 16, "maximum": 4096 }, "description": "Long side of each PNG in pixels (default [512]; at most 12 sizes)" },
+                        "background": { "type": "string", "description": "transparent (default), white, black, or #rrggbb" },
+                        "out": { "type": "string", "description": "Folder for the PNGs, inside the workspace (default: the SVG's folder)" },
+                        "overwrite": { "type": "boolean", "description": "Replace PNGs that exist (default false)" },
+                    }),
+                    &["path"],
+                )
+            },
+            export_png,
+        ),
+    ]
 }
 
 #[derive(Deserialize)]
@@ -90,10 +92,12 @@ static ROOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<svg\b[^>]*>").
 static VIEWBOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bviewBox\s*=\s*["'][^"']+["']"#).expect("regex"));
 static ELEMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<([A-Za-z][\w:.-]*)").expect("regex"));
 static COLOR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b(?:fill|stroke|stop-color|flood-color|color)\s*[:=]\s*["']?\s*(#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|[a-z]+)"#).expect("regex")
+    Regex::new(r#"(?i)\b(?:fill|stroke|stop-color|flood-color|color)\s*[:=]\s*["']?\s*(#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|[a-z]+)"#)
+        .expect("regex")
 });
-static EXTERNAL_REF: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)\bhref\s*=\s*["']\s*(?:https?:|file:|//|[^"'#\s][^"']*\.(?:png|jpe?g|gif|webp|svg)\b)"#).expect("regex"));
+static EXTERNAL_REF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\bhref\s*=\s*["']\s*(?:https?:|file:|//|[^"'#\s][^"']*\.(?:png|jpe?g|gif|webp|svg)\b)"#).expect("regex")
+});
 static HANDLER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\son[a-z]+\s*="#).expect("regex"));
 
 fn background(raw: Option<&str>) -> Result<Option<Color>, ToolError> {
@@ -152,7 +156,9 @@ fn inspect(text: &str) -> (Value, Vec<String>) {
         warnings.push("It has <text>: the look depends on the fonts installed where it is shown. For a logo, draw the letters as paths, or name a common font family with a generic fallback.".into());
     }
     if elements.contains_key("image") {
-        warnings.push("It embeds a raster <image>; a vector logo should be shapes and paths only (raster images are not rendered here).".into());
+        warnings.push(
+            "It embeds a raster <image>; a vector logo should be shapes and paths only (raster images are not rendered here).".into(),
+        );
     }
     if EXTERNAL_REF.is_match(text) {
         warnings.push("It refers to an external file or URL; those are not loaded. Keep everything inside the SVG.".into());
@@ -265,14 +271,16 @@ fn render_svg(c: &ToolCtx, input: Value) -> ToolResult {
         None => warnings.push("Nothing visible was drawn: check the fills, the viewBox, and that shapes lie inside it.".into()),
         Some([x, y, bw, bh]) => {
             if x == 0 || y == 0 || x + bw >= w || y + bh >= h {
-                warnings.push("The artwork touches the canvas edge, so it may be clipped; leave a margin (about 5–10% of the viewBox).".into());
+                warnings
+                    .push("The artwork touches the canvas edge, so it may be clipped; leave a margin (about 5–10% of the viewBox).".into());
             }
             let fill = (bw as f32 / w as f32).max(bh as f32 / h as f32);
             if fill < 0.4 {
                 warnings.push(format!("The artwork spans only {:.0}% of the canvas; scale it up or tighten the viewBox.", fill * 100.0));
             }
             let pct = |v: u32, of: u32| (v as f32 * 1000.0 / of as f32).round() / 10.0;
-            report["contentBox"] = json!({ "x": pct(x, w), "y": pct(y, h), "width": pct(bw, w), "height": pct(bh, h), "unit": "% of canvas" });
+            report["contentBox"] =
+                json!({ "x": pct(x, w), "y": pct(y, h), "width": pct(bw, w), "height": pct(bh, h), "unit": "% of canvas" });
         }
     }
     let obj = report.as_object_mut().expect("report is an object");
@@ -349,10 +357,12 @@ fn export_png(c: &ToolCtx, input: Value) -> ToolResult {
         }
         written.push(t_abs);
     }
-    let changes: Vec<Change> = targets.iter().map(|(_, a, r)| Change { abs: a.clone(), rel: r.clone(), before: None, after: None }).collect();
+    let changes: Vec<Change> =
+        targets.iter().map(|(_, a, r)| Change { abs: a.clone(), rel: r.clone(), before: None, after: None }).collect();
     let mut out = record(c, "export_png", &changes);
     out["from"] = json!(rel);
-    out["files"] = json!(targets.iter().zip(&pngs).map(|((s, _, r), png)| json!({ "path": r, "size": s, "bytes": png.len() })).collect::<Vec<_>>());
+    out["files"] =
+        json!(targets.iter().zip(&pngs).map(|((s, _, r), png)| json!({ "path": r, "size": s, "bytes": png.len() })).collect::<Vec<_>>());
     Ok(out)
 }
 
@@ -415,7 +425,10 @@ mod tests {
         let c = ctx(&[("a.txt", "x")]);
         let png = c.root.join("secret.png");
         std::fs::write(&png, Pixmap::new(1, 1).unwrap().encode_png().unwrap()).unwrap();
-        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><image href="{}" width="10" height="10"/></svg>"#, png.display());
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><image href="{}" width="10" height="10"/></svg>"#,
+            png.display()
+        );
         let loaded = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
         assert!(loaded.root().has_children(), "control: usvg's default resolver reads the file");
         let ours = usvg::Tree::from_str(&svg, &options(false)).unwrap();

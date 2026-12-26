@@ -9,12 +9,13 @@
 // that off, only tabs it opened (they go in the "task-x · automated" tab group) and tabs the
 // user shared. Pause stops every request until the user resumes.
 
-import { checkPageUrl, describe, iconColor, isDrivable, isQuiet, parseTabId, pushLog, resolveTarget, withDefaults } from './lib.js';
+import { CDP_METHODS as CDP_METHOD_LIST, checkPageUrl, describe, iconColor, isDrivable, isQuiet, parseTabId, pushLog, resolveTarget, withDefaults } from './lib.js';
 
 const HOST = 'com.taskx.chrome';
 /** Tabs the agent opens are grouped under this title, so automated tabs are easy to tell apart. */
 const GROUP_TITLE = 'task-x · automated';
 const DEBUGGER_VERSION = '1.3';
+const CDP_METHODS = new Set(CDP_METHOD_LIST);
 const RECONNECT_ALARM = 'task-x-reconnect';
 const VERSION = chrome.runtime.getManifest().version;
 
@@ -313,6 +314,7 @@ const HANDLERS = {
 
   async cdp({ tabId, method, params }) {
     if (typeof method !== 'string' || !method) throw new Error('cdp needs a method');
+    if (!CDP_METHODS.has(method)) throw new Error(`cdp method ${method} is not allowed`);
     const id = await target(tabId);
     await attach(id);
     try {

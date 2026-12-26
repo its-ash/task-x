@@ -83,21 +83,15 @@ fn find_matches(
     query_src: Option<&str>,
 ) -> Result<Vec<AstHit>, ToolError> {
     let mut parser = Parser::new();
-    parser
-        .set_language(&lang.grammar())
-        .map_err(|e| ToolError::new(ToolErrorKind::Failed, format!("tree-sitter language error: {e}")))?;
+    parser.set_language(&lang.grammar()).map_err(|e| ToolError::new(ToolErrorKind::Failed, format!("tree-sitter language error: {e}")))?;
     let Some(tree) = parser.parse(source, None) else {
         return Ok(Vec::new());
     };
     let mut hits = Vec::new();
     if let Some(q_str) = query_src.filter(|s| !s.trim().is_empty()) {
-        let query = Query::new(&lang.grammar(), q_str)
-            .map_err(|e| ToolError::invalid(format!("invalid Tree-sitter query: {e}")))?;
+        let query = Query::new(&lang.grammar(), q_str).map_err(|e| ToolError::invalid(format!("invalid Tree-sitter query: {e}")))?;
         let names = query.capture_names();
-        let target_idx = names
-            .iter()
-            .position(|n| *n == "target" || *n == "match")
-            .unwrap_or(0) as u32;
+        let target_idx = names.iter().position(|n| *n == "target" || *n == "match").unwrap_or(0) as u32;
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
         while let Some(m) = matches.next() {
@@ -223,8 +217,8 @@ struct AstReplaceIn {
 fn ast_replace(c: &ToolCtx, input: Value) -> ToolResult {
     let i: AstReplaceIn = parse(input)?;
     let (abs, rel) = c.resolve_existing(&i.path)?;
-    let lang = parser_lang(&abs)
-        .ok_or_else(|| ToolError::invalid(format!("no Tree-sitter parser for {rel}; use replace_text or apply_patch")))?;
+    let lang =
+        parser_lang(&abs).ok_or_else(|| ToolError::invalid(format!("no Tree-sitter parser for {rel}; use replace_text or apply_patch")))?;
     let before = std::fs::read_to_string(&abs).map_err(|e| ToolError::io(e, &rel))?;
     let mut hits = find_matches(lang, &before, i.node_kind.as_deref(), None, i.match_text.as_deref(), i.query.as_deref())?;
     if hits.is_empty() {
@@ -265,11 +259,21 @@ mod tests {
         assert_eq!(found["matches"].as_array().unwrap().len(), 1);
         assert_eq!(found["matches"][0]["startLine"], 5);
         // Valid structural replacement
-        let rep = run(&c, "ast_replace", json!({ "path": "lib.rs", "nodeKind": "call_expression", "matchText": "add(1, 2)", "replacement": "add(10, 20)" })).unwrap();
+        let rep = run(
+            &c,
+            "ast_replace",
+            json!({ "path": "lib.rs", "nodeKind": "call_expression", "matchText": "add(1, 2)", "replacement": "add(10, 20)" }),
+        )
+        .unwrap();
         assert_eq!(rep["replaced"], 1);
         assert!(std::fs::read_to_string(c.root.join("lib.rs")).unwrap().contains("add(10, 20)"));
         // Invalid syntax replacement is rejected and leaves file untouched
-        let err = run(&c, "ast_replace", json!({ "path": "lib.rs", "nodeKind": "call_expression", "matchText": "add(10, 20)", "replacement": "add(10, (" })).unwrap_err();
+        let err = run(
+            &c,
+            "ast_replace",
+            json!({ "path": "lib.rs", "nodeKind": "call_expression", "matchText": "add(10, 20)", "replacement": "add(10, (" }),
+        )
+        .unwrap_err();
         assert!(err.message.contains("syntax error"));
     }
 }

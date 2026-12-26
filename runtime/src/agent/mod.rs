@@ -4,7 +4,6 @@
 pub mod activity;
 pub mod agents;
 pub mod approvals;
-pub mod session;
 pub mod compact;
 pub mod cost;
 pub mod export;
@@ -14,6 +13,7 @@ pub mod plugins;
 pub mod policy;
 pub mod prompt;
 pub mod recall;
+pub mod session;
 pub mod skills;
 pub mod store;
 pub mod team;
@@ -61,7 +61,8 @@ const MAX_CUT_OFFS: u32 = 3;
 const BAD_TOOL_CALL_NUDGE: &str = "Your last tool call could not be read: its arguments were cut off (the reply reached the output limit) or were not valid JSON, so it did not run. Send it again. If it carried a large edit or file, split the work into several smaller calls.";
 /// The prompt that continues an interrupted task (`agent/run` with its `taskId` and an empty prompt).
 const RESUME_PROMPT: &str = "The run was interrupted before you finished (the editor reloaded or the runtime stopped). Continue the task where you stopped: check what is already done, then finish the rest.";
-const CONTINUE_NUDGE: &str = "Your reply stopped at the output limit. Continue exactly where it stopped, without repeating what you already wrote.";
+const CONTINUE_NUDGE: &str =
+    "Your reply stopped at the output limit. Continue exactly where it stopped, without repeating what you already wrote.";
 /// How often a stop hook may send the agent back to work in one run (a hook that always blocks
 /// would otherwise keep the task going until a limit stops it).
 const MAX_STOP_BLOCKS: u32 = 3;
@@ -131,7 +132,7 @@ pub struct Limits {
     pub max_parallel: u32,
     /// Offer a core set of tools and load the others on first use (`find_tool`, or calling one by
     /// name). The full list costs tokens on every turn.
-    #[serde(default)]
+    #[serde(default = "d_lazy_tools")]
     pub lazy_tools: bool,
     /// Reasoning effort for every model call of the task. Unset: each model's default.
     #[serde(default)]
@@ -155,11 +156,14 @@ fn d_depth() -> u32 {
 /// The deepest subagent nesting `limits.maxDepth` allows.
 const MAX_DEPTH: u32 = 3;
 fn d_compact_percent() -> u32 {
-    80
+    85
 }
 const MIN_WINDOW: usize = 4_000;
 fn d_iter() -> u32 {
     60
+}
+fn d_lazy_tools() -> bool {
+    true
 }
 fn d_ctx() -> usize {
     8_000
@@ -175,7 +179,7 @@ impl Default for Limits {
             context_window_tokens: None,
             compact_percent: d_compact_percent(),
             max_parallel: d_parallel(),
-            lazy_tools: false,
+            lazy_tools: true,
             effort: None,
             max_depth: d_depth(),
             repo_map_tokens: d_repo_map(),
@@ -633,16 +637,10 @@ fn preview(name: &str, input: &Value) -> Option<String> {
             input["symbol"].as_str()?,
             truncate(input["code"].as_str()?, 2_000)
         )),
-        "ast_replace" => Some(format!(
-            "{}: AST replace\n{}",
-            input["path"].as_str()?,
-            truncate(input["replacement"].as_str()?, 2_000)
-        )),
-        "fast_apply_edit" => Some(format!(
-            "{}: fast-apply sketch\n{}",
-            input["path"].as_str()?,
-            truncate(input["sketch"].as_str()?, 2_000)
-        )),
+        "ast_replace" => Some(format!("{}: AST replace\n{}", input["path"].as_str()?, truncate(input["replacement"].as_str()?, 2_000))),
+        "fast_apply_edit" => {
+            Some(format!("{}: fast-apply sketch\n{}", input["path"].as_str()?, truncate(input["sketch"].as_str()?, 2_000)))
+        }
         "create_file" => Some(format!("create {} ({} bytes)", input["path"].as_str()?, input["content"].as_str()?.len())),
         "delete_file" => Some(format!("delete {}", input["path"].as_str()?)),
         "stop_port" => Some(format!("stop listening PID {}", input["pid"].as_u64()?)),
@@ -928,7 +926,9 @@ fn open_editors_spec() -> crate::provider::ToolSpec {
 fn terminal_out_spec() -> crate::provider::ToolSpec {
     crate::provider::ToolSpec {
         name: TERMINAL_OUT.into(),
-        description: "Read the latest command, exit code, and captured output from the user's VS Code integrated terminal (via Shell Integration).".into(),
+        description:
+            "Read the latest command, exit code, and captured output from the user's VS Code integrated terminal (via Shell Integration)."
+                .into(),
         input_schema: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
     }
 }
@@ -1006,7 +1006,10 @@ impl BackgroundJob {
 impl Drop for BackgroundJob {
     fn drop(&mut self) {
         if !self.finished {
-            let report = format!("{} ended unexpectedly (an internal error), so it has no result. Check its effects yourself before relying on them.", self.what);
+            let report = format!(
+                "{} ended unexpectedly (an internal error), so it has no result. Check its effects yourself before relying on them.",
+                self.what
+            );
             self.bg.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(report);
             if let Some(t) = &self.task {
                 activity::ended(t, "failed");
@@ -1559,7 +1562,14 @@ impl Run {
     /// Applies the permission policy and the user's answer. A policy denial is `Forbidden` (Blocked:
     /// nothing the model sends can change it); a denial the user chose is a plain failure it can
     /// react to by changing the approach.
-    async fn decide(&mut self, call: &ToolCall, name: &str, permission: Permission, decision: Decision, hook_approved: bool) -> Result<(), tools::ToolError> {
+    async fn decide(
+        &mut self,
+        call: &ToolCall,
+        name: &str,
+        permission: Permission,
+        decision: Decision,
+        hook_approved: bool,
+    ) -> Result<(), tools::ToolError> {
         let denied = |why: &str| {
             tools::ToolError::new(
                 ToolErrorKind::Forbidden,
@@ -1662,7 +1672,9 @@ impl Run {
                     Target::Subagent(role, None)
                 }
             },
-            None if call.name == "run_plan" => Target::Plan(call.input["steps"].as_array().into_iter().flatten().any(|s| self.step_writes(s))),
+            None if call.name == "run_plan" => {
+                Target::Plan(call.input["steps"].as_array().into_iter().flatten().any(|s| self.step_writes(s)))
+            }
             None if call.name == ASK_USER => Target::Ask(parse_questions(&call.input).map_err(|e| invalid(&e))?),
             None if call.name == FIND_TOOL => Target::FindTool,
             None if call.name == SUMMARIZE => Target::Summarize,
@@ -1728,7 +1740,9 @@ impl Run {
         let (name, permission, decision) = match &deletes {
             Some(_) => (policy::COMMAND_DELETE.to_owned(), Permission::Delete, self.policy.decide_command_delete()),
             // Chrome mode: the user approves every browser call in VS Code.
-            None if self.chrome && call.name == "browser" => (call.name.clone(), permission, self.policy.decide_supervised(&call.name, permission)),
+            None if self.chrome && call.name == "browser" => {
+                (call.name.clone(), permission, self.policy.decide_supervised(&call.name, permission))
+            }
             None => (call.name.clone(), permission, self.policy.decide(&call.name, permission)),
         };
         self.decide(call, &name, permission, decision, before.approve).await?;
@@ -1749,12 +1763,24 @@ impl Run {
     }
 
     /// Runs the lifecycle hooks for a tool event on a blocking thread; Err means a hook blocked it.
-    async fn hook(&self, event: hooks::Event, tool: &str, payload: Value, severity: Option<errors::Severity>) -> Result<hooks::Outcome, String> {
+    async fn hook(
+        &self,
+        event: hooks::Event,
+        tool: &str,
+        payload: Value,
+        severity: Option<errors::Severity>,
+    ) -> Result<hooks::Outcome, String> {
         self.hook_event(event, Some(tool), payload, severity).await
     }
 
     /// Runs the hooks of any event (`tool` is None for task events); Err means a hook blocked it.
-    async fn hook_event(&self, event: hooks::Event, tool: Option<&str>, payload: Value, severity: Option<errors::Severity>) -> Result<hooks::Outcome, String> {
+    async fn hook_event(
+        &self,
+        event: hooks::Event,
+        tool: Option<&str>,
+        payload: Value,
+        severity: Option<errors::Severity>,
+    ) -> Result<hooks::Outcome, String> {
         if !self.hooks.iter().any(|h| h.event == event) {
             return Ok(hooks::Outcome::default());
         }
@@ -1863,7 +1889,8 @@ impl Run {
         step: Option<&str>,
     ) -> Result<SubJob, String> {
         let n = self.sub_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-        let label = agent.map_or_else(|| format!("{role:?}"), |a| a.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(20).collect());
+        let label = agent
+            .map_or_else(|| format!("{role:?}"), |a| a.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(20).collect());
         let name = call.input["name"]
             .as_str()
             .filter(|s| team::valid_name(s))
@@ -2265,7 +2292,11 @@ impl Run {
             Target::Semantic => self.semantic_search(call).await,
             Target::Docs => self.docs_search(call).await,
             Target::Recall => {
-                let query = call.input["query"].as_str().map(str::trim).filter(|q| !q.is_empty()).ok_or_else(|| tools::ToolError::invalid("query is required"))?;
+                let query = call.input["query"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|q| !q.is_empty())
+                    .ok_or_else(|| tools::ToolError::invalid("query is required"))?;
                 let limit = call.input["limit"].as_u64().unwrap_or(5).clamp(1, 20) as usize;
                 Ok(recall::recall(self.host.store.data_dir().as_deref(), &self.cwd, query, limit))
             }
@@ -2314,12 +2345,8 @@ impl Run {
         // immediately after file edits so the model self-heals without burning a shell turn.
         let mut res = res;
         if let Ok(ref mut v) = res {
-            let paths: Vec<String> = v["changed"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|c| c["path"].as_str().map(str::to_owned))
-                .collect();
+            let paths: Vec<String> =
+                v["changed"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str().map(str::to_owned)).collect();
             if !paths.is_empty() {
                 if let Some(rpc) = &self.host.client_rpc {
                     let fut = rpc("editor/diagnostics", json!({ "paths": paths }), self.cancel.clone());
@@ -2351,7 +2378,11 @@ impl Run {
     async fn semantic_search(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
         use crate::context::semantic;
         let fail = |m: String| tools::ToolError::new(ToolErrorKind::Failed, m);
-        let query = call.input["query"].as_str().map(str::trim).filter(|q| !q.is_empty()).ok_or_else(|| tools::ToolError::invalid("query is required"))?;
+        let query = call.input["query"]
+            .as_str()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .ok_or_else(|| tools::ToolError::invalid("query is required"))?;
         let limit = call.input["limit"].as_u64().unwrap_or(8).clamp(1, 20) as usize;
         let glob = match call.input["glob"].as_str().filter(|g| !g.trim().is_empty()) {
             Some(g) => Some(globset::Glob::new(g).map_err(|e| tools::ToolError::invalid(format!("bad glob: {e}")))?.compile_matcher()),
@@ -2407,13 +2438,22 @@ impl Run {
                 }
             };
             for (p, v) in batch.iter().zip(vecs) {
-                store.add(semantic::Piece { source: p.source.clone(), start: p.start, end: p.end, title: String::new(), text: p.text.clone() }, v, false);
+                store.add(
+                    semantic::Piece { source: p.source.clone(), start: p.start, end: p.end, title: String::new(), text: p.text.clone() },
+                    v,
+                    false,
+                );
             }
         }
         if !todo.is_empty() {
             let _ = store.save(&path);
         }
-        let q = self.host.providers.embed(&cfg, &[query.to_owned()], &self.cancel).await.map_err(|e| fail(format!("embedding failed: {}", e.message)))?;
+        let q = self
+            .host
+            .providers
+            .embed(&cfg, &[query.to_owned()], &self.cancel)
+            .await
+            .map_err(|e| fail(format!("embedding failed: {}", e.message)))?;
         let hits = store.search(&q[0], limit, |c| glob.as_ref().is_none_or(|g| g.is_match(&c.source)));
         let results: Vec<Value> = hits
             .into_iter()
@@ -2428,11 +2468,17 @@ impl Run {
     /// `docs_search`: the best passages of the indexed library docs.
     async fn docs_search(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
         let fail = |m: String| tools::ToolError::new(ToolErrorKind::Failed, m);
-        let query = call.input["query"].as_str().map(str::trim).filter(|q| !q.is_empty()).ok_or_else(|| tools::ToolError::invalid("query is required"))?;
+        let query = call.input["query"]
+            .as_str()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .ok_or_else(|| tools::ToolError::invalid("query is required"))?;
         let limit = call.input["limit"].as_u64().unwrap_or(6).clamp(1, 20) as usize;
         let source = call.input["source"].as_str().map(str::trim).filter(|s| !s.is_empty());
         let data = self.host.store.data_dir().ok_or_else(|| fail("no data folder for docs".into()))?;
-        let mut r = crate::docs::search(&self.host.providers, self.embeddings.as_ref(), &data, source, query, limit, &self.cancel).await.map_err(fail)?;
+        let mut r = crate::docs::search(&self.host.providers, self.embeddings.as_ref(), &data, source, query, limit, &self.cancel)
+            .await
+            .map_err(fail)?;
         for hit in r["results"].as_array_mut().into_iter().flatten() {
             if let Some(t) = hit["text"].as_str() {
                 hit["text"] = json!(truncate(t, MAX_HIT_CHARS));
@@ -2476,13 +2522,10 @@ impl Run {
         if let Some(at) = call.input["applyTitle"].as_str().filter(|s| !s.trim().is_empty()) {
             payload["applyTitle"] = json!(at);
         }
-        let mut out = tokio::time::timeout(
-            Duration::from_secs(10),
-            rpc("editor/lsp", payload, self.cancel.clone()),
-        )
-        .await
-        .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code LSP request timed out"))?
-        .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code LSP request failed"))?;
+        let mut out = tokio::time::timeout(Duration::from_secs(10), rpc("editor/lsp", payload, self.cancel.clone()))
+            .await
+            .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code LSP request timed out"))?
+            .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code LSP request failed"))?;
         if let Some(locs) = out["locations"].as_array() {
             if let Some(toon) = tools::logs::to_toon("locations", locs) {
                 out["locationsToon"] = json!(toon);
@@ -2498,7 +2541,8 @@ impl Run {
             .client_rpc
             .as_ref()
             .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code editor bridge is not connected in this session"))?;
-        let paths: Vec<String> = call.input["paths"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+        let paths: Vec<String> =
+            call.input["paths"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
         let mut out = tokio::time::timeout(
             Duration::from_secs(5),
             rpc("editor/diagnostics", json!({ "paths": paths, "settle": false }), self.cancel.clone()),
@@ -2537,19 +2581,19 @@ impl Run {
             .client_rpc
             .as_ref()
             .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code editor bridge is not connected in this session"))?;
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            rpc("editor/terminalOutput", json!({}), self.cancel.clone()),
-        )
-        .await
-        .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code terminal output request timed out"))?
-        .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code terminal output request failed"))
+        tokio::time::timeout(Duration::from_secs(5), rpc("editor/terminalOutput", json!({}), self.cancel.clone()))
+            .await
+            .map_err(|_| tools::ToolError::new(ToolErrorKind::Timeout, "VS Code terminal output request timed out"))?
+            .ok_or_else(|| tools::ToolError::new(ToolErrorKind::Failed, "VS Code terminal output request failed"))
     }
 
     async fn fast_apply_edit(&self, call: &ToolCall) -> Result<Value, tools::ToolError> {
         let fail = |m: String| tools::ToolError::new(ToolErrorKind::Failed, m);
         let raw_path = call.input["path"].as_str().ok_or_else(|| tools::ToolError::invalid("path is required"))?;
-        let sketch = call.input["sketch"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| tools::ToolError::invalid("sketch is required"))?;
+        let sketch = call.input["sketch"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| tools::ToolError::invalid("sketch is required"))?;
         let instruction = call.input["instruction"].as_str().unwrap_or("Apply the edit sketch cleanly.");
         let ctx = self.ctx().map_err(fail)?;
         let (abs, rel) = ctx.resolve_existing(raw_path)?;
@@ -2896,7 +2940,7 @@ impl Run {
                 return true;
             }
             if bg.running.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-                return false;
+                return !bg.done.lock().expect("background lock").is_empty() || steered();
             }
             tokio::select! {
                 _ = changed => {}
@@ -2944,7 +2988,9 @@ impl Run {
             "message"
         };
         self.rec.status = Status::Running;
-        self.emit(json!({ "type": "awake", "by": by, "sleptMs": since.elapsed().as_millis() as u64, "pending": self.wakeups.list()["pending"] }));
+        self.emit(
+            json!({ "type": "awake", "by": by, "sleptMs": since.elapsed().as_millis() as u64, "pending": self.wakeups.list()["pending"] }),
+        );
         self.save();
         woke && self.take_steers()
     }
@@ -2955,7 +3001,11 @@ impl Run {
         // Background reports are not shown as steers: their chat row already has the output.
         let mut reports = std::mem::take(&mut *self.background.done.lock().expect("background lock"));
         // Context from hooks (`additionalContext`) joins the same way, marked as coming from a hook.
-        reports.extend(std::mem::take(&mut *self.hook_notes.lock().expect("hook notes lock")).into_iter().map(|c| format!("<hook_context>\n{c}\n</hook_context>")));
+        reports.extend(
+            std::mem::take(&mut *self.hook_notes.lock().expect("hook notes lock"))
+                .into_iter()
+                .map(|c| format!("<hook_context>\n{c}\n</hook_context>")),
+        );
         // Fired wake-ups: the model's own note, or a finished `wait_until` check (their rows show them).
         reports.extend(self.wakeups.take_fired());
         for (text, steered) in texts.iter().map(|t| (t, true)).chain(reports.iter().map(|t| (t, false))) {
@@ -3042,14 +3092,17 @@ impl Run {
                 content.push(ContentPart::Text { text: out.text.clone() });
                 self.rec.final_text = format!("{cut_text}{}", out.text);
             }
-            let cut_off = out.stop_reason == crate::provider::StopReason::MaxTokens && out.tool_calls.is_empty() && !out.text.trim().is_empty();
+            let cut_off =
+                out.stop_reason == crate::provider::StopReason::MaxTokens && out.tool_calls.is_empty() && !out.text.trim().is_empty();
             if cut_off && cut_offs < MAX_CUT_OFFS {
                 // The answer stopped at the output limit: keep it and ask for the rest.
                 cut_offs += 1;
                 cut_text = self.rec.final_text.clone();
                 self.rec.messages.push(Message { role: Role::Assistant, content });
                 self.emit(json!({ "type": "assistantMessage", "text": out.text, "toolCalls": 0 }));
-                self.emit(json!({ "type": "warning", "message": "The reply reached the model's output limit; task-x asks it to continue." }));
+                self.emit(
+                    json!({ "type": "warning", "message": "The reply reached the model's output limit; task-x asks it to continue." }),
+                );
                 self.rec.messages.push(Message { role: Role::User, content: vec![ContentPart::Text { text: CONTINUE_NUDGE.into() }] });
                 continue;
             }
@@ -3076,8 +3129,12 @@ impl Run {
                 if out.text.trim().is_empty() {
                     empty_answers += 1;
                     if empty_answers <= MAX_EMPTY_ANSWERS {
-                        self.emit(json!({ "type": "warning", "message": "The model replied with no text. task-x asks it for the answer." }));
-                        self.rec.messages.push(Message { role: Role::User, content: vec![ContentPart::Text { text: EMPTY_ANSWER_NUDGE.into() }] });
+                        self.emit(
+                            json!({ "type": "warning", "message": "The model replied with no text. task-x asks it for the answer." }),
+                        );
+                        self.rec
+                            .messages
+                            .push(Message { role: Role::User, content: vec![ContentPart::Text { text: EMPTY_ANSWER_NUDGE.into() }] });
                         continue;
                     }
                     self.rec.final_text.clear();
@@ -3095,7 +3152,8 @@ impl Run {
                     if has_running_bg {
                         self.emit(json!({ "type": "warning", "message": "Waiting for background work to finish." }));
                     }
-                    if self.wait_background().await && self.take_steers() {
+                    let woke = self.wait_background().await;
+                    if self.take_steers() || woke {
                         continue;
                     }
                     if self.cancel.is_cancelled() {
@@ -3218,7 +3276,7 @@ fn run_boxed(host: Host, p: RunParams, cancel: CancellationToken) -> BoxFuture<'
 pub async fn run(host: Host, p: RunParams, cancel: CancellationToken) -> Result<TaskRecord, String> {
     let run = prepare(host.clone(), p, cancel).await?;
     let id = run.rec.id.clone();
-    let fallback = run.rec.clone();
+    let mut fallback = run.rec.clone();
     host.steers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.clone(), Vec::new());
     struct SteerGuard {
         steers: Arc<Mutex<HashMap<String, Vec<String>>>>,
@@ -3243,7 +3301,20 @@ pub async fn run(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     let rec = match (&mut handle.0).await {
         Ok(rec) => rec,
         Err(e) => {
-            let mut rec = host.store.load(&id).unwrap_or(fallback);
+            let mut rec = match host.store.try_load(&id) {
+                Ok(Some(r)) => r,
+                Ok(None) => fallback,
+                Err(msg) => {
+                    fallback.status = Status::Failed;
+                    fallback.error = Some(format!("internal error: the task stopped unexpectedly ({e}); {msg}"));
+                    fallback.updated_ms = store::now_ms();
+                    let err = ProviderError::new(ErrorKind::Server, fallback.error.clone().unwrap_or_default());
+                    (host.emit)(&id, json!({ "type": "error", "error": err }));
+                    (host.emit)(&id, json!({ "type": "done", "summary": summary(&fallback) }));
+                    activity::ended(&id, "failed");
+                    return Ok(fallback);
+                }
+            };
             rec.status = Status::Failed;
             rec.error = Some(format!("internal error: the task stopped unexpectedly ({e})"));
             rec.updated_ms = store::now_ms();
@@ -3306,7 +3377,11 @@ pub fn edit_steer(steers: &Steers, task_id: &str, old: &str, text: &str) -> Resu
 async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<Run, String> {
     // An empty prompt for an interrupted task continues it where it stopped.
     let resume = p.prompt.trim().is_empty()
-        && p.task_id.as_deref().and_then(|id| host.store.load(id)).is_some_and(|r| r.status == Status::Interrupted);
+        && match p.task_id.as_deref().map(|id| host.store.try_load(id)) {
+            Some(Ok(Some(r))) => r.status == Status::Interrupted,
+            Some(Err(e)) => return Err(e),
+            _ => false,
+        };
     let prompt_text = if resume { RESUME_PROMPT } else { p.prompt.trim() };
     if prompt_text.is_empty() || prompt_text.len() > 200_000 {
         return Err("prompt must be 1..=200000 characters".into());
@@ -3363,7 +3438,9 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     let with_agent_model = agents::provider_for(&provider, agent.as_ref());
     if with_agent_model.model != provider.model {
         provider = with_agent_model;
-        route_note = Some(json!({ "type": "model", "kind": provider.kind, "model": provider.model, "reason": format!("model of agent {}", agent.as_ref().map_or("", |a| a.name.as_str())) }));
+        route_note = Some(
+            json!({ "type": "model", "kind": provider.kind, "model": provider.model, "reason": format!("model of agent {}", agent.as_ref().map_or("", |a| a.name.as_str())) }),
+        );
     }
     let mut limits = p.limits.clone();
     if let Some(n) = agent.as_ref().and_then(|a| a.max_iterations) {
@@ -3469,7 +3546,13 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     }
     // A ranked map of the project at the start of a top-level task, leaning towards the request's files.
     if p.depth == 0 && p.limits.repo_map_tokens > 0 {
-        let map = host.workspace.read().expect("workspace lock").as_ref().map(|w| crate::context::repomap::render(w, &focus, p.limits.repo_map_tokens)).unwrap_or_default();
+        let map = host
+            .workspace
+            .read()
+            .expect("workspace lock")
+            .as_ref()
+            .map(|w| crate::context::repomap::render(w, &focus, p.limits.repo_map_tokens))
+            .unwrap_or_default();
         if !map.is_empty() {
             system.push_str("\n\n");
             system.push_str(&map);
@@ -3540,9 +3623,13 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
         let (hl, cwd2, c2) = (hook_list.clone(), cwd.clone(), cancel.clone());
         let mut ctx = hooks::HookContext::new(event, None, json!({ "prompt": prompt_text, "chatMode": p.chat_mode, "taskId": p.task_id }));
         (ctx.budget_used, ctx.budget_limit) = (Some(0), p.limits.max_total_tokens);
-        let outs = hooks::Outcome::from_results(tokio::task::spawn_blocking(move || hooks::run(&hl, &ctx, &cwd2, &c2)).await.unwrap_or_default());
+        let outs =
+            hooks::Outcome::from_results(tokio::task::spawn_blocking(move || hooks::run(&hl, &ctx, &cwd2, &c2)).await.unwrap_or_default());
         for o in &outs.results {
-            (host.emit)(p.task_id.as_deref().unwrap_or(""), json!({ "type": "hook", "event": event, "command": o.command, "blocked": o.blocked, "message": o.message(), "durationMs": o.duration_ms }));
+            (host.emit)(
+                p.task_id.as_deref().unwrap_or(""),
+                json!({ "type": "hook", "event": event, "command": o.command, "blocked": o.blocked, "message": o.message(), "durationMs": o.duration_ms }),
+            );
         }
         if let Some(o) = outs.blocked() {
             return Err(format!("blocked by a {event:?} hook ({}): {}", o.command, o.message()));
@@ -3556,8 +3643,8 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     user_content.extend(crate::provider::types::image_parts(&p.images)?);
     let user_msg = Message { role: Role::User, content: user_content };
 
-    let mut rec = match p.task_id.as_deref().and_then(|id| host.store.load(id)) {
-        Some(mut r) => {
+    let mut rec = match p.task_id.as_deref().map(|id| host.store.try_load(id)).transpose()? {
+        Some(Some(mut r)) => {
             // A follow-up keeps the earlier conversation; the newest system prompt applies. Only a
             // plain prompt is replaced: a turn holding tool results must stay, or the assistant's
             // tool calls lose their answers and the provider rejects the whole request.
@@ -3583,7 +3670,7 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
             r.error = None;
             r
         }
-        None => TaskRecord {
+        None | Some(None) => TaskRecord {
             version: store::RECORD_VERSION,
             id: p.task_id.filter(|i| store::valid_id(i)).unwrap_or_else(store::new_id),
             title: truncate(prompt_text.lines().next().unwrap_or(prompt_text), 80),
@@ -3936,7 +4023,13 @@ mod tests {
             sse_text("a."),
         ]);
         let events = Arc::new(Mutex::new(Vec::new()));
-        let r = run(host(&root, ApprovalDecision::Allow, events.clone()), params(&base, ChatMode::Agent, Mode::Autonomous), CancellationToken::new()).await.unwrap();
+        let r = run(
+            host(&root, ApprovalDecision::Allow, events.clone()),
+            params(&base, ChatMode::Agent, Mode::Autonomous),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, Status::Completed, "{:?}", r.error);
         assert_eq!(r.final_text, "The file says a.", "the cut-off answer and its rest are one answer");
         let reqs = seen.lock().unwrap();
@@ -3983,9 +4076,15 @@ mod tests {
         assert_eq!(qs[0].recommended, ["security"], "offered options only, one for radio");
         assert_eq!(qs[1].recommended, ["test (Recommended)"], "the (Recommended) label counts");
         assert!(qs[2].recommended.is_empty() && serde_json::to_value(&qs[2]).unwrap().get("recommended").is_none());
-        let took = Answers { selected: HashMap::from([("q1".into(), vec!["security".into()]), ("q2".into(), vec!["lint".into()])]), other: HashMap::new() };
+        let took = Answers {
+            selected: HashMap::from([("q1".into(), vec!["security".into()]), ("q2".into(), vec!["lint".into()])]),
+            other: HashMap::new(),
+        };
         let r = answer_json(&qs, Some(took));
-        assert_eq!((r["answers"][0]["tookRecommendation"].clone(), r["answers"][1]["tookRecommendation"].clone()), (json!(true), json!(false)));
+        assert_eq!(
+            (r["answers"][0]["tookRecommendation"].clone(), r["answers"][1]["tookRecommendation"].clone()),
+            (json!(true), json!(false))
+        );
         assert!(r["answers"][2].get("tookRecommendation").is_none(), "nothing recommended, nothing said");
     }
 
@@ -4122,14 +4221,24 @@ mod tests {
     async fn an_empty_prompt_resumes_an_interrupted_task() {
         let root = temp_repo(&[("a.txt", "x\n")]);
         let h = host(&root, ApprovalDecision::Allow, Arc::default());
-        let mut saved = saved_record("t1", vec![Message { role: Role::User, content: vec![ContentPart::Text { text: "read a.txt".into() }] }]);
+        let mut saved =
+            saved_record("t1", vec![Message { role: Role::User, content: vec![ContentPart::Text { text: "read a.txt".into() }] }]);
         saved.status = Status::Interrupted;
         h.store.save(&saved).unwrap();
         let mut p = params("http://127.0.0.1:1/v1", ChatMode::Agent, Mode::AskBeforeEdit);
         (p.task_id, p.prompt) = (Some("t1".into()), "  ".into());
         let r = prepare(h.clone(), p.clone(), CancellationToken::new()).await.unwrap();
-        assert!(r.rec.messages.iter().any(|m| m.content.iter().any(|c| matches!(c, ContentPart::Text { text } if text.contains(RESUME_PROMPT)))), "the resume prompt joins");
-        assert!(r.rec.messages.iter().any(|m| m.content.iter().any(|c| matches!(c, ContentPart::Text { text } if text.contains("read a.txt")))), "the earlier conversation stays");
+        assert!(
+            r.rec
+                .messages
+                .iter()
+                .any(|m| m.content.iter().any(|c| matches!(c, ContentPart::Text { text } if text.contains(RESUME_PROMPT)))),
+            "the resume prompt joins"
+        );
+        assert!(
+            r.rec.messages.iter().any(|m| m.content.iter().any(|c| matches!(c, ContentPart::Text { text } if text.contains("read a.txt")))),
+            "the earlier conversation stays"
+        );
         saved.status = Status::Cancelled;
         h.store.save(&saved).unwrap();
         assert!(prepare(h, p, CancellationToken::new()).await.is_err(), "only an interrupted task resumes without a prompt");
@@ -4170,11 +4279,16 @@ mod tests {
     async fn a_rendered_svg_reaches_the_model_as_an_image() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="#0ea5e9"/></svg>"##;
         let root = temp_repo(&[("logo.svg", svg)]);
-        let (base, seen) = mock(vec![sse_tool("c1", "render_svg", json!({ "path": "logo.svg", "size": 64 })), sse_text("The mark is centred.")]);
+        let (base, seen) =
+            mock(vec![sse_tool("c1", "render_svg", json!({ "path": "logo.svg", "size": 64 })), sse_text("The mark is centred.")]);
         let events = Arc::new(Mutex::new(Vec::new()));
-        let r = run(host(&root, ApprovalDecision::Deny, events.clone()), params(&base, ChatMode::Agent, Mode::AskBeforeEdit), CancellationToken::new())
-            .await
-            .unwrap();
+        let r = run(
+            host(&root, ApprovalDecision::Deny, events.clone()),
+            params(&base, ChatMode::Agent, Mode::AskBeforeEdit),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, Status::Completed, "{:?}", r.error);
         let reqs = seen.lock().unwrap();
         let tools = reqs[0]["tools"].to_string();
@@ -4198,7 +4312,13 @@ mod tests {
         let (base, seen) = mock(vec![sse_tool("c1", "read_file", json!({ "path": png.to_string_lossy() })), sse_text("I see the panel.")]);
         let events = Arc::new(Mutex::new(Vec::new()));
         // A read-only mode: reading outside the workspace asks nothing and is not refused.
-        let r = run(host(&root, ApprovalDecision::Deny, events.clone()), params(&base, ChatMode::Ask, Mode::ReadOnly), CancellationToken::new()).await.unwrap();
+        let r = run(
+            host(&root, ApprovalDecision::Deny, events.clone()),
+            params(&base, ChatMode::Ask, Mode::ReadOnly),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, Status::Completed, "{:?}", r.error);
         let sent = seen.lock().unwrap()[1]["messages"].to_string();
         assert!(sent.contains("data:image/png;base64,iVBORw0KGgpyZXN0"), "{sent}");
@@ -4384,7 +4504,10 @@ mod tests {
         let mut h = host(&root, ApprovalDecision::Allow, Arc::default());
         let (steers, sent) = (h.steers.clone(), std::sync::atomic::AtomicBool::new(false));
         h.emit = Arc::new(move |id, e| {
-            if e["type"] == "warning" && e["message"] == "Waiting for background work to finish." && !sent.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            if e["type"] == "warning"
+                && e["message"] == "Waiting for background work to finish."
+                && !sent.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
                 assert!(steer(&steers, id, "add a test").unwrap());
             }
         });
@@ -4450,7 +4573,13 @@ mod tests {
         let root = temp_repo(&[("a.txt", "x\n")]);
         let (base, seen) = mock(vec![sse_text("The job runs. I'll check again in 30 minutes."), sse_text("never asked")]);
         let events = Arc::new(Mutex::new(Vec::new()));
-        let r = run(host(&root, ApprovalDecision::Allow, events.clone()), params(&base, ChatMode::Agent, Mode::Autonomous), CancellationToken::new()).await.unwrap();
+        let r = run(
+            host(&root, ApprovalDecision::Allow, events.clone()),
+            params(&base, ChatMode::Agent, Mode::Autonomous),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, Status::Completed, "{:?}", r.error);
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1, "one model call, then the task ends");
@@ -4482,7 +4611,11 @@ mod tests {
         let t = timeline::Timeline::open(&root).unwrap();
         let snaps = t.list("timeline-task").unwrap();
         let labels: Vec<&str> = snaps.iter().map(|s| s.label.as_str()).collect();
-        assert_eq!(labels, ["Before: Change the greeting to hello", "After: replace_text"], "a read-only step and an unchanged end add nothing");
+        assert_eq!(
+            labels,
+            ["Before: Change the greeting to hello", "After: replace_text"],
+            "a read-only step and an unchanged end add nothing"
+        );
         assert_eq!(snaps[1].files, [timeline::FileStatus { path: "greet.txt".into(), status: "modified".into() }]);
         let reported = events.lock().unwrap().iter().filter(|e| e["type"] == "timelineSnapshot").count();
         assert_eq!(reported, 2);
@@ -4495,17 +4628,25 @@ mod tests {
         assert!(path.starts_with(root.join(export::EXPORT_DIR)) && bytes > 0, "{}", path.display());
         let html = std::fs::read_to_string(&path).unwrap();
         assert!(html.contains("Changed the greeting to <strong>hello</strong>."));
-        assert!(html.contains("<span class=\"tool-name\">replace_text</span><span class=\"hint\">greet.txt</span>") && html.contains("Changed files <span class=\"count\">1</span>"));
+        assert!(
+            html.contains("<span class=\"tool-name\">replace_text</span><span class=\"hint\">greet.txt</span>")
+                && html.contains("Changed files <span class=\"count\">1</span>")
+        );
         let tail = &html[html.find("<h2 id=\"timeline\">").unwrap_or(0)..];
-        assert!(html.contains("<b>Step 1</b> · After: replace_text") && html.contains("greet.txt (modified)"), "the timeline is in the page: {tail}");
+        assert!(
+            html.contains("<b>Step 1</b> · After: replace_text") && html.contains("greet.txt (modified)"),
+            "the timeline is in the page: {tail}"
+        );
         std::fs::remove_dir_all(root).ok();
     }
 
     #[tokio::test]
     async fn stopping_a_command_keeps_the_task_running() {
         let root = temp_repo(&[("a.txt", "x\n")]);
-        let (base, seen) =
-            mock(vec![sse_tool("c1", "run_command", json!({ "command": ["tail", "-f", "/dev/null"] })), sse_text("Skipped the slow command.")]);
+        let (base, seen) = mock(vec![
+            sse_tool("c1", "run_command", json!({ "command": ["tail", "-f", "/dev/null"] })),
+            sse_text("Skipped the slow command."),
+        ]);
         let h = host(&root, ApprovalDecision::Allow, Arc::default());
         let cancels = h.tool_cancels.clone();
         let stopper = tokio::spawn(async move {
@@ -4537,7 +4678,10 @@ mod tests {
         let h = host(&root, ApprovalDecision::Allow, events.clone());
         *h.hooks.write().unwrap() = vec![hooks::Hook {
             timeout_ms: Some(5_000),
-            ..hooks::Hook::new(hooks::Event::BeforeEdit, vec!["sh".into(), "-c".into(), "echo 'edits are frozen in this repo' >&2; exit 1".into()])
+            ..hooks::Hook::new(
+                hooks::Event::BeforeEdit,
+                vec!["sh".into(), "-c".into(), "echo 'edits are frozen in this repo' >&2; exit 1".into()],
+            )
         }];
         let r = run(h, params(&base, ChatMode::Agent, Mode::AskBeforeEdit), CancellationToken::new()).await.unwrap();
         assert_eq!(r.status, Status::Completed);
@@ -4877,9 +5021,13 @@ mod tests {
             sse_text("Scout found a.txt."),
         ]);
         let events = Arc::new(Mutex::new(Vec::new()));
-        let r = run(host(&root, ApprovalDecision::Allow, events.clone()), params(&base, ChatMode::Agent, Mode::Autonomous), CancellationToken::new())
-            .await
-            .unwrap();
+        let r = run(
+            host(&root, ApprovalDecision::Allow, events.clone()),
+            params(&base, ChatMode::Agent, Mode::Autonomous),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, Status::Completed, "{:?}", r.error);
         assert_eq!(r.metrics.subagents, 1);
         let reqs = seen.lock().unwrap();
@@ -4977,9 +5125,13 @@ mod tests {
                 sse_tool("s1", "run_subagent", json!({ "role": "research", "objective": "look at a.txt", "background": true }))
             }
         });
-        let r = run(host(&root, ApprovalDecision::Allow, Arc::default()), params(&base, ChatMode::Agent, Mode::Autonomous), CancellationToken::new())
-            .await
-            .unwrap();
+        let r = run(
+            host(&root, ApprovalDecision::Allow, Arc::default()),
+            params(&base, ChatMode::Agent, Mode::Autonomous),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, Status::Completed, "{:?}", r.error);
         assert_eq!(r.final_text, "Got the report.");
         assert_eq!(r.metrics.subagents, 1);
@@ -5000,7 +5152,12 @@ mod tests {
             p.limits.max_depth = depth;
             let r = run(host(&root, ApprovalDecision::Allow, Arc::default()), p, CancellationToken::new()).await.unwrap();
             assert_eq!(r.status, Status::Completed, "{:?}", r.error);
-            let sub_tools: Vec<String> = seen.lock().unwrap()[1]["tools"].as_array().unwrap().iter().filter_map(|t| t["function"]["name"].as_str().map(str::to_owned)).collect();
+            let sub_tools: Vec<String> = seen.lock().unwrap()[1]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(str::to_owned))
+                .collect();
             assert_eq!(sub_tools.iter().any(|t| t == "run_subagent"), nested, "maxDepth {depth}: {sub_tools:?}");
             let _ = team::remove(&root, &format!("w{depth}"), true, false, &CancellationToken::new());
             std::fs::remove_dir_all(team::worktree_dir(&root, "x").parent().unwrap()).ok();
@@ -5012,7 +5169,11 @@ mod tests {
     #[tokio::test]
     async fn tasks_get_a_repo_map_and_are_remembered() {
         let root = temp_repo(&[("src/core.rs", "pub fn core_engine() {}\n"), ("src/a.rs", "pub fn alpha() { core_engine(); }\n")]);
-        let (base, seen) = mock(vec![sse_text("The engine lives in src/core.rs."), sse_tool("r1", "recall", json!({ "query": "engine" })), sse_text("Found it.")]);
+        let (base, seen) = mock(vec![
+            sse_text("The engine lives in src/core.rs."),
+            sse_tool("r1", "recall", json!({ "query": "engine" })),
+            sse_text("Found it."),
+        ]);
         let h = host(&root, ApprovalDecision::Allow, Arc::default());
         let r = run(h.clone(), params(&base, ChatMode::Agent, Mode::Autonomous), CancellationToken::new()).await.unwrap();
         assert_eq!(r.status, Status::Completed);
@@ -5035,9 +5196,13 @@ mod tests {
             sse_text("Done."),
         ]);
         let events = Arc::new(Mutex::new(Vec::new()));
-        let r = run(host(&root, ApprovalDecision::Allow, events.clone()), params(&base, ChatMode::Team, Mode::Autonomous), CancellationToken::new())
-            .await
-            .unwrap();
+        let r = run(
+            host(&root, ApprovalDecision::Allow, events.clone()),
+            params(&base, ChatMode::Team, Mode::Autonomous),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, Status::Completed, "{:?}", r.error);
         assert_eq!(r.metrics.subagents, 1);
         assert!(seen.lock().unwrap()[1]["messages"][0]["content"].as_str().unwrap_or_default().contains("You are Scout."));
@@ -5050,10 +5215,19 @@ mod tests {
     #[tokio::test]
     async fn subagent_works_in_worktree_and_patch_is_applied() {
         let root = temp_repo(&[("greet.txt", "hi\n")]);
-        let g = |a: &[&str]| std::process::Command::new("git").args(a).current_dir(&root).output().unwrap();
+        let g = |a: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(a)
+                .current_dir(&root)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
         g(&["init", "-q", "-b", "main"]);
         g(&["add", "."]);
-        g(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"]);
+        g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
         let (base, seen) = mock(vec![
             sse_tool("p1", "run_subagent", json!({ "role": "implementation", "objective": "say hello", "name": "hello" })),
             sse_tool("s1", "replace_text", json!({ "path": "greet.txt", "oldText": "hi", "newText": "hello" })),
@@ -5170,10 +5344,19 @@ mod tests {
 
     fn git_repo(files: &[(&str, &str)]) -> std::path::PathBuf {
         let root = temp_repo(files);
-        let g = |a: &[&str]| std::process::Command::new("git").args(a).current_dir(&root).output().unwrap();
+        let g = |a: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(a)
+                .current_dir(&root)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
         g(&["init", "-q", "-b", "main"]);
         g(&["add", "."]);
-        g(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"]);
+        g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
         root
     }
 
@@ -5421,7 +5604,10 @@ mod tests {
         std::fs::create_dir_all(root.join(".task-x")).unwrap();
         std::fs::write(root.join(".task-x/memory.md"), "# Project memory\n\n- Tests: cargo test --workspace\n").unwrap();
         let names = |req: &Value| -> Vec<String> {
-            req["tools"].as_array().map(|a| a.iter().filter_map(|t| t["function"]["name"].as_str().map(str::to_owned)).collect()).unwrap_or_default()
+            req["tools"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|t| t["function"]["name"].as_str().map(str::to_owned)).collect())
+                .unwrap_or_default()
         };
         for isolated in [false, true] {
             let (base, seen) = mock(vec![sse_text("Done.")]);
@@ -5457,7 +5643,11 @@ mod tests {
         assert!(req["tools"].as_array().unwrap().iter().any(|t| t["function"]["name"] == "browser"), "offered, not behind find_tool");
         let asked = events.lock().unwrap().iter().any(|e| e["type"] == "approvalRequested" && e["tool"] == "browser");
         assert!(asked, "the allow list does not approve the browser in Chrome mode");
-        assert!(!other_browser_tool("browser") && other_browser_tool("mcp__chrome-devtools__click") && other_browser_tool("mcp__vscode__mcp_chrome_devtoo_click"));
+        assert!(
+            !other_browser_tool("browser")
+                && other_browser_tool("mcp__chrome-devtools__click")
+                && other_browser_tool("mcp__vscode__mcp_chrome_devtoo_click")
+        );
         assert!(!other_browser_tool("mcp__figma__get"));
         std::fs::remove_dir_all(root).ok();
     }
@@ -5555,7 +5745,10 @@ mod tests {
         assert_eq!(r.status, Status::BudgetExceeded, "{:?}", r.error);
         assert_eq!(r.final_text, "Budget reached; a.txt holds x.");
         let ev = events.lock().unwrap();
-        assert!(ev.iter().any(|e| e["type"] == "subagentFinished" && e["status"] == "budgetExceeded"), "the subagent stopped on the budget");
+        assert!(
+            ev.iter().any(|e| e["type"] == "subagentFinished" && e["status"] == "budgetExceeded"),
+            "the subagent stopped on the budget"
+        );
         let reqs = seen.lock().unwrap();
         assert_eq!(reqs.len(), 4, "lead, lead, subagent, then only the lead's summary");
         assert!(reqs[3]["tools"].as_array().is_none_or(Vec::is_empty), "the summary turn has no tools");
@@ -5584,18 +5777,30 @@ mod tests {
     async fn an_empty_final_reply_is_asked_again() {
         let root = temp_repo(&[("a.txt", "x\n")]);
         let (base, seen) = mock(vec![sse_text(""), sse_text("Here are the missing features.")]);
-        let r = run(host(&root, ApprovalDecision::Allow, Arc::default()), params(&base, ChatMode::Agent, Mode::AskBeforeEdit), CancellationToken::new())
-            .await
-            .unwrap();
+        let r = run(
+            host(&root, ApprovalDecision::Allow, Arc::default()),
+            params(&base, ChatMode::Agent, Mode::AskBeforeEdit),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(r.status, Status::Completed);
         assert_eq!(r.final_text, "Here are the missing features.");
         assert!(seen.lock().unwrap()[1]["messages"].to_string().contains("Your last reply had no text"));
 
         let (base, _) = mock(vec![sse_text(""), sse_text(""), sse_text(""), sse_text("Summary of the work.")]);
-        let r = run(host(&root, ApprovalDecision::Allow, Arc::default()), params(&base, ChatMode::Agent, Mode::AskBeforeEdit), CancellationToken::new())
-            .await
-            .unwrap();
-        assert_eq!((r.status, r.final_text.as_str()), (Status::Completed, "Summary of the work."), "after the nudges, a summary without tools");
+        let r = run(
+            host(&root, ApprovalDecision::Allow, Arc::default()),
+            params(&base, ChatMode::Agent, Mode::AskBeforeEdit),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (r.status, r.final_text.as_str()),
+            (Status::Completed, "Summary of the work."),
+            "after the nudges, a summary without tools"
+        );
         std::fs::remove_dir_all(root).ok();
     }
 }

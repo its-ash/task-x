@@ -87,6 +87,12 @@ pub struct Params {
     /// Images attached to the prompt; saved to a per-run temp dir passed via `--add-dir`.
     #[serde(default)]
     pub images: Vec<crate::provider::types::ImageInput>,
+    /// `task-x.agent.denyTools`. A non-empty list turns off `--dangerously-skip-permissions`.
+    #[serde(default)]
+    pub deny_tools: Vec<String>,
+    /// `task-x.agent.allowTools`: matching task-x tools never ask on the approval bridge.
+    #[serde(default)]
+    pub allow_tools: Vec<String>,
 }
 
 fn default_mode() -> String {
@@ -126,9 +132,7 @@ pub fn validate(p: &Params) -> Result<(), String> {
         return Err("disabledTools: names must be 1-64 letters, digits, '.', '_', or '-'".into());
     }
     if p.disabled_mcp.len() > 200
-        || p.disabled_mcp
-            .iter()
-            .any(|n| n.is_empty() || n.len() > 64 || !n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
+        || p.disabled_mcp.iter().any(|n| n.is_empty() || n.len() > 64 || !n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
     {
         return Err("disabledMcp: names must be 1-64 letters, digits, '.', '_', or '-'".into());
     }
@@ -172,7 +176,7 @@ pub fn args(p: &Params) -> Vec<String> {
     if let Some(sandbox) = p.sandbox {
         a.push(if sandbox { "--sandbox=true".into() } else { "--sandbox=false".into() });
     }
-    if p.skip_permissions && mode(p) != Some("plan") {
+    if p.skip_permissions && p.deny_tools.is_empty() && mode(p) != Some("plan") {
         a.push("--dangerously-skip-permissions".into());
     }
     // Last, with `=`: a bare `-p` would take the next argument as its prompt.
@@ -278,8 +282,7 @@ impl Mapper {
     }
 
     fn can_auto_resume(&self, had_initial_conversation: bool) -> bool {
-        self.conversation_id.is_some()
-            && (self.tool_calls > 0 || self.turns > 0 || !self.transcript.is_empty() || had_initial_conversation)
+        self.conversation_id.is_some() && (self.tool_calls > 0 || self.turns > 0 || !self.transcript.is_empty() || had_initial_conversation)
     }
 
     fn note(&mut self, role: Role, part: ContentPart) {
@@ -339,7 +342,8 @@ impl Mapper {
                 }
                 if let Some(resp) = r["response"].as_str().filter(|t| !t.trim().is_empty()) {
                     let has_text = self.transcript.last().is_some_and(|m| {
-                        m.role == Role::Assistant && m.content.iter().any(|p| matches!(p, ContentPart::Text { text } if !text.trim().is_empty()))
+                        m.role == Role::Assistant
+                            && m.content.iter().any(|p| matches!(p, ContentPart::Text { text } if !text.trim().is_empty()))
                     });
                     if !has_text {
                         out.push(json!({ "type": "assistantMessage", "text": resp }));
@@ -407,12 +411,21 @@ impl Mapper {
                     } else {
                         info["error"]["message"].as_str().unwrap_or(if state == "CANCELLED" { "cancelled" } else { "failed" }).to_owned()
                     };
-                    let mut ev = json!({ "type": "toolFinished", "callId": id, "tool": name, "ok": ok, "output": clip(&text, MAX_TOOL_OUTPUT) });
+                    let mut ev =
+                        json!({ "type": "toolFinished", "callId": id, "tool": name, "ok": ok, "output": clip(&text, MAX_TOOL_OUTPUT) });
                     if info["parameters"].is_object() {
                         ev["input"] = info["parameters"].clone();
                     }
                     out.push(ev);
-                    self.note(Role::User, ContentPart::ToolResult { tool_use_id: id, tool_name: Some(name), content: clip(&text, MAX_RECORD_OUTPUT), is_error: !ok });
+                    self.note(
+                        Role::User,
+                        ContentPart::ToolResult {
+                            tool_use_id: id,
+                            tool_name: Some(name),
+                            content: clip(&text, MAX_RECORD_OUTPUT),
+                            is_error: !ok,
+                        },
+                    );
                 }
             }
             Some("subagent") => {
@@ -462,7 +475,17 @@ impl Mapper {
                     }
                     self.subagents.insert(
                         id,
-                        Subagent { name, role, agent, log_path, log_offset: 0, tokens: 0, call_seq: 0, pending_calls: Vec::new(), done: failed },
+                        Subagent {
+                            name,
+                            role,
+                            agent,
+                            log_path,
+                            log_offset: 0,
+                            tokens: 0,
+                            call_seq: 0,
+                            pending_calls: Vec::new(),
+                            done: failed,
+                        },
                     );
                 }
             }
@@ -476,11 +499,7 @@ impl Mapper {
     }
 
     fn subagent_targets(&self) -> Vec<(String, PathBuf, u64)> {
-        self.subagents
-            .iter()
-            .filter(|(_, s)| !s.done)
-            .filter_map(|(id, s)| Some((id.clone(), s.log_path.clone()?, s.log_offset)))
-            .collect()
+        self.subagents.iter().filter(|(_, s)| !s.done).filter_map(|(id, s)| Some((id.clone(), s.log_path.clone()?, s.log_offset))).collect()
     }
 
     fn ingest_subagent_chunks(&mut self, chunks: Vec<(String, u64, String)>) -> Vec<Value> {
@@ -496,9 +515,7 @@ impl Mapper {
                 match v["type"].as_str() {
                     Some("TOOL_RESPONSE" | "TOOL_RESULT") => {
                         let tool_name = v["name"].as_str().or_else(|| v["tool_name"].as_str());
-                        let pos = tool_name
-                            .and_then(|n| sub.pending_calls.iter().position(|(_, t)| t == n))
-                            .unwrap_or(0);
+                        let pos = tool_name.and_then(|n| sub.pending_calls.iter().position(|(_, t)| t == n)).unwrap_or(0);
                         if pos < sub.pending_calls.len() {
                             let (call_id, tool) = sub.pending_calls.remove(pos);
                             let is_err = v.get("error").is_some_and(|e| !e.is_null() && e != false)
@@ -750,7 +767,23 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         }
     }
     crate::cli_common::sync_agy_mcp(p.use_task_tools, &p.disabled_mcp, p.chrome);
-    let bridge = crate::claude_cli::spawn_bridge(&host, &root, &p.task_id, cancel.clone(), !p.chrome, p.chrome).await.ok();
+    let read_only = p.chat_mode.as_deref().is_some_and(|m| m != "agent");
+    let bridge = match crate::claude_cli::spawn_bridge(
+        &host,
+        &root,
+        &p.task_id,
+        cancel.clone(),
+        !p.chrome,
+        p.chrome,
+        p.deny_tools.clone(),
+        p.allow_tools.clone(),
+        read_only,
+    )
+    .await
+    {
+        Ok(b) => Some(b),
+        Err(e) => return Err(format!("could not start the task-x tool bridge: {e}")),
+    };
     let mut mapper = Mapper::default();
     let mut proc_tracker = ProcTracker::new(&p.task_id, &root);
     let mut change_tracker = ChangeTracker::with_start_op(&p.task_id, &root, start_op);
@@ -767,12 +800,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         };
         let attempt_prompt = if attempt == 0 { prompt.as_str() } else { RESUME_PROMPT };
         let mut cmd = Command::new(&p.cli_path);
-        cmd.args(&attempt_args)
-            .current_dir(&root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+        cmd.args(&attempt_args).current_dir(&root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
         if std::env::var_os("PROJECT_ROOT").is_none() {
             cmd.env("PROJECT_ROOT", &root);
         }
@@ -796,6 +824,12 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         }
         if !p.disabled_tools.is_empty() {
             cmd.env(crate::mcp_server::DISABLED_TOOLS_ENV, p.disabled_tools.join(","));
+        }
+        if !p.deny_tools.is_empty() {
+            cmd.env(crate::mcp_server::DENY_TOOLS_ENV, p.deny_tools.join(","));
+        }
+        if p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
+            cmd.env(crate::mcp_server::READ_ONLY_ENV, "1");
         }
         let mut child = cmd.spawn().map_err(|e| format!("could not start Antigravity: {e}"))?;
         proc_tracker.set_root(child.id());
@@ -1017,12 +1051,7 @@ async fn query(cli: &Path, args: &[&str], cwd: Option<&Path>) -> Result<String, 
         return Err("cliPath must be an absolute path".into());
     }
     let mut cmd = Command::new(cli);
-    cmd.args(args)
-        .env("TASK_X_TOOLS", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    cmd.args(args).env("TASK_X_TOOLS", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     if let Some(h) = crate::cli_common::agy_toolless_home() {
         cmd.env("HOME", h);
     }
@@ -1192,7 +1221,21 @@ mod tests {
         ];
         let events: Vec<Value> = lines.iter().flat_map(|l| m.map(l, "agent")).collect();
         let types: Vec<&str> = events.iter().map(|e| e["type"].as_str().unwrap()).collect();
-        assert_eq!(types, ["started", "model", "toolStarted", "toolFinished", "toolStarted", "toolFinished", "textDelta", "textDelta", "usage", "warning"]);
+        assert_eq!(
+            types,
+            [
+                "started",
+                "model",
+                "toolStarted",
+                "toolFinished",
+                "toolStarted",
+                "toolFinished",
+                "textDelta",
+                "textDelta",
+                "usage",
+                "warning"
+            ]
+        );
         assert_eq!(events[0]["engine"], KIND);
         assert_eq!(events[3]["ok"], true);
         assert_eq!(events[3]["output"], "2 lines");
@@ -1227,7 +1270,13 @@ mod tests {
     #[test]
     fn parses_model_list() {
         let m = parse_models("gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-3.8-flash-low\tGemini 3.8 Flash (Low)\nnot a row\n");
-        assert_eq!(m, vec![json!({ "id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)" }), json!({ "id": "gemini-3.8-flash-low", "label": "Gemini 3.8 Flash (Low)" })]);
+        assert_eq!(
+            m,
+            vec![
+                json!({ "id": "gemini-4-neon-high", "label": "Gemini 4 Neon (High)" }),
+                json!({ "id": "gemini-3.8-flash-low", "label": "Gemini 3.8 Flash (Low)" })
+            ]
+        );
     }
 
     #[test]
@@ -1244,7 +1293,10 @@ mod tests {
 
     #[test]
     fn validates_disabled_tools_and_unknown_fields_and_decodes_file_uris() {
-        assert!(serde_json::from_value::<Params>(json!({ "prompt": "hi", "taskId": "t1", "cliPath": "/usr/local/bin/agy", "bogus": 1 })).is_err());
+        assert!(
+            serde_json::from_value::<Params>(json!({ "prompt": "hi", "taskId": "t1", "cliPath": "/usr/local/bin/agy", "bogus": 1 }))
+                .is_err()
+        );
         let mut p = params();
         p.disabled_tools = vec!["run_command".into(), "web_fetch".into()];
         assert!(validate(&p).is_ok());

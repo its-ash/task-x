@@ -420,6 +420,10 @@ export interface AgyRunParams {
   chrome?: boolean;
   /** Images attached to the prompt; saved to a temp folder exposed via `--add-dir`. */
   images?: ImageInput[];
+  /** `task-x.agent.denyTools`. A non-empty list turns off skip-permissions. */
+  denyTools?: string[];
+  /** `task-x.agent.allowTools`. Matching task-x tools never ask. */
+  allowTools?: string[];
 }
 
 /**
@@ -438,11 +442,15 @@ export interface CodexRunParams {
   skipPermissions?: boolean;
   effort?: Effort;
   images?: ImageInput[];
+  denyTools?: string[];
+  /** Accepted from the client. Codex owns its approvals, so this list cannot skip a prompt. */
+  allowTools?: string[];
 }
 
 /**
  * `grok/run` params: one request through the Grok CLI (`grok --output-format stream-json`).
  * Returns an `AgentSummary` with `engine: 'grok'` and `sessionId` (Grok session UUID) for follow-up turns.
+ * A finished turn stays `completed` when Grok then exits 1 for leftover background work or a later turn; the chat gets a `warning`.
  */
 export interface GrokRunParams {
   prompt: string;
@@ -457,6 +465,9 @@ export interface GrokRunParams {
   sandbox?: boolean;
   effort?: Effort;
   images?: ImageInput[];
+  denyTools?: string[];
+  /** Accepted from the client. Grok owns its approvals, so this list cannot skip a prompt. */
+  allowTools?: string[];
 }
 
 /** CLI fallback for single-turn auxiliary calls (`prompt/refine`, `provider/complete`) when no API-key provider is configured. */

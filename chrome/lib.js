@@ -1,5 +1,8 @@
 // Pure helpers for the task-x Chrome extension: no `chrome.*` here, so Node can test them.
 
+/** CDP methods the runtime actually sends. Anything else is refused. */
+export const CDP_METHODS = ['Page.enable', 'Page.navigate', 'Page.captureScreenshot', 'Runtime.evaluate', 'Input.insertText', 'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent'];
+
 /** URL prefixes Chrome never lets an extension debug or script. */
 const LOCKED = [
   'chrome://',

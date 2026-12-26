@@ -151,7 +151,8 @@ pub fn prune(messages: &mut [Message]) -> Pruned {
                 continue;
             }
             let (name, files, at) = calls.get(tool_use_id).cloned().unwrap_or_default();
-            let frequently_reread = READ_TOOLS.contains(&name.as_str()) && files.iter().any(|f| read_counts.get(f).copied().unwrap_or(0) >= 2);
+            let frequently_reread =
+                READ_TOOLS.contains(&name.as_str()) && files.iter().any(|f| read_counts.get(f).copied().unwrap_or(0) >= 2);
             let superseded = READ_TOOLS.contains(&name.as_str()) && files.iter().any(|f| last_touch.get(f).is_some_and(|&j| j > at));
             let replacement = if superseded {
                 Some(format!("{MARK} {name} of {}: a later read or edit of this file replaced it.", files.join(", ")))

@@ -70,7 +70,8 @@ pub fn is_wait(name: &str) -> bool {
 }
 
 /// The result of a wait that a user message ended early.
-pub const INTERRUPTED: &str = "Stopped early: the user sent a message. Read it and answer it first; wait again afterwards only if the wait is still needed.";
+pub const INTERRUPTED: &str =
+    "Stopped early: the user sent a message. Read it and answer it first; wait again afterwards only if the wait is still needed.";
 /// The result of a wait that a finished background job (a subagent, a background command) ended early.
 pub const BACKGROUND_DONE: &str = "Stopped early: background work finished (a subagent or a background command). Its result comes with this reply: read it and go on with the task. Do not wait again for work that is already done.";
 
@@ -289,15 +290,21 @@ mod tests {
         let c = ctx(&[("a.txt", "x")]);
         let def = super::super::find(SLEEP).unwrap();
         let t = Instant::now();
-        let r = call_interruptible(def, c.clone(), json!({ "seconds": 60 }), move || (t.elapsed() > Duration::from_millis(300)).then_some(Interrupt::Message))
-            .await
-            .unwrap();
+        let r = call_interruptible(def, c.clone(), json!({ "seconds": 60 }), move || {
+            (t.elapsed() > Duration::from_millis(300)).then_some(Interrupt::Message)
+        })
+        .await
+        .unwrap();
         assert_eq!((r["interrupted"].as_bool(), r["by"].as_str(), r["message"].as_str()), (Some(true), Some("message"), Some(INTERRUPTED)));
         assert!(t.elapsed() < Duration::from_secs(2), "ended in {:?}", t.elapsed());
         assert!(c.cancel.is_cancelled(), "the wait itself was stopped");
         let t = Instant::now();
         let r = call_interruptible(def, ctx(&[("a.txt", "x")]), json!({ "seconds": 60 }), || Some(Interrupt::Background)).await.unwrap();
-        assert_eq!((r["by"].as_str(), r["message"].as_str()), (Some("background"), Some(BACKGROUND_DONE)), "finished background work ends a wait too");
+        assert_eq!(
+            (r["by"].as_str(), r["message"].as_str()),
+            (Some("background"), Some(BACKGROUND_DONE)),
+            "finished background work ends a wait too"
+        );
         assert!(t.elapsed() < Duration::from_secs(2));
         let done = call_interruptible(def, ctx(&[("a.txt", "x")]), json!({ "seconds": 0.1 }), || None).await.unwrap();
         assert_eq!(done["slept"], true, "without a message the wait ends as usual");
@@ -318,9 +325,17 @@ mod tests {
         assert!(check_wait(json!({ "command": [] })).is_err());
         assert!(check_wait(json!({ "command": ["true"], "match": "(" })).unwrap_err().message.contains("regular expression"));
         assert!(check_wait(json!({ "command": ["true"], "intervalSecs": 1 })).is_err());
-        assert!(check_wait(json!({ "command": ["true"], "timeoutSecs": 7200 })).unwrap_err().message.contains("tell the user what is still pending"));
+        assert!(
+            check_wait(json!({ "command": ["true"], "timeoutSecs": 7200 }))
+                .unwrap_err()
+                .message
+                .contains("tell the user what is still pending")
+        );
         let s = check_wait(json!({ "command": ["curl", "-sf", "http://x"] })).unwrap();
-        assert_eq!((s.label.as_str(), s.reason.as_str(), s.interval.as_secs(), s.timeout.as_secs()), ("curl -sf http://x", "curl -sf http://x", 15, 600));
+        assert_eq!(
+            (s.label.as_str(), s.reason.as_str(), s.interval.as_secs(), s.timeout.as_secs()),
+            ("curl -sf http://x", "curl -sf http://x", 15, 600)
+        );
     }
 
     #[cfg(unix)]
@@ -329,7 +344,9 @@ mod tests {
         let c = ctx(&[("a.txt", "x")]);
         let ok = run(&c, WAIT_UNTIL, json!({ "command": ["true"], "timeoutSecs": 5 })).unwrap();
         assert_eq!((ok["met"].as_bool(), ok["attempts"].as_u64()), (Some(true), Some(1)), "{ok}");
-        let matched = run(&c, WAIT_UNTIL, json!({ "command": ["sh", "-c", "echo build READY; exit 3"], "match": "READY", "timeoutSecs": 5 })).unwrap();
+        let matched =
+            run(&c, WAIT_UNTIL, json!({ "command": ["sh", "-c", "echo build READY; exit 3"], "match": "READY", "timeoutSecs": 5 }))
+                .unwrap();
         assert_eq!(matched["met"], true, "{matched}");
     }
 

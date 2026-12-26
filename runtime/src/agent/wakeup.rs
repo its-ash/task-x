@@ -181,7 +181,8 @@ impl Scheduler {
         if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT_CHARS {
             return Err(ToolError::invalid(format!("prompt must be 1 to {MAX_PROMPT_CHARS} characters")));
         }
-        let reason = i.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or_else(|| prompt.lines().next().unwrap_or(prompt));
+        let reason =
+            i.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or_else(|| prompt.lines().next().unwrap_or(prompt));
         let reason = clip(reason, MAX_REASON_CHARS);
         let delay = Duration::from_secs(i.delay_seconds);
         let (info, stop) = self.add(Kind::Wakeup, reason.clone(), prompt.to_owned(), delay)?;
@@ -228,7 +229,13 @@ impl Scheduler {
                 Ok(v) => (v["met"] == true, v.to_string()),
                 Err(e) => (false, json!({ "error": e }).to_string()),
             };
-            let state = if met { "passed" } else if res.is_ok() { "did not pass before its timeout" } else { "failed" };
+            let state = if met {
+                "passed"
+            } else if res.is_ok() {
+                "did not pass before its timeout"
+            } else {
+                "failed"
+            };
             let text = format!(
                 "<wakeup id=\"{id}\">\nThe wait_until check {id} ({reason}) {state}. Command: `{label}`. Result:\n{}\n</wakeup>",
                 clip(&body, MAX_REPORT_CHARS)
@@ -343,11 +350,13 @@ impl Scheduler {
         let gone: Vec<Pending> = {
             let mut s = self.state.lock().expect("wakeups lock");
             s.fired.clear();
-            s.pending.drain(..).map(|e| {
-                e.stop.cancel();
-                e.info
-            })
-            .collect()
+            s.pending
+                .drain(..)
+                .map(|e| {
+                    e.stop.cancel();
+                    e.info
+                })
+                .collect()
         };
         for p in gone {
             self.emit(json!({ "type": "wakeupCancelled", "id": p.id, "by": "taskEnded" }));
@@ -404,7 +413,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn wakeups_check_their_input_and_limit() {
         let (s, _) = scheduler();
-        for bad in [json!({ "delaySeconds": 5, "prompt": "x" }), json!({ "delaySeconds": 90000, "prompt": "x" }), json!({ "delaySeconds": 60, "prompt": " " })] {
+        for bad in [
+            json!({ "delaySeconds": 5, "prompt": "x" }),
+            json!({ "delaySeconds": 90000, "prompt": "x" }),
+            json!({ "delaySeconds": 60, "prompt": " " }),
+        ] {
             assert_eq!(s.call(SCHEDULE, &bad, no_ctx).unwrap_err().kind, ToolErrorKind::InvalidInput, "{bad}");
         }
         assert!(s.call(SCHEDULE, &json!({ "delaySeconds": 5, "prompt": "x" }), no_ctx).unwrap_err().message.contains("sleep"));
@@ -466,7 +479,11 @@ mod tests {
         let fired = s.take_fired();
         assert!(fired[0].contains("w1 (server) passed"), "{}", fired[0]);
         assert!(events.lock().unwrap().iter().any(|e| e["type"] == "wakeupFired" && e["met"] == true));
-        assert_eq!(s.call(WAIT_UNTIL, &json!({ "command": [] }), make).unwrap_err().kind, ToolErrorKind::InvalidInput, "checked before it is scheduled");
+        assert_eq!(
+            s.call(WAIT_UNTIL, &json!({ "command": [] }), make).unwrap_err().kind,
+            ToolErrorKind::InvalidInput,
+            "checked before it is scheduled"
+        );
         assert_eq!(s.pending(), 0);
     }
 

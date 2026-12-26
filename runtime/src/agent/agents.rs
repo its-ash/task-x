@@ -74,8 +74,21 @@ pub fn map_tool(t: &str) -> Vec<String> {
         "read" => &["read_file", "read_range", "read_symbol", "read_multiple_files", "get_file_outline"],
         "grep" | "search" => &["search_text", "search_regex", "multi_search", "find_symbol", "find_references"],
         "glob" | "ls" => &["find_files", "list_files", "get_file_tree"],
-        "edit" | "multiedit" | "write" | "notebookedit" => &["replace_text", "edit_files", "create_file", "apply_patch", "insert_at_line", "delete_range", "replace_symbol_body", "insert_after_symbol", "ast_replace", "fast_apply_edit"],
-        "bash" | "shell" | "terminal" | "runcommands" | "execute" => &["run_command", "run_tests", "check_build", "run_linter", "format_code"],
+        "edit" | "multiedit" | "write" | "notebookedit" => &[
+            "replace_text",
+            "edit_files",
+            "create_file",
+            "apply_patch",
+            "insert_at_line",
+            "delete_range",
+            "replace_symbol_body",
+            "insert_after_symbol",
+            "ast_replace",
+            "fast_apply_edit",
+        ],
+        "bash" | "shell" | "terminal" | "runcommands" | "execute" => {
+            &["run_command", "run_tests", "check_build", "run_linter", "format_code"]
+        }
         "webfetch" => &["web_fetch"],
         "websearch" => &["web_search"],
         "web" => &["web_fetch", "web_search"],
@@ -155,7 +168,9 @@ fn load_dir(dir: &Path, prefix: &str, rank: u8, out: &mut BTreeMap<String, (u8, 
         if meta.len() > MAX_AGENT_FILE_BYTES {
             continue;
         }
-        let Some(mut a) = std::fs::read_to_string(&file).ok().and_then(|t| parse(&t, &fallback, &file.display().to_string())) else { continue };
+        let Some(mut a) = std::fs::read_to_string(&file).ok().and_then(|t| parse(&t, &fallback, &file.display().to_string())) else {
+            continue;
+        };
         if !prefix.is_empty() {
             a.name = format!("{prefix}:{}", a.name);
         }
@@ -255,7 +270,12 @@ pub fn index(agents: &[AgentDef]) -> Option<String> {
     let mut size = 0;
     for a in agents {
         let d: String = a.description.chars().take(160).collect();
-        let line = format!("- {} ({}): {}", a.name, if a.writes { "edits" } else { "read-only" }, if d.is_empty() { "(no description)" } else { &d });
+        let line = format!(
+            "- {} ({}): {}",
+            a.name,
+            if a.writes { "edits" } else { "read-only" },
+            if d.is_empty() { "(no description)" } else { &d }
+        );
         size += line.len();
         if size > MAX_INDEX_CHARS {
             lines.push("- … more agents omitted".into());
@@ -367,7 +387,14 @@ mod tests {
         assert_eq!(model_for("haiku", Anthropic).as_deref(), Some("claude-haiku-5-5"));
         assert_eq!(model_for("haiku", Ollama), None, "a Claude alias means nothing to Ollama");
         assert_eq!(model_for("qwen3:8b", Ollama).as_deref(), Some("qwen3:8b"));
-        let base = crate::provider::ProviderConfig { kind: Ollama, model: "llama3".into(), base_url: None, api_key: None, timeout_ms: None, context_window: None };
+        let base = crate::provider::ProviderConfig {
+            kind: Ollama,
+            model: "llama3".into(),
+            base_url: None,
+            api_key: None,
+            timeout_ms: None,
+            context_window: None,
+        };
         let a = parse("---\nmodel: qwen3:8b\n---\nx", "a", "mem").unwrap();
         assert_eq!(provider_for(&base, Some(&a)).model, "qwen3:8b");
         let b = parse("---\nmodel: opus\n---\nx", "b", "mem").unwrap();

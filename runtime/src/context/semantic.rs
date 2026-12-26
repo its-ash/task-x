@@ -58,10 +58,7 @@ pub struct Piece {
 }
 
 fn tokenize_bm25(s: &str) -> Vec<String> {
-    s.split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|w| w.len() >= 2)
-        .map(str::to_ascii_lowercase)
-        .collect()
+    s.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| w.len() >= 2).map(str::to_ascii_lowercase).collect()
 }
 
 /// Zero-API-cost Okapi BM25 fallback over code/doc pieces when no embedding model is configured.
@@ -147,7 +144,13 @@ pub fn doc_pieces(url: &str, title: &str, text: &str) -> Vec<Piece> {
     let flush = |cur: &mut String, out: &mut Vec<Piece>| {
         if !cur.trim().is_empty() {
             let n = out.len();
-            out.push(Piece { source: url.to_owned(), start: n + 1, end: n + 1, title: title.to_owned(), text: std::mem::take(cur).trim().to_owned() });
+            out.push(Piece {
+                source: url.to_owned(),
+                start: n + 1,
+                end: n + 1,
+                title: title.to_owned(),
+                text: std::mem::take(cur).trim().to_owned(),
+            });
         }
         cur.clear();
     };
@@ -196,7 +199,8 @@ impl Store {
             self.model = model.to_owned();
             self.chunks.clear();
         }
-        let mut known: HashMap<(String, u64), Chunk> = std::mem::take(&mut self.chunks).into_iter().map(|c| ((c.source.clone(), c.hash), c)).collect();
+        let mut known: HashMap<(String, u64), Chunk> =
+            std::mem::take(&mut self.chunks).into_iter().map(|c| ((c.source.clone(), c.hash), c)).collect();
         let mut todo = Vec::new();
         for p in pieces.into_iter().take(MAX_CHUNKS) {
             let h = hash(&p.text);
@@ -216,7 +220,15 @@ impl Store {
 
     pub fn add(&mut self, p: Piece, vec: Vec<f32>, keep_text: bool) {
         let h = hash(&p.text);
-        self.chunks.push(Chunk { source: p.source, start: p.start, end: p.end, title: p.title, hash: h, text: if keep_text { p.text } else { String::new() }, vec });
+        self.chunks.push(Chunk {
+            source: p.source,
+            start: p.start,
+            end: p.end,
+            title: p.title,
+            hash: h,
+            text: if keep_text { p.text } else { String::new() },
+            vec,
+        });
     }
 
     /// The `k` chunks closest to the query vector, best first, with their cosine similarity.
@@ -240,7 +252,8 @@ impl Store {
 /// Keyword search over stored text, for docs indexed without an embedding model: the share of the
 /// query words a chunk contains, with whole-word hits counted twice.
 pub fn keyword_search<'a>(chunks: &'a [Chunk], query: &str, k: usize, filter: impl Fn(&Chunk) -> bool) -> Vec<(f32, &'a Chunk)> {
-    let words: Vec<String> = query.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| w.len() > 1).map(str::to_owned).collect();
+    let words: Vec<String> =
+        query.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| w.len() > 1).map(str::to_owned).collect();
     if words.is_empty() {
         return Vec::new();
     }
@@ -249,7 +262,18 @@ pub fn keyword_search<'a>(chunks: &'a [Chunk], query: &str, k: usize, filter: im
         .filter(|c| filter(c))
         .filter_map(|c| {
             let hay = format!("{} {}", c.title, c.text).to_lowercase();
-            let score: f32 = words.iter().map(|w| if hay.split(|ch: char| !ch.is_alphanumeric() && ch != '_').any(|t| t == w) { 2.0 } else if hay.contains(w.as_str()) { 1.0 } else { 0.0 }).sum();
+            let score: f32 = words
+                .iter()
+                .map(|w| {
+                    if hay.split(|ch: char| !ch.is_alphanumeric() && ch != '_').any(|t| t == w) {
+                        2.0
+                    } else if hay.contains(w.as_str()) {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                })
+                .sum();
             (score > 0.0).then(|| (score / (2.0 * words.len() as f32), c))
         })
         .collect();
@@ -292,7 +316,10 @@ mod tests {
         for (p, v) in todo.into_iter().zip([vec![1.0, 0.0], vec![0.0, 1.0]]) {
             s.add(p, v, false);
         }
-        assert!(s.plan("m", vec![piece("a", "colors"), piece("b", "config v2")], false).len() == 1, "only the changed chunk is embedded again");
+        assert!(
+            s.plan("m", vec![piece("a", "colors"), piece("b", "config v2")], false).len() == 1,
+            "only the changed chunk is embedded again"
+        );
         assert_eq!(s.chunks.len(), 1);
         s.add(piece("b", "config v2"), vec![0.1, 0.9], false);
         let hits = s.search(&[0.0, 1.0], 1, |_| true);

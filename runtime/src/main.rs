@@ -69,7 +69,10 @@ async fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--hook-shell-edit") {
         let flags: Vec<String> = std::env::args().skip(2).collect();
         let mut input = String::new();
-        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+        if std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).is_err() {
+            eprintln!("Blocked: the shell-edit hook could not read its input.");
+            return ExitCode::from(2);
+        }
         return match claude_cli::bash_hook(&input, !flags.iter().any(|f| f == "--no-block"), flags.iter().any(|f| f == "--ask")) {
             Ok(out) => {
                 if let Some(out) = out {

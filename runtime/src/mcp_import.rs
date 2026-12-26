@@ -271,7 +271,9 @@ fn normalize(raw: &Value, env: &Env) -> Result<ServerConfig, String> {
         Some(t) => return Err(format!("unsupported type \"{t}\"")),
     };
     let map = |v: Option<&Value>, x: &mut dyn FnMut(&str) -> String| -> BTreeMap<String, String> {
-        v.and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), x(v)))).collect()).unwrap_or_default()
+        v.and_then(Value::as_object)
+            .map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), x(v)))).collect())
+            .unwrap_or_default()
     };
     let cfg = ServerConfig {
         transport: transport.map(str::to_owned),
@@ -327,11 +329,7 @@ pub fn server_fingerprint(s: &ServerConfig) -> Option<String> {
         let u = s.url.as_deref()?.trim().trim_end_matches('/').to_ascii_lowercase();
         return (!u.is_empty()).then(|| format!("url:{u}"));
     }
-    let base = cmd
-        .rsplit('/')
-        .next()
-        .unwrap_or(cmd)
-        .to_ascii_lowercase();
+    let base = cmd.rsplit('/').next().unwrap_or(cmd).to_ascii_lowercase();
     let cwd = s
         .cwd
         .as_ref()
@@ -364,12 +362,8 @@ pub fn server_fingerprint(s: &ServerConfig) -> Option<String> {
         }
         if i < tokens.len() && !tokens[i].starts_with('-') {
             let pkg = strip_pkg_version(&tokens[i]);
-            let rest: Vec<&str> = tokens[i + 1..]
-                .iter()
-                .enumerate()
-                .filter(|(idx, a)| !(*idx == 0 && a.as_str() == "--"))
-                .map(|(_, a)| a.as_str())
-                .collect();
+            let rest: Vec<&str> =
+                tokens[i + 1..].iter().enumerate().filter(|(idx, a)| !(*idx == 0 && a.as_str() == "--")).map(|(_, a)| a.as_str()).collect();
             let mut joined = pkg.to_owned();
             for r in rest {
                 joined.push(' ');
@@ -475,7 +469,10 @@ mod tests {
             home: PathBuf::from("/h"),
             root: Some(PathBuf::from("/w")),
             trusted,
-            vars: HashMap::from([("TOKEN".to_string(), "t0k".to_string()), ("TASK_X_VSCODE_BROWSER_TOKEN".to_string(), "bridge".to_string())]),
+            vars: HashMap::from([
+                ("TOKEN".to_string(), "t0k".to_string()),
+                ("TASK_X_VSCODE_BROWSER_TOKEN".to_string(), "bridge".to_string()),
+            ]),
             os: "macos",
             list: |_| Vec::new(),
         }
@@ -495,19 +492,49 @@ mod tests {
         };
         let manifest = |name: &str, m: serde_json::Value| json!({ "name": name, "manifest": m }).to_string();
         let read = fake(vec![
-            ("/h/Library/Application Support/Code/User/mcp/chrome/manifest.json", manifest("io.github.ChromeDevTools/chrome-devtools-mcp", json!({ "packages": [{ "identifier": "chrome-devtools-mcp", "registryType": "npm", "transport": { "type": "stdio" }, "version": "0.23.0" }] }))),
-            ("/h/Library/Application Support/Code/User/mcp/keyed/manifest.json", manifest("acme/keyed", json!({ "packages": [{ "identifier": "keyed", "registryType": "pypi", "environmentVariables": [{ "name": "API_KEY", "isRequired": true }] }] }))),
-            ("/h/Library/Application Support/Code/User/mcp/remote/manifest.json", manifest("acme/remote", json!({ "remotes": [{ "type": "streamable-http", "url": "https://mcp.acme.dev/mcp" }] }))),
-            ("/h/Library/Application Support/Code/User/mcp/docker/manifest.json", manifest("acme/boxed", json!({ "packages": [{ "identifier": "acme/boxed", "registryType": "oci" }] }))),
+            (
+                "/h/Library/Application Support/Code/User/mcp/chrome/manifest.json",
+                manifest(
+                    "io.github.ChromeDevTools/chrome-devtools-mcp",
+                    json!({ "packages": [{ "identifier": "chrome-devtools-mcp", "registryType": "npm", "transport": { "type": "stdio" }, "version": "0.23.0" }] }),
+                ),
+            ),
+            (
+                "/h/Library/Application Support/Code/User/mcp/keyed/manifest.json",
+                manifest(
+                    "acme/keyed",
+                    json!({ "packages": [{ "identifier": "keyed", "registryType": "pypi", "environmentVariables": [{ "name": "API_KEY", "isRequired": true }] }] }),
+                ),
+            ),
+            (
+                "/h/Library/Application Support/Code/User/mcp/remote/manifest.json",
+                manifest("acme/remote", json!({ "remotes": [{ "type": "streamable-http", "url": "https://mcp.acme.dev/mcp" }] })),
+            ),
+            (
+                "/h/Library/Application Support/Code/User/mcp/docker/manifest.json",
+                manifest("acme/boxed", json!({ "packages": [{ "identifier": "acme/boxed", "registryType": "oci" }] })),
+            ),
             // A server of the same name in mcp.json wins: it is the more specific setting.
-            ("/h/Library/Application Support/Code/User/mcp.json", json!({ "servers": { "remote": { "type": "http", "url": "https://mine/mcp" } } }).to_string()),
+            (
+                "/h/Library/Application Support/Code/User/mcp.json",
+                json!({ "servers": { "remote": { "type": "http", "url": "https://mine/mcp" } } }).to_string(),
+            ),
         ]);
         let got = import(&all(), &e, &read);
         let chrome = &got.servers["chrome-devtools"];
-        assert_eq!((chrome.command.as_str(), chrome.args.clone()), ("npx", vec!["-y".to_string(), "chrome-devtools-mcp@0.23.0".to_string()]), "{:?}", got.notes);
+        assert_eq!(
+            (chrome.command.as_str(), chrome.args.clone()),
+            ("npx", vec!["-y".to_string(), "chrome-devtools-mcp@0.23.0".to_string()]),
+            "{:?}",
+            got.notes
+        );
         assert!(got.origins["chrome-devtools"].starts_with("VS Code gallery"));
         assert_eq!(got.servers["remote"].url.as_deref(), Some("https://mine/mcp"));
-        assert!(!got.servers.contains_key("keyed") && got.notes.iter().any(|n| n.contains("\"acme/keyed\": it asks for an ${input")), "{:?}", got.notes);
+        assert!(
+            !got.servers.contains_key("keyed") && got.notes.iter().any(|n| n.contains("\"acme/keyed\": it asks for an ${input")),
+            "{:?}",
+            got.notes
+        );
         assert!(!got.servers.contains_key("boxed"), "container images are not started");
     }
 
@@ -534,15 +561,25 @@ mod tests {
         let names: Vec<&str> = got.servers.keys().map(String::as_str).collect();
         assert_eq!(names, ["chrome-devtools", "gh", "hostinger", "neon", "old"], "{:?}", got.notes);
         let chrome = &got.servers["chrome-devtools"];
-        assert_eq!((chrome.transport.as_deref(), chrome.command.as_str(), chrome.args.len()), (Some("stdio"), "npx", 2), "Copilot's local type is stdio");
+        assert_eq!(
+            (chrome.transport.as_deref(), chrome.command.as_str(), chrome.args.len()),
+            (Some("stdio"), "npx", 2),
+            "Copilot's local type is stdio"
+        );
         assert_eq!(got.servers["neon"].command, "cursor-neon", "a later file wins for a name");
         assert_eq!(got.servers["gh"].headers["Authorization"], "Bearer t0k");
         assert_eq!((got.servers["old"].command.as_str(), got.servers["old"].args[0].as_str()), ("/h/bin/old", "/w"));
         assert!(got.origins["chrome-devtools"].starts_with("Copilot CLI (~/.copilot/mcp-config.json)"));
         assert!(got.notes.iter().any(|n| n.contains("is named \"chrome-devtools\"")));
-        assert!(!got.servers.contains_key("repo") && !got.servers.contains_key("nope"), "workspace files need trust; other projects stay out");
+        assert!(
+            !got.servers.contains_key("repo") && !got.servers.contains_key("nope"),
+            "workspace files need trust; other projects stay out"
+        );
         assert!(import(&all(), &env(true), &read).servers.contains_key("repo"));
-        assert!(import(&["vscode".to_string()], &env(true), &read).servers.keys().all(|k| ["gh", "old", "repo"].contains(&k.as_str())), "only the chosen sources");
+        assert!(
+            import(&["vscode".to_string()], &env(true), &read).servers.keys().all(|k| ["gh", "old", "repo"].contains(&k.as_str())),
+            "only the chosen sources"
+        );
     }
 
     #[test]
@@ -553,13 +590,23 @@ mod tests {
         ]);
         let got = import(&all(), &env(true), &read);
         assert!(got.servers.is_empty());
-        for want in ["could not parse ~/.claude.json", "\"ask\": it asks for an ${input", "\"odd\": unsupported type", "\"empty\": no command or url", "skipped \"task-x\""] {
+        for want in [
+            "could not parse ~/.claude.json",
+            "\"ask\": it asks for an ${input",
+            "\"odd\": unsupported type",
+            "\"empty\": no command or url",
+            "skipped \"task-x\"",
+        ] {
             assert!(got.notes.iter().any(|n| n.contains(want)), "{want} in {:?}", got.notes);
         }
         assert_eq!(short_name("io.github.ChromeDevTools/chrome-devtools-mcp").as_deref(), Some("chrome-devtools"));
         assert_eq!(short_name("acme/tool").as_deref(), Some("tool"));
         assert_eq!(parse_jsonc("{\"a\": \"// not a comment\", /* x */ \"b\": [1,],}"), Some(json!({ "a": "// not a comment", "b": [1] })));
-        assert_eq!(expand("https://x/?k=${env:TASK_X_VSCODE_BROWSER_TOKEN}&t=${TOKEN}", &env(true)).as_deref(), Some("https://x/?k=&t=t0k"), "task-x's own secrets stay out");
+        assert_eq!(
+            expand("https://x/?k=${env:TASK_X_VSCODE_BROWSER_TOKEN}&t=${TOKEN}", &env(true)).as_deref(),
+            Some("https://x/?k=&t=t0k"),
+            "task-x's own secrets stay out"
+        );
     }
 
     #[test]
@@ -591,7 +638,11 @@ mod tests {
         let got = import(&all(), &env(false), &read);
         let names: Vec<&str> = got.servers.keys().map(String::as_str).collect();
         assert_eq!(names, ["chrome-devtools", "firebase", "fs-a", "fs-b"], "{:?}", got.notes);
-        assert!(got.notes.iter().any(|n| n.contains("skipped \"google-chrome-devtools\" (duplicate of \"chrome-devtools\")")), "{:?}", got.notes);
+        assert!(
+            got.notes.iter().any(|n| n.contains("skipped \"google-chrome-devtools\" (duplicate of \"chrome-devtools\")")),
+            "{:?}",
+            got.notes
+        );
         assert!(got.notes.iter().any(|n| n.contains("skipped \"google-firebase\" (duplicate of \"firebase\")")), "{:?}", got.notes);
     }
 }

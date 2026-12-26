@@ -13,7 +13,7 @@
 
 use crate::agent::policy::{EditMode, Mode, PolicyConfig};
 use crate::agent::store::{Status, Store, TaskRecord};
-use crate::agent::{self, ApprovalDecision, ApprovalRequest, AskRequest, Answers, ChatMode, Host, Limits, RunParams};
+use crate::agent::{self, Answers, ApprovalDecision, ApprovalRequest, AskRequest, ChatMode, Host, Limits, RunParams};
 use crate::context::Workspace;
 use crate::provider::{ProviderConfig, ProviderKind, Providers};
 use crate::tools::{self, EditLog};
@@ -207,7 +207,8 @@ pub fn provider(o: &Options, env: &dyn Fn(&str) -> Option<String>) -> Result<Pro
         timeout_ms: None,
         context_window,
     };
-    cfg.resolve().map_err(|e| format!("{}{}", e.message, if kind.requires_api_key() { format!(" (set {key_var})") } else { String::new() }))?;
+    cfg.resolve()
+        .map_err(|e| format!("{}{}", e.message, if kind.requires_api_key() { format!(" (set {key_var})") } else { String::new() }))?;
     // The key the agent runs on stays out of the commands and MCP servers it starts.
     if cfg.api_key.is_some() {
         tools::exec::hide_env(&key_var);
@@ -313,7 +314,11 @@ fn ports_command(arg: &str, root: Option<&std::path::Path>) -> Result<String, St
     let ports = crate::ports::current(root).ok_or("listing ports needs lsof or ss, and neither runs here")?;
     if let Some(which) = arg.strip_prefix("stop").map(str::trim) {
         let n: u32 = which.parse().map_err(|_| "give the port (or the pid) to stop, as in /ports stop 5173")?;
-        let p = ports.iter().find(|p| u32::from(p.port) == n).or_else(|| ports.iter().find(|p| p.pid == n)).ok_or("no listed port or process has that number (see /ports)")?;
+        let p = ports
+            .iter()
+            .find(|p| u32::from(p.port) == n)
+            .or_else(|| ports.iter().find(|p| p.pid == n))
+            .ok_or("no listed port or process has that number (see /ports)")?;
         let r = crate::ports::stop(p.pid, root)?;
         return Ok(if r["stopped"] == true {
             format!("Stopped {} (pid {}); port {} is free.", p.name, p.pid, p.port)
@@ -424,13 +429,15 @@ fn color_out() -> bool {
 }
 
 fn keys(text: &str, color: bool) -> String {
-    static KBD: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)<kbd>([^<\n]{1,40})</kbd>").expect("kbd regex"));
+    static KBD: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)<kbd>([^<\n]{1,40})</kbd>").expect("kbd regex"));
     static BR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)<br\s*/?>").expect("br regex"));
     if !text.contains('<') {
         return text.to_owned();
     }
     let text = BR.replace_all(text, "\n");
-    KBD.replace_all(&text, |c: &regex::Captures| if color { format!("\x1b[7m {} \x1b[0m", &c[1]) } else { format!("[{}]", &c[1]) }).into_owned()
+    KBD.replace_all(&text, |c: &regex::Captures| if color { format!("\x1b[7m {} \x1b[0m", &c[1]) } else { format!("[{}]", &c[1]) })
+        .into_owned()
 }
 
 /// `30m` from now until `ms` (epoch milliseconds).
@@ -454,19 +461,37 @@ pub fn render(event: &Value, quiet: bool) -> Option<(bool, String)> {
         "textDelta" => (false, event["text"].as_str()?.to_owned()),
         "toolStarted" => {
             let input = &event["input"];
-            let what = ["path", "command", "pattern", "query", "objective", "name"].iter().find_map(|k| input.get(*k).filter(|v| !v.is_null())).map(short).unwrap_or_default();
+            let what = ["path", "command", "pattern", "query", "objective", "name"]
+                .iter()
+                .find_map(|k| input.get(*k).filter(|v| !v.is_null()))
+                .map(short)
+                .unwrap_or_default();
             (true, format!("\n  > {} {what}\n", event["tool"].as_str()?))
         }
         "toolFinished" if event["ok"] == false => (true, format!("  x {} failed: {}\n", event["tool"].as_str()?, short(&event["output"]))),
-        "subagentStarted" => (true, format!("\n  + subagent {} ({}) started: {}\n", event["name"].as_str()?, event["agent"].as_str().or(event["role"].as_str()).unwrap_or("agent"), short(&event["objective"]))),
+        "subagentStarted" => (
+            true,
+            format!(
+                "\n  + subagent {} ({}) started: {}\n",
+                event["name"].as_str()?,
+                event["agent"].as_str().or(event["role"].as_str()).unwrap_or("agent"),
+                short(&event["objective"])
+            ),
+        ),
         "subagentFinished" => (true, format!("  + subagent {} {}\n", event["name"].as_str()?, event["status"].as_str().unwrap_or(""))),
         "subagent" => {
             let inner = &event["event"];
-            if inner["type"] == "toolStarted" { (true, format!("    [{}] {}\n", event["name"].as_str()?, inner["tool"].as_str()?)) } else { return None }
+            if inner["type"] == "toolStarted" {
+                (true, format!("    [{}] {}\n", event["name"].as_str()?, inner["tool"].as_str()?))
+            } else {
+                return None;
+            }
         }
         "warning" => (true, format!("\n  ! {}\n", event["message"].as_str()?)),
         "error" => (true, format!("\n  ! {}\n", event["error"]["message"].as_str().unwrap_or("model error"))),
-        "hook" if event["blocked"] == true => (true, format!("  ! a {} hook blocked: {}\n", event["event"].as_str().unwrap_or(""), short(&event["message"]))),
+        "hook" if event["blocked"] == true => {
+            (true, format!("  ! a {} hook blocked: {}\n", event["event"].as_str().unwrap_or(""), short(&event["message"])))
+        }
         "compacted" => (true, "  (history compressed)\n".into()),
         "retry" => (
             true,
@@ -479,9 +504,13 @@ pub fn render(event: &Value, quiet: bool) -> Option<(bool, String)> {
             ),
         ),
         // The static line, for logs and pipes; a terminal animates it instead (`SleepLine`).
-        "sleeping" => {
-            (true, format!("\n  {}\n", paint(SLEEP_COLOR, &format!("☾ Sleeping · next wake-up in {}{}", until(&event["untilMs"]), sleeping_tail(event)))))
-        }
+        "sleeping" => (
+            true,
+            format!(
+                "\n  {}\n",
+                paint(SLEEP_COLOR, &format!("☾ Sleeping · next wake-up in {}{}", until(&event["untilMs"]), sleeping_tail(event)))
+            ),
+        ),
         "awake" => {
             let by = match event["by"].as_str() {
                 Some("wakeup") => "a wake-up is due",
@@ -493,7 +522,13 @@ pub fn render(event: &Value, quiet: bool) -> Option<(bool, String)> {
         "wakeupScheduled" => {
             let w = &event["wakeup"];
             let what = if w["kind"] == "watch" { "check" } else { "wake-up" };
-            (true, format!("  {}\n", paint(DIM, &format!("⏰ {what} {} in {}: {}", w["id"].as_str()?, until(&w["dueMs"]), short(&w["reason"])))))
+            (
+                true,
+                format!(
+                    "  {}\n",
+                    paint(DIM, &format!("⏰ {what} {} in {}: {}", w["id"].as_str()?, until(&w["dueMs"]), short(&w["reason"])))
+                ),
+            )
         }
         "wakeupFired" => {
             let note = match event["met"].as_bool() {
@@ -503,7 +538,9 @@ pub fn render(event: &Value, quiet: bool) -> Option<(bool, String)> {
             };
             (true, format!("  {}\n", paint(WAKE_COLOR, &format!("⏰ {} fired{note}: {}", event["id"].as_str()?, short(&event["reason"])))))
         }
-        "wakeupCancelled" if event["by"] == "model" => (true, format!("  {}\n", paint(DIM, &format!("⏰ {} cancelled", event["id"].as_str()?)))),
+        "wakeupCancelled" if event["by"] == "model" => {
+            (true, format!("  {}\n", paint(DIM, &format!("⏰ {} cancelled", event["id"].as_str()?))))
+        }
         _ => return None,
     })
 }
@@ -542,7 +579,11 @@ fn ask_terminal(req: &AskRequest) -> Option<Answers> {
     };
     // Every question has a recommendation: one key takes them all.
     if req.questions.iter().all(|q| !q.recommended.is_empty()) {
-        eprintln!("\nThe agent asks {} question{}. Its recommendation:", req.questions.len(), if req.questions.len() == 1 { "" } else { "s" });
+        eprintln!(
+            "\nThe agent asks {} question{}. Its recommendation:",
+            req.questions.len(),
+            if req.questions.len() == 1 { "" } else { "s" }
+        );
         for q in &req.questions {
             eprintln!("  {} → {}", q.text, paint("32", &q.recommended.join(", ")));
         }
@@ -566,7 +607,11 @@ fn ask_terminal(req: &AskRequest) -> Option<Answers> {
             a.selected.insert(q.id.clone(), q.recommended.clone());
             continue;
         }
-        let picks: Vec<String> = line.split([',', ' ']).filter_map(|s| s.trim().parse::<usize>().ok()).filter_map(|n| q.options.get(n.wrapping_sub(1)).cloned()).collect();
+        let picks: Vec<String> = line
+            .split([',', ' '])
+            .filter_map(|s| s.trim().parse::<usize>().ok())
+            .filter_map(|n| q.options.get(n.wrapping_sub(1)).cloned())
+            .collect();
         if picks.is_empty() && !line.trim().is_empty() {
             a.other.insert(q.id.clone(), line.trim().to_owned());
         }
@@ -580,7 +625,13 @@ fn ask_terminal(req: &AskRequest) -> Option<Answers> {
 fn export_args(arg: &str) -> Result<(Option<agent::export::Range>, Option<String>), String> {
     let (mut range, mut path) = (None, None);
     for word in arg.split_whitespace() {
-        let num = |s: &str| if s.is_empty() { Ok(None) } else { s.parse::<usize>().map(Some).map_err(|_| format!("'{word}' is not a turn range (use 3, 2-5, 2-, or -4)")) };
+        let num = |s: &str| {
+            if s.is_empty() {
+                Ok(None)
+            } else {
+                s.parse::<usize>().map(Some).map_err(|_| format!("'{word}' is not a turn range (use 3, 2-5, 2-, or -4)"))
+            }
+        };
         if word.eq_ignore_ascii_case("all") {
             range = Some(agent::export::Range::default());
         } else if word.chars().all(|c| c.is_ascii_digit() || c == '-' || c == '–') && word.chars().any(|c| c.is_ascii_digit()) {
@@ -603,7 +654,11 @@ fn pick_turns(turns: &[agent::export::Turn]) -> Result<agent::export::Range, Str
     let width = turns.iter().map(|t| t.prompt.chars().count()).max().unwrap_or(0).clamp(10, 60);
     eprintln!("Turns in this task:");
     for t in turns {
-        let p: String = if t.prompt.chars().count() > width { format!("{}…", t.prompt.chars().take(width - 1).collect::<String>()) } else { t.prompt.clone() };
+        let p: String = if t.prompt.chars().count() > width {
+            format!("{}…", t.prompt.chars().take(width - 1).collect::<String>())
+        } else {
+            t.prompt.clone()
+        };
         eprintln!("  {:>3}  {p:<width$}  {}", t.n, paint(DIM, &agent::export::date(t.created_ms)));
     }
     let last = turns.len();
@@ -646,7 +701,10 @@ fn workspace_trust(data: &std::path::Path, root: &std::path::Path, flag: bool, q
         }
         if !std::io::stdin().is_terminal() {
             if !quiet {
-                eprintln!("task-x: {} is not trusted, so its hooks, MCP servers, skills, and agents are off (use --trust).", root.display());
+                eprintln!(
+                    "task-x: {} is not trusted, so its hooks, MCP servers, skills, and agents are off (use --trust).",
+                    root.display()
+                );
             }
             return false;
         }
@@ -728,7 +786,9 @@ impl Session {
         let trusted = workspace_trust(&data, &root, o.trust, quiet);
         let mut hook_list = if trusted { agent::hooks::load_workspace(&root).unwrap_or_default() } else { Vec::new() };
         if let Some(h) = home() {
-            hook_list.extend(agent::hooks::load_workspace(&h).unwrap_or_default().into_iter().map(|h| agent::hooks::Hook { trusted: true, ..h }));
+            hook_list.extend(
+                agent::hooks::load_workspace(&h).unwrap_or_default().into_iter().map(|h| agent::hooks::Hook { trusted: true, ..h }),
+            );
         }
         let mcp = Arc::new(tokio::sync::RwLock::new(crate::mcp::Manager::default()));
         // The servers set up for Claude, VS Code, Copilot CLI, and Cursor, then .task-x/mcp.json over them.
@@ -736,7 +796,11 @@ impl Session {
         if !o.no_mcp_import {
             if let Some(h) = home() {
                 let sources: Vec<String> = crate::mcp_import::SOURCES.iter().map(|s| s.to_string()).collect();
-                imported = crate::mcp_import::import(&sources, &crate::mcp_import::Env::current(h, Some(root.clone()), trusted), &crate::mcp_import::read_file);
+                imported = crate::mcp_import::import(
+                    &sources,
+                    &crate::mcp_import::Env::current(h, Some(root.clone()), trusted),
+                    &crate::mcp_import::read_file,
+                );
             }
         }
         let mut servers = imported.servers.clone();
@@ -804,10 +868,14 @@ impl Session {
                         return ApprovalDecision::Allow;
                     }
                     let what = req.preview.clone().unwrap_or_else(|| req.input.to_string());
-                    tokio::task::spawn_blocking(move || confirm(&format!("\nAllow {} ({:?})?\n{what}\n", req.tool, req.permission), false)).await.unwrap_or(ApprovalDecision::Deny)
+                    tokio::task::spawn_blocking(move || confirm(&format!("\nAllow {} ({:?})?\n{what}\n", req.tool, req.permission), false))
+                        .await
+                        .unwrap_or(ApprovalDecision::Deny)
                 })
             }),
-            ask: Arc::new(|req: AskRequest, _| Box::pin(async move { tokio::task::spawn_blocking(move || ask_terminal(&req)).await.ok().flatten() })),
+            ask: Arc::new(|req: AskRequest, _| {
+                Box::pin(async move { tokio::task::spawn_blocking(move || ask_terminal(&req)).await.ok().flatten() })
+            }),
             mcp,
             hooks: Arc::new(RwLock::new(hook_list)),
             subagents: Arc::default(),
@@ -897,20 +965,17 @@ impl Session {
         };
         let own: Vec<_> = a.tools.iter().filter(|t| t.server.is_none()).collect();
         let notable: Vec<_> = own.iter().filter(|t| t.decision != Decision::Allow || t.why != Why::Mode).collect();
-        let mut out = format!("task-x tools: {} of {} run without asking.\n", own.iter().filter(|t| t.decision == Decision::Allow).count(), own.len());
+        let mut out = format!(
+            "task-x tools: {} of {} run without asking.\n",
+            own.iter().filter(|t| t.decision == Decision::Allow).count(),
+            own.len()
+        );
         out.extend(notable.iter().map(|t| line(t) + "\n"));
         if a.servers.is_empty() {
             out.push_str("No MCP server is running.\n");
         }
         for s in &a.servers {
-            out.push_str(&format!(
-                "\n{} ({}): {} allowed, {} ask, {} refused\n",
-                s.name,
-                s.pattern,
-                s.allowed,
-                s.asks,
-                s.denied
-            ));
+            out.push_str(&format!("\n{} ({}): {} allowed, {} ask, {} refused\n", s.name, s.pattern, s.allowed, s.asks, s.denied));
             out.extend(a.tools.iter().filter(|t| t.server.as_deref() == Some(s.name.as_str())).map(|t| line(t) + "\n"));
         }
         out + "\n/allow, /ask, or /deny <tool or server> changes it for this session (use --allow and --deny to start with them)."
@@ -934,9 +999,12 @@ impl Session {
             out.push_str(&format!("  {name}: {state}{from}\n"));
         }
         if out.is_empty() {
-            out.push_str("  No MCP server is set up. task-x reads Claude, VS Code, Copilot CLI, and Cursor settings, and .task-x/mcp.json.\n");
+            out.push_str(
+                "  No MCP server is set up. task-x reads Claude, VS Code, Copilot CLI, and Cursor settings, and .task-x/mcp.json.\n",
+            );
         }
-        let skipped: Vec<&String> = self.mcp_notes.iter().filter(|n| n.contains("skipped") || n.contains("could not") || n.contains("is named")).collect();
+        let skipped: Vec<&String> =
+            self.mcp_notes.iter().filter(|n| n.contains("skipped") || n.contains("could not") || n.contains("is named")).collect();
         if !skipped.is_empty() {
             out.push_str(&format!("Import notes:\n{}\n", skipped.iter().map(|n| format!("  {n}")).collect::<Vec<_>>().join("\n")));
         }
@@ -971,7 +1039,13 @@ impl Session {
     }
 
     fn root(&self) -> Result<PathBuf, String> {
-        self.host.workspace.read().expect("workspace lock").as_ref().map(|w| w.index.root().to_path_buf()).ok_or_else(|| "no workspace is open".into())
+        self.host
+            .workspace
+            .read()
+            .expect("workspace lock")
+            .as_ref()
+            .map(|w| w.index.root().to_path_buf())
+            .ok_or_else(|| "no workspace is open".into())
     }
 
     /// The session commands of `chat`; `None` when the line is a prompt for the agent.
@@ -1005,10 +1079,13 @@ impl Session {
                 res.map(|r| {
                     self.host.seen.lock().expect("seen lock").clear();
                     if let Some(w) = self.host.workspace.write().expect("workspace lock").as_mut() {
-                        w.refresh();
+                        let _ = w.rescan();
                     }
                     let n = r["files"].as_array().map_or(0, Vec::len);
-                    format!("Restored step {} ({n} files). The state before it is saved as the newest step, so /restore can undo this.", r["step"])
+                    format!(
+                        "Restored step {} ({n} files). The state before it is saved as the newest step, so /restore can undo this.",
+                        r["step"]
+                    )
                 })
             }
             "/export" => need(&self.task_id).and_then(|id| {
@@ -1024,7 +1101,11 @@ impl Session {
                 let root = self.root().ok();
                 let log = self.host.edits.lock().expect("edit log lock");
                 let (path, bytes, span) = agent::export::export_task(&r, &log, root.as_deref(), path.as_deref(), range)?;
-                let what = if span.is_partial() { format!("turns {}–{} of {}", span.from, span.to, span.total) } else { format!("all {} turns", span.total) };
+                let what = if span.is_partial() {
+                    format!("turns {}–{} of {}", span.from, span.to, span.total)
+                } else {
+                    format!("all {} turns", span.total)
+                };
                 Ok(format!("Exported {what} to {} ({} KB).", path.display(), bytes.div_ceil(1024)))
             }),
             "/approvals" => Ok(self.approvals().await),
@@ -1041,9 +1122,16 @@ impl Session {
                 self.task_id = None;
                 Ok("Started a new conversation.".into())
             }
-            "/cost" => need(&self.task_id).and_then(|id| store.load(&id).map(|r| agent::session::cost(&r)).ok_or("unknown task".into())).map(|v| serde_json::to_string_pretty(&v).unwrap_or_default()),
+            "/cost" => need(&self.task_id)
+                .and_then(|id| store.load(&id).map(|r| agent::session::cost(&r)).ok_or("unknown task".into()))
+                .map(|v| serde_json::to_string_pretty(&v).unwrap_or_default()),
             "/checkpoints" => need(&self.task_id).and_then(|id| store.load(&id).ok_or("unknown task".into())).map(|r| {
-                r.checkpoints.iter().enumerate().map(|(i, c)| format!("{i}: {}", c.prompt.lines().next().unwrap_or(""))).collect::<Vec<_>>().join("\n")
+                r.checkpoints
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| format!("{i}: {}", c.prompt.lines().next().unwrap_or("")))
+                    .collect::<Vec<_>>()
+                    .join("\n")
             }),
             "/compact" => need(&self.task_id).and_then(|id| {
                 let mut r = store.load(&id).ok_or("unknown task")?;
@@ -1138,7 +1226,12 @@ pub async fn main(args: &[String]) -> ExitCode {
                 }
                 // A task that did not complete always says why, even with --quiet or --json.
                 if !o.json && (!o.quiet || rec.status != Status::Completed) {
-                    eprintln!("\n\ntask {}: {:?}{}", rec.id, rec.status, rec.error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default());
+                    eprintln!(
+                        "\n\ntask {}: {:?}{}",
+                        rec.id,
+                        rec.status,
+                        rec.error.as_deref().map(|e| format!(" ({e})")).unwrap_or_default()
+                    );
                 }
                 status_code(rec.status)
             }
@@ -1158,7 +1251,11 @@ pub async fn main(args: &[String]) -> ExitCode {
             }
         });
     }
-    eprintln!("task-x chat ({} {}). Type /exit to leave.", serde_json::to_value(session.provider.kind).unwrap_or_default().as_str().unwrap_or(""), session.provider.model);
+    eprintln!(
+        "task-x chat ({} {}). Type /exit to leave.",
+        serde_json::to_value(session.provider.kind).unwrap_or_default().as_str().unwrap_or(""),
+        session.provider.model
+    );
     if let Some(rec) = session.interrupted() {
         eprintln!("{}", continue_offer(&rec));
     }
@@ -1192,7 +1289,9 @@ pub async fn main(args: &[String]) -> ExitCode {
             continue;
         }
         match session.run(line).await {
-            Ok(rec) if rec.status != Status::Completed => eprintln!("\n(task {}: {:?}{})", rec.id, rec.status, rec.error.map(|e| format!(": {e}")).unwrap_or_default()),
+            Ok(rec) if rec.status != Status::Completed => {
+                eprintln!("\n(task {}: {:?}{})", rec.id, rec.status, rec.error.map(|e| format!(": {e}")).unwrap_or_default())
+            }
             Ok(_) => println!(),
             Err(e) => eprintln!("task-x: {e}"),
         }
@@ -1214,7 +1313,8 @@ mod tests {
         assert_eq!(keys("<kbd>Cmd</kbd>", true), "\x1b[7m Cmd \x1b[0m");
         assert_eq!(keys("a < b and <b>x</b>", false), "a < b and <b>x</b>", "other text and tags are left alone");
         let mut k = InlineKeys::default();
-        let out: String = ["Press <k", "bd>Cm", "d</kb", "d>+<", "kbd>P</kbd> now"].iter().map(|p| k.push(p)).collect::<String>() + &k.flush();
+        let out: String =
+            ["Press <k", "bd>Cm", "d</kb", "d>+<", "kbd>P</kbd> now"].iter().map(|p| k.push(p)).collect::<String>() + &k.flush();
         assert_eq!(out.replace("\x1b[7m ", "[").replace(" \x1b[0m", "]"), "Press [Cmd]+[P] now");
         let mut k = InlineKeys::default();
         assert_eq!(k.push("x < y"), "x < y", "a lone < with text after it is not held");
@@ -1264,7 +1364,9 @@ mod tests {
 
     #[test]
     fn picks_the_provider_from_options_and_environment() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).to_owned());
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).to_owned())
+        };
         let o = parse_args(&args("chat")).unwrap();
         let a = provider(&o, &env(&[("ANTHROPIC_API_KEY", "k")])).unwrap();
         assert_eq!((a.kind, a.model.as_str()), (ProviderKind::Anthropic, "claude-sonnet-5-5"));
@@ -1276,7 +1378,8 @@ mod tests {
         assert!(provider(&parse_args(&args("chat --provider ollama --context-window 100")).unwrap(), &env(&[])).is_err());
         let missing = parse_args(&args("chat --provider openai")).unwrap();
         assert!(provider(&missing, &env(&[])).unwrap_err().contains("OPENAI_API_KEY"));
-        let custom = parse_args(&args("chat --provider openaiCompatible --model m --base-url http://127.0.0.1:9/v1 --api-key-env MY_KEY")).unwrap();
+        let custom =
+            parse_args(&args("chat --provider openaiCompatible --model m --base-url http://127.0.0.1:9/v1 --api-key-env MY_KEY")).unwrap();
         let c = provider(&custom, &env(&[("MY_KEY", "secret")])).unwrap();
         assert_eq!((c.api_key.as_deref(), c.model.as_str()), (Some("secret"), "m"));
         assert!(provider(&parse_args(&args("chat --provider nope")).unwrap(), &env(&[])).is_err());
@@ -1304,10 +1407,19 @@ mod tests {
         assert_eq!(sleep_frame(1, Some(1_801_000), 3_000, &tail), "🌒 Sleeping · next wake-up in 29m 58s: check the deploy (1 pending)");
         assert!(sleep_frame(9, Some(10), 20, "").starts_with("🌒 Sleeping · waking up"), "the phases repeat; a due wake-up says so");
         assert_eq!([7_000, 65_000, 3_903_000].map(countdown), ["7s", "1m 05s", "1h 05m 03s"]);
-        let scheduled = json!({ "type": "wakeupScheduled", "wakeup": { "id": "w2", "kind": "watch", "reason": "server up", "dueMs": due } });
+        let scheduled =
+            json!({ "type": "wakeupScheduled", "wakeup": { "id": "w2", "kind": "watch", "reason": "server up", "dueMs": due } });
         assert!(render(&scheduled, false).unwrap().1.contains("⏰ check w2 in 30m: server up"));
-        assert!(render(&json!({ "type": "wakeupFired", "id": "w2", "reason": "server up", "met": true }), false).unwrap().1.contains("w2 fired (passed)"));
+        assert!(
+            render(&json!({ "type": "wakeupFired", "id": "w2", "reason": "server up", "met": true }), false)
+                .unwrap()
+                .1
+                .contains("w2 fired (passed)")
+        );
         assert!(render(&json!({ "type": "awake", "by": "message" }), false).unwrap().1.contains("⏰ Awake: a message arrived"));
-        assert!(render(&json!({ "type": "wakeupCancelled", "id": "w1", "by": "taskEnded" }), false).is_none(), "the task's end is not news");
+        assert!(
+            render(&json!({ "type": "wakeupCancelled", "id": "w1", "by": "taskEnded" }), false).is_none(),
+            "the task's end is not news"
+        );
     }
 }

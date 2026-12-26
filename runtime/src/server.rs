@@ -429,6 +429,8 @@ pub struct Server {
     watch_gen: Arc<AtomicU64>,
     /// Tasks that were running when the runtime began to shut down.
     interrupted: Arc<Mutex<Vec<String>>>,
+    /// Last policy from `agent/run`, `tools/approvals`, or `tools/setApproval`. `tools/call` uses it.
+    policy: Arc<RwLock<agent::policy::PolicyConfig>>,
 }
 
 /// How often the watcher looks for changed files, and how long it waits for a burst of writes to settle.
@@ -477,7 +479,12 @@ impl Server {
             plugins: Arc::default(),
             watch_gen: Arc::default(),
             interrupted: Arc::default(),
+            policy: Arc::default(),
         })
+    }
+
+    fn remember_policy(&self, policy: agent::policy::PolicyConfig) {
+        *self.policy.write().unwrap_or_else(std::sync::PoisonError::into_inner) = policy;
     }
 
     /// Indexes file changes made outside the client (another editor, git, a build) until the next
@@ -495,9 +502,11 @@ impl Server {
                 // Rescan until a scan finds nothing new, so one save of many files is one update.
                 for _ in 0..5 {
                     let ws = this.workspace.clone();
-                    let found = tokio::task::spawn_blocking(move || ws.write().expect("workspace lock").as_mut().map(Workspace::rescan).unwrap_or_default())
-                        .await
-                        .unwrap_or_default();
+                    let found = tokio::task::spawn_blocking(move || {
+                        ws.write().expect("workspace lock").as_mut().map(Workspace::rescan).unwrap_or_default()
+                    })
+                    .await
+                    .unwrap_or_default();
                     if found.is_empty() {
                         break;
                     }
@@ -511,7 +520,9 @@ impl Server {
                 changed.dedup();
                 let stats = this.workspace.read().expect("workspace lock").as_ref().map(|w| json!(w.index.stats()));
                 let shown: Vec<&String> = changed.iter().take(50).collect();
-                this.progress(json!({ "phase": "updated", "stats": stats, "changed": shown, "changedCount": changed.len(), "by": "watcher" }));
+                this.progress(
+                    json!({ "phase": "updated", "stats": stats, "changed": shown, "changedCount": changed.len(), "by": "watcher" }),
+                );
             }
         });
     }
@@ -588,6 +599,7 @@ impl Server {
                 &id,
                 params::<ApprovalParams>(msg.params).and_then(|p| {
                     let (tool, choice) = p.tool.zip(p.choice).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, "give tool and choice (allow, ask, or deny)"))?;
+                    self.remember_policy(p.policy.clone());
                     let res = agent::approvals::set(&p.policy, &tool, choice).map(|e| json!(e)).map_err(|e| RpcError::new(rpc::INVALID_PARAMS, e))?;
                     if !matches!(choice, agent::approvals::Choice::Allow) {
                         let mut grants = self.grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -785,7 +797,9 @@ impl Server {
         }
         // OAuth tokens of MCP servers go to the client to keep (SecretStorage); the runtime never stores them.
         let sink = self.clone();
-        mcp::set_token_sink(Arc::new(move |server, tokens| sink.send(rpc::notification("mcp/tokens", json!({ "server": server, "tokens": tokens })))));
+        mcp::set_token_sink(Arc::new(move |server, tokens| {
+            sink.send(rpc::notification("mcp/tokens", json!({ "server": server, "tokens": tokens })))
+        }));
         // The agent's commands and their live output, for the client's terminal list.
         let sink = self.clone();
         crate::procs::set_sink(Arc::new(move |method, params| sink.send(rpc::notification(method, params))));
@@ -837,86 +851,95 @@ impl Server {
             // request that will not end, and the request id is freed.
             let handler = {
                 let (this, id, token, method) = (this.clone(), id.clone(), token.clone(), method.clone());
-                async move { match method.as_str() {
-                "provider/test" => this.provider_test(p, &token).await,
-                "provider/listModels" => this.list_models(p, &token).await,
-                "provider/models" => this.model_infos(p, &token).await,
-                "provider/contextWindow" => this.context_window(p, &token).await,
-                "workspace/open" => this.open_workspace(p).await,
-                "workspace/refresh" => this.refresh_workspace().await,
-                "tools/call" => this.call_tool(p, &token).await,
-                "agent/run" => this.run_agent(p, &token).await,
-                "agent/bestOf" => this.best_of(p, &token).await,
-                "agent/rewind" => this.rewind(p, &token).await,
-                "agent/compact" => this.compact_task(p, &token).await,
-                m if m.starts_with("timeline/") => this.timeline(m, p).await,
-                "agent/export" => this.export(p).await,
-                "agent/turns" => this.turns(p),
-                m if m.starts_with("plugins/") => this.plugin_op(m, p, &token).await,
-                "worktrees/apply" | "worktrees/discard" => this.worktree(method == "worktrees/apply", p).await,
-                "edits/undo" => this.undo(p).await,
-                "edits/keep" | "edits/revert" => this.settle(method == "edits/keep", p).await,
-                "mcp/configure" => this.configure_mcp(p).await,
-                "mcp/start" => this.start_mcp(p).await,
-                "chrome/status" => Ok(crate::chrome::status().await),
-                "ports/list" | "ports/stop" => this.ports(&method, p).await,
-                "claude/run" => this.run_claude(p, &token).await,
-                "agy/run" => this.run_agy(p, &token).await,
-                "codex/run" => this.run_codex(p, &token).await,
-                "grok/run" => this.run_grok(p, &token).await,
-                "agy/usage" => {
-                    let root = this.root();
-                    match params::<crate::agy_cli::QueryParams>(p) {
-                        Ok(q) => crate::agy_cli::usage(q, root).await.map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e)),
-                        Err(e) => Err(e),
+                async move {
+                    match method.as_str() {
+                        "provider/test" => this.provider_test(p, &token).await,
+                        "provider/listModels" => this.list_models(p, &token).await,
+                        "provider/models" => this.model_infos(p, &token).await,
+                        "provider/contextWindow" => this.context_window(p, &token).await,
+                        "workspace/open" => this.open_workspace(p).await,
+                        "workspace/refresh" => this.refresh_workspace().await,
+                        "tools/call" => this.call_tool(p, &token).await,
+                        "agent/run" => this.run_agent(p, &token).await,
+                        "agent/bestOf" => this.best_of(p, &token).await,
+                        "agent/rewind" => this.rewind(p, &token).await,
+                        "agent/compact" => this.compact_task(p, &token).await,
+                        m if m.starts_with("timeline/") => this.timeline(m, p).await,
+                        "agent/export" => this.export(p).await,
+                        "agent/turns" => this.turns(p),
+                        m if m.starts_with("plugins/") => this.plugin_op(m, p, &token).await,
+                        "worktrees/apply" | "worktrees/discard" => this.worktree(method == "worktrees/apply", p).await,
+                        "edits/undo" => this.undo(p).await,
+                        "edits/keep" | "edits/revert" => this.settle(method == "edits/keep", p).await,
+                        "mcp/configure" => this.configure_mcp(p).await,
+                        "mcp/start" => this.start_mcp(p).await,
+                        "chrome/status" => Ok(crate::chrome::status().await),
+                        "ports/list" | "ports/stop" => this.ports(&method, p).await,
+                        "claude/run" => this.run_claude(p, &token).await,
+                        "agy/run" => this.run_agy(p, &token).await,
+                        "codex/run" => this.run_codex(p, &token).await,
+                        "grok/run" => this.run_grok(p, &token).await,
+                        "agy/usage" => {
+                            let root = this.root();
+                            match params::<crate::agy_cli::QueryParams>(p) {
+                                Ok(q) => crate::agy_cli::usage(q, root).await.map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e)),
+                                Err(e) => Err(e),
+                            }
+                        }
+                        "agy/models" => match params::<crate::agy_cli::QueryParams>(p) {
+                            Ok(q) => crate::agy_cli::models(q).await.map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e)),
+                            Err(e) => Err(e),
+                        },
+                        "mcp/status" => Ok(this.mcp.read().await.status()),
+                        "tools/approvals" => this.approvals(p).await,
+                        "mcp/authorize" => this.mcp_authorize(p, &token).await,
+                        "mcp/catalog" => Ok(this.mcp.read().await.catalog()),
+                        "docs/add" => this.docs_add(p, &token).await,
+                        "docs/list" => {
+                            Ok(this.data_dir.read().expect("data dir lock").as_deref().map_or_else(|| json!([]), crate::docs::list))
+                        }
+                        "docs/remove" => params::<DocsNameParams>(p).and_then(|p| {
+                            let d = this
+                                .data_dir
+                                .read()
+                                .expect("data dir lock")
+                                .clone()
+                                .ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, "no data folder"))?;
+                            Ok(json!({ "removed": crate::docs::remove(&d, &p.name) }))
+                        }),
+                        "mcp/getPrompt" => this.mcp_prompt(p, &token).await,
+                        "mcp/readResource" => this.mcp_resource(p, &token).await,
+                        "context/retrieve" => this.retrieve(p).await,
+                        "prompt/refine" => this.refine(p, &token).await,
+                        "provider/complete" => this.complete(p, &token).await,
+                        "context/inspect" => this.with_workspace(|w| Ok(json!(w.summary()))).await,
+                        "graph/project" => match params::<crate::context::graph::ViewOptions>(p) {
+                            Ok(o) => {
+                                this.with_workspace(move |w| {
+                                    let mut v = w.graph().view(&o);
+                                    let st = w.index.stats();
+                                    v["skippedDirs"] = json!(st.skipped_dirs);
+                                    v["skippedDirCount"] = json!(st.skipped_dir_count);
+                                    Ok(v)
+                                })
+                                .await
+                            }
+                            Err(e) => Err(e),
+                        },
+                        "graph/file" => match params::<PathParams>(p) {
+                            Ok(p) => {
+                                this.with_workspace(move |w| {
+                                    w.graph()
+                                        .neighbors(&p.path)
+                                        .ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, format!("{} is not in the index", p.path)))
+                                })
+                                .await
+                            }
+                            Err(e) => Err(e),
+                        },
+                        _ => this.chat(&id, p, &token).await,
                     }
                 }
-                "agy/models" => match params::<crate::agy_cli::QueryParams>(p) {
-                    Ok(q) => crate::agy_cli::models(q).await.map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e)),
-                    Err(e) => Err(e),
-                },
-                "mcp/status" => Ok(this.mcp.read().await.status()),
-                "tools/approvals" => this.approvals(p).await,
-                "mcp/authorize" => this.mcp_authorize(p, &token).await,
-                "mcp/catalog" => Ok(this.mcp.read().await.catalog()),
-                "docs/add" => this.docs_add(p, &token).await,
-                "docs/list" => Ok(this.data_dir.read().expect("data dir lock").as_deref().map_or_else(|| json!([]), crate::docs::list)),
-                "docs/remove" => params::<DocsNameParams>(p).and_then(|p| {
-                    let d = this.data_dir.read().expect("data dir lock").clone().ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, "no data folder"))?;
-                    Ok(json!({ "removed": crate::docs::remove(&d, &p.name) }))
-                }),
-                "mcp/getPrompt" => this.mcp_prompt(p, &token).await,
-                "mcp/readResource" => this.mcp_resource(p, &token).await,
-                "context/retrieve" => this.retrieve(p).await,
-                "prompt/refine" => this.refine(p, &token).await,
-                "provider/complete" => this.complete(p, &token).await,
-                "context/inspect" => this.with_workspace(|w| Ok(json!(w.summary()))).await,
-                "graph/project" => match params::<crate::context::graph::ViewOptions>(p) {
-                    Ok(o) => {
-                        this.with_workspace(move |w| {
-                            let mut v = w.graph().view(&o);
-                            let st = w.index.stats();
-                            v["skippedDirs"] = json!(st.skipped_dirs);
-                            v["skippedDirCount"] = json!(st.skipped_dir_count);
-                            Ok(v)
-                        })
-                        .await
-                    }
-                    Err(e) => Err(e),
-                },
-                "graph/file" => match params::<PathParams>(p) {
-                    Ok(p) => {
-                        this.with_workspace(move |w| {
-                            w.graph()
-                                .neighbors(&p.path)
-                                .ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, format!("{} is not in the index", p.path)))
-                        })
-                        .await
-                    }
-                    Err(e) => Err(e),
-                },
-                _ => this.chat(&id, p, &token).await,
-            } }
             };
             let res = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(handler))
                 .await
@@ -1043,6 +1066,10 @@ impl Server {
     async fn call_tool(&self, p: Value, cancel: &CancellationToken) -> Result<Value, RpcError> {
         let p: ToolCallParams = params(p)?;
         let def = tools::find(&p.name).ok_or_else(|| RpcError::new(rpc::METHOD_NOT_FOUND, format!("unknown tool: {}", p.name)))?;
+        let cfg = self.policy.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if agent::policy::Policy::new(cfg).decide(def.name, def.permission) == agent::policy::Decision::Deny {
+            return Err(RpcError::new(rpc::TOOL_ERROR, format!("{} is refused by the current policy", def.name)));
+        }
         let ctx = self.tool_ctx(cancel.child_token())?;
         let input = if p.input.is_null() { json!({}) } else { p.input };
         tools::call(def, ctx, input).await.map_err(|e| {
@@ -1124,6 +1151,7 @@ impl Server {
 
     async fn run_agent(&self, p: Value, cancel: &CancellationToken) -> Result<Value, RpcError> {
         let mut p: RunParams = params(p)?;
+        self.remember_policy(p.policy.clone());
         // Assign a task id up front if omitted so follow-ups arriving after `started` serialize
         // behind this run rather than racing on the same record.
         let id = p.task_id.as_deref().filter(|i| agent::store::valid_id(i)).map(str::to_owned).unwrap_or_else(agent::store::new_id);
@@ -1135,7 +1163,11 @@ impl Server {
 
     /// Waits for this task's turn: two runs on one id would lose each other's history and changes.
     /// The entry is dropped as soon as nobody holds or waits for it.
-    async fn task_slot(&self, task_id: Option<&str>, cancel: &CancellationToken) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, RpcError> {
+    async fn task_slot(
+        &self,
+        task_id: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, RpcError> {
         let Some(key) = task_id else { return Ok(None) };
         let lock = {
             let mut slots = self.task_slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1184,7 +1216,8 @@ impl Server {
     /// Loads the task named by `{ taskId }` and hands it to `f`.
     fn with_record(&self, p: Value, f: impl FnOnce(agent::store::TaskRecord) -> Result<Value, RpcError>) -> Result<Value, RpcError> {
         let p: TaskIdParams = params(p)?;
-        let r = self.store.read().expect("store lock").load(&p.task_id).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, "unknown task"))?;
+        let r =
+            self.store.read().expect("store lock").load(&p.task_id).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, "unknown task"))?;
         f(r)
     }
 
@@ -1216,7 +1249,9 @@ impl Server {
             }
         }
         store.save(&r).map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e.to_string()))?;
-        Ok(json!({ "taskId": r.id, "checkpoint": at, "messages": r.messages.len(), "undone": undone, "conflicts": conflicts, "text": r.final_text }))
+        Ok(
+            json!({ "taskId": r.id, "checkpoint": at, "messages": r.messages.len(), "undone": undone, "conflicts": conflicts, "text": r.final_text }),
+        )
     }
 
     /// `timeline/tasks`, `timeline/list`, `timeline/diff`, and `timeline/restore` on the workspace's
@@ -1281,6 +1316,7 @@ impl Server {
     /// what that policy and this session's approvals decide → `{ tools, servers }`.
     async fn approvals(&self, p: Value) -> Result<Value, RpcError> {
         let p: ApprovalParams = params(p)?;
+        self.remember_policy(p.policy.clone());
         if self.mcp.read().await.needs_start() {
             self.mcp.write().await.ensure_started().await;
         }
@@ -1308,7 +1344,8 @@ impl Server {
         }
         let id = p.id.ok_or_else(|| bad("id is required"))?;
         let d = data.ok_or_else(|| bad("no data folder"))?;
-        let removed = agent::recall::forget(&agent::recall::file(&d, &root), &id).map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e.to_string()))?;
+        let removed =
+            agent::recall::forget(&agent::recall::file(&d, &root), &id).map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e.to_string()))?;
         Ok(json!({ "removed": removed }))
     }
 
@@ -1349,7 +1386,9 @@ impl Server {
                 "plugins/marketplaceUpdate" => m::update(&home, &need(p.name, "name")?, &cancel).map(|v| json!(v)),
                 "plugins/marketplaceRemove" => m::remove(&home, &need(p.name, "name")?).map(|_| json!({ "removed": true })),
                 "plugins/install" => m::install(&home, root.as_deref(), &need(p.spec, "spec")?, &scope, p.force, &cancel),
-                "plugins/uninstall" => m::uninstall(&home, root.as_deref(), &need(p.name, "name")?, &scope).map(|_| json!({ "removed": true })),
+                "plugins/uninstall" => {
+                    m::uninstall(&home, root.as_deref(), &need(p.name, "name")?, &scope).map(|_| json!({ "removed": true }))
+                }
                 "plugins/update" => m::update_plugin(&home, root.as_deref(), &need(p.name, "name")?, &scope, &cancel),
                 other => Err(format!("unknown method: {other}")),
             }
@@ -1467,9 +1506,15 @@ impl Server {
 
     /// The servers other tools set up (`import`), then the workspace's `.task-x/mcp.json`, then the
     /// client's own `servers`: a later one wins for a name. `disabled` names are not started.
-    fn mcp_servers(&self, p: &McpParams) -> Result<(std::collections::BTreeMap<String, mcp::ServerConfig>, Option<crate::mcp_import::Imported>), RpcError> {
+    fn mcp_servers(
+        &self,
+        p: &McpParams,
+    ) -> Result<(std::collections::BTreeMap<String, mcp::ServerConfig>, Option<crate::mcp_import::Imported>), RpcError> {
         if let Some(bad) = p.import.iter().flatten().find(|s| !crate::mcp_import::SOURCES.contains(&s.as_str())) {
-            return Err(RpcError::new(rpc::INVALID_PARAMS, format!("unknown import source '{bad}' (use {})", crate::mcp_import::SOURCES.join(", "))));
+            return Err(RpcError::new(
+                rpc::INVALID_PARAMS,
+                format!("unknown import source '{bad}' (use {})", crate::mcp_import::SOURCES.join(", ")),
+            ));
         }
         let root = self.root();
         let fill = p.import.is_none();
@@ -1488,11 +1533,19 @@ impl Server {
         if let (true, Some(i)) = (fill, imported.as_mut()) {
             // Only what the client lacks: a name it does not have, and not the same command or URL
             // under another name.
-            let same = |a: &mcp::ServerConfig, b: &mcp::ServerConfig| match (crate::mcp_import::server_fingerprint(a), crate::mcp_import::server_fingerprint(b)) {
+            let same = |a: &mcp::ServerConfig, b: &mcp::ServerConfig| match (
+                crate::mcp_import::server_fingerprint(a),
+                crate::mcp_import::server_fingerprint(b),
+            ) {
                 (Some(fa), Some(fb)) => fa == fb,
                 _ => (a.command.trim(), &a.args, &a.url) == (b.command.trim(), &b.args, &b.url),
             };
-            let added: Vec<String> = i.servers.keys().filter(|n| !servers.contains_key(*n) && !servers.values().any(|s| same(s, &i.servers[*n]))).cloned().collect();
+            let added: Vec<String> = i
+                .servers
+                .keys()
+                .filter(|n| !servers.contains_key(*n) && !servers.values().any(|s| same(s, &i.servers[*n])))
+                .cloned()
+                .collect();
             for n in &added {
                 servers.insert(n.clone(), i.servers[n].clone());
             }
@@ -1582,7 +1635,11 @@ impl Server {
         let list: Vec<Value> = servers
             .iter()
             .map(|(name, s)| {
-                let origin = if p.servers.contains_key(name) { "task-x settings".to_owned() } else { origins.get(name).cloned().unwrap_or_else(|| "task-x (.task-x/mcp.json)".into()) };
+                let origin = if p.servers.contains_key(name) {
+                    "task-x settings".to_owned()
+                } else {
+                    origins.get(name).cloned().unwrap_or_else(|| "task-x (.task-x/mcp.json)".into())
+                };
                 json!({
                     "name": name,
                     "origin": origin,
@@ -1600,13 +1657,27 @@ impl Server {
     /// `docs/add`: crawls and indexes a docs site, with `docs/progress` notifications as pages come in.
     async fn docs_add(&self, p: Value, cancel: &CancellationToken) -> Result<Value, RpcError> {
         let p: DocsAddParams = params(p)?;
-        let data = self.data_dir.read().expect("data dir lock").clone().ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, "no data folder: the client sends dataDir in initialize"))?;
+        let data = self
+            .data_dir
+            .read()
+            .expect("data dir lock")
+            .clone()
+            .ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, "no data folder: the client sends dataDir in initialize"))?;
         let out = self.out.clone();
         let name = p.name.clone();
         let embed = p.embeddings.filter(|e| e.resolve().is_ok());
-        crate::docs::add(&self.providers, embed.as_ref(), &data, &p.name, &p.url, p.max_pages.unwrap_or(crate::docs::DEFAULT_PAGES), cancel, |done, total| {
-            let _ = out.send(rpc::notification("docs/progress", json!({ "name": name, "pages": done, "total": total })));
-        })
+        crate::docs::add(
+            &self.providers,
+            embed.as_ref(),
+            &data,
+            &p.name,
+            &p.url,
+            p.max_pages.unwrap_or(crate::docs::DEFAULT_PAGES),
+            cancel,
+            |done, total| {
+                let _ = out.send(rpc::notification("docs/progress", json!({ "name": name, "pages": done, "total": total })));
+            },
+        )
         .await
         .map_err(|e| RpcError::new(rpc::TOOL_ERROR, e))
     }
@@ -1619,7 +1690,12 @@ impl Server {
         } else {
             self.mcp.read().await.touch();
         }
-        let c = self.mcp.read().await.client(&p.server).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, format!("MCP server '{}' is not running", p.server)))?;
+        let c = self
+            .mcp
+            .read()
+            .await
+            .client(&p.server)
+            .ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, format!("MCP server '{}' is not running", p.server)))?;
         let text = c.get_prompt(&p.name, &p.arguments, cancel).await.map_err(|e| RpcError::new(rpc::TOOL_ERROR, e))?;
         Ok(json!({ "text": text }))
     }
@@ -1632,7 +1708,12 @@ impl Server {
         } else {
             self.mcp.read().await.touch();
         }
-        let c = self.mcp.read().await.client(&p.server).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, format!("MCP server '{}' is not running", p.server)))?;
+        let c = self
+            .mcp
+            .read()
+            .await
+            .client(&p.server)
+            .ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, format!("MCP server '{}' is not running", p.server)))?;
         let text = c.read_resource(&p.uri, cancel).await.map_err(|e| RpcError::new(rpc::TOOL_ERROR, e))?;
         Ok(json!({ "text": text }))
     }
@@ -1674,7 +1755,11 @@ impl Server {
         let ctx = self.tool_ctx(CancellationToken::new())?;
         tokio::task::spawn_blocking(move || {
             let task = p.task_id.as_deref();
-            if keep { Ok(json!({ "kept": tools::keep(&ctx, p.paths.as_deref(), task) })) } else { tools::revert(&ctx, p.paths.as_deref(), task) }
+            if keep {
+                Ok(json!({ "kept": tools::keep(&ctx, p.paths.as_deref(), task) }))
+            } else {
+                tools::revert(&ctx, p.paths.as_deref(), task)
+            }
         })
         .await
         .map_err(|e| RpcError::new(rpc::INTERNAL_ERROR, e.to_string()))?
@@ -1820,7 +1905,9 @@ impl Server {
         if refined.is_empty() {
             return Err(RpcError::new(rpc::INTERNAL_ERROR, "the model returned no text"));
         }
-        Ok(json!({ "text": refined, "kind": kind, "model": model, "routed": false, "usage": { "inputTokens": null, "outputTokens": null } }))
+        Ok(
+            json!({ "text": refined, "kind": kind, "model": model, "routed": false, "usage": { "inputTokens": null, "outputTokens": null } }),
+        )
     }
 
     pub fn cancel_all(&self) {

@@ -9,6 +9,7 @@ import type { ClaudeUsage } from './claudeUsage.js';
 import { CODEX_KIND, CODEX_LABEL, CODEX_MODEL_INFO, CODEX_SESSIONS_KEY, codexModel, codexPermissions, findCodex } from './codexCli.js';
 import type { CodexUsage } from './codexUsage.js';
 import { SECTION, effort, useTaskXTools, windowChoice } from './config.js';
+import { policy } from './runParams.js';
 import { GROK_FALLBACK_MODELS, GROK_KIND, GROK_LABEL, GROK_SESSIONS_KEY, type GrokCli, findGrok, grokModel, grokPermissions } from './grokCli.js';
 import { agyDisabledMcp, claudeDisabledMcp, claudeMcpServers } from './mcpSources.js';
 import { CLAUDE_MODEL_INFO } from './models.js';
@@ -183,6 +184,8 @@ export class CliEngineRegistry implements vscode.Disposable {
           effort: effort(),
           ...(chromeOn ? { chrome: true } : {}),
           ...claudePermissions(mode),
+          denyTools: policy().deny,
+          allowTools: policy().allow,
         };
       },
     };
@@ -272,6 +275,8 @@ export class CliEngineRegistry implements vscode.Disposable {
           ...(chromeOn ? { chrome: true } : {}),
           images,
           ...perms,
+          denyTools: policy().deny,
+          allowTools: policy().allow,
         };
       },
     };
@@ -333,6 +338,8 @@ export class CliEngineRegistry implements vscode.Disposable {
         effort: effort(),
         images,
         ...codexPermissions(mode),
+        denyTools: policy().deny,
+        allowTools: policy().allow,
       }),
     };
 
@@ -400,6 +407,8 @@ export class CliEngineRegistry implements vscode.Disposable {
         effort: effort(),
         images,
         ...grokPermissions(mode),
+        denyTools: policy().deny,
+        allowTools: policy().allow,
       }),
     };
 

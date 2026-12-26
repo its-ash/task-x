@@ -132,7 +132,8 @@ fn remote(cfg: &ServerConfig) -> Result<(url::Url, HeaderMap), String> {
     }
     // A header the user set wins over a sign-in token.
     if let Some(t) = cfg.oauth.as_ref().filter(|_| !h.contains_key(reqwest::header::AUTHORIZATION)) {
-        let mut val = HeaderValue::from_str(&format!("Bearer {}", t.access_token)).map_err(|_| "the OAuth token is not a valid header value".to_owned())?;
+        let mut val = HeaderValue::from_str(&format!("Bearer {}", t.access_token))
+            .map_err(|_| "the OAuth token is not a valid header value".to_owned())?;
         val.set_sensitive(true);
         h.insert(reqwest::header::AUTHORIZATION, val);
     }
@@ -589,7 +590,13 @@ impl Client {
         Ok(Transport::Stdio { stdin, _child: StdioGuard { child, pid } })
     }
 
-    async fn open_sse(name: &str, url: url::Url, headers: HeaderMap, pending: &Pending, alive: &Arc<AtomicBool>) -> Result<Transport, String> {
+    async fn open_sse(
+        name: &str,
+        url: url::Url,
+        headers: HeaderMap,
+        pending: &Pending,
+        alive: &Arc<AtomicBool>,
+    ) -> Result<Transport, String> {
         let server = name.to_owned();
         let http = http_client()?;
         let resp = http
@@ -600,7 +607,11 @@ impl Client {
             .await
             .map_err(|e| format!("could not reach {url}: {e}"))?;
         if matches!(resp.status().as_u16(), 401 | 403) {
-            return Err(auth_error(&url, resp.status(), resp.headers().get(reqwest::header::WWW_AUTHENTICATE).and_then(|v| v.to_str().ok())));
+            return Err(auth_error(
+                &url,
+                resp.status(),
+                resp.headers().get(reqwest::header::WWW_AUTHENTICATE).and_then(|v| v.to_str().ok()),
+            ));
         }
         if !resp.status().is_success() {
             return Err(format!("{url} answered HTTP {}", resp.status()));
@@ -782,7 +793,12 @@ impl Client {
     }
 
     /// A prompt template filled with `arguments`, as one text (the messages joined by role).
-    pub async fn get_prompt(&self, name: &str, arguments: &serde_json::Map<String, Value>, cancel: &CancellationToken) -> Result<String, String> {
+    pub async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: &serde_json::Map<String, Value>,
+        cancel: &CancellationToken,
+    ) -> Result<String, String> {
         let r = self.request("prompts/get", json!({ "name": name, "arguments": arguments }), self.timeout, cancel).await?;
         let text: Vec<String> = r["messages"]
             .as_array()
@@ -808,7 +824,11 @@ impl Client {
             .as_array()
             .into_iter()
             .flatten()
-            .map(|c| c["text"].as_str().map_or_else(|| format!("[{} content omitted]", c["mimeType"].as_str().unwrap_or("binary")), str::to_owned))
+            .map(|c| {
+                c["text"]
+                    .as_str()
+                    .map_or_else(|| format!("[{} content omitted]", c["mimeType"].as_str().unwrap_or("binary")), str::to_owned)
+            })
             .collect();
         Ok(text.join("\n").chars().take(MAX_ITEM_CHARS).collect())
     }
@@ -927,16 +947,13 @@ impl Manager {
         self.configs = configs.clone();
         self.root = root.clone();
         if !lazy {
-            let starts = configs
-                .iter()
-                .filter(|(name, c)| !c.disabled && !self.clients.contains_key(*name))
-                .map(|(name, cfg)| {
-                    let (name, cfg, root) = (name.clone(), cfg.clone(), root.clone());
-                    async move {
-                        let (r, fresh) = start_one(&name, &cfg, root.as_deref()).await;
-                        (name, r, fresh)
-                    }
-                });
+            let starts = configs.iter().filter(|(name, c)| !c.disabled && !self.clients.contains_key(*name)).map(|(name, cfg)| {
+                let (name, cfg, root) = (name.clone(), cfg.clone(), root.clone());
+                async move {
+                    let (r, fresh) = start_one(&name, &cfg, root.as_deref()).await;
+                    (name, r, fresh)
+                }
+            });
             for (name, r, fresh) in futures_util::future::join_all(starts).await {
                 if let Some(t) = fresh {
                     tokens_changed(&name, &t);
@@ -1205,7 +1222,10 @@ done
     async fn lists_prompts_and_resources_and_answers_elicitation() {
         let mut m = Manager::default();
         let mut cfgs = BTreeMap::new();
-        cfgs.insert("rich".into(), ServerConfig { command: "sh".into(), args: vec!["-c".into(), RICH.into()], timeout_ms: Some(5_000), ..Default::default() });
+        cfgs.insert(
+            "rich".into(),
+            ServerConfig { command: "sh".into(), args: vec!["-c".into(), RICH.into()], timeout_ms: Some(5_000), ..Default::default() },
+        );
         m.configure(cfgs, None).await;
         let cat = m.catalog();
         assert_eq!(cat["prompts"][0]["name"], "review");
@@ -1253,7 +1273,10 @@ done
         let tokens = crate::oauth::sign_in(&url, hint.as_deref(), open, &CancellationToken::new()).await.unwrap();
         m.install_tokens("secure", tokens).await.unwrap();
         let s = m.status();
-        assert_eq!((s["servers"][0]["running"].clone(), s["servers"][0]["signedIn"].clone(), s["servers"][0]["authRequired"].clone()), (json!(true), json!(true), json!(false)));
+        assert_eq!(
+            (s["servers"][0]["running"].clone(), s["servers"][0]["signedIn"].clone(), s["servers"][0]["authRequired"].clone()),
+            (json!(true), json!(true), json!(false))
+        );
         assert!(m.tools().iter().any(|t| t.qualified == "mcp__secure__whoami"));
         assert!(kept.lock().unwrap().contains(&"secure:tok-1".to_string()), "the client keeps the tokens");
         let local = ServerConfig { command: "true".into(), ..Default::default() };
@@ -1404,7 +1427,10 @@ done
 
         m.start_server("demo").await.unwrap();
         let s1 = &m.status()["servers"][0];
-        assert_eq!((s1["running"].clone(), s1["onDemand"].clone(), s1["tools"].clone()), (json!(true), json!(false), json!(["mcp__demo__echo"])));
+        assert_eq!(
+            (s1["running"].clone(), s1["onDemand"].clone(), s1["tools"].clone()),
+            (json!(true), json!(false), json!(["mcp__demo__echo"]))
+        );
 
         let mut detached_pid: Option<u32> = None;
         for _ in 0..40 {
@@ -1427,7 +1453,13 @@ done
             "reaped server returns to standby and keeps cached tool names"
         );
         for _ in 0..40 {
-            if !std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success() {
+            if !std::process::Command::new("kill")
+                .args(["-0", &pid.to_string()])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+            {
                 let _ = std::fs::remove_file(&pidfile);
                 return;
             }

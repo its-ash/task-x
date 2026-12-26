@@ -370,7 +370,13 @@ impl ProjectGraph {
         let nodes: Vec<Node> = s
             .nodes
             .into_iter()
-            .map(|(path, symbols, size)| Node { dir: dir_of(&path).to_owned(), language: index.get(&path).and_then(|f| f.language), path, symbols, size })
+            .map(|(path, symbols, size)| Node {
+                dir: dir_of(&path).to_owned(),
+                language: index.get(&path).and_then(|f| f.language),
+                path,
+                symbols,
+                size,
+            })
             .collect();
         let ids = nodes.iter().enumerate().map(|(i, n)| (n.path.clone(), i)).collect();
         let edges: Vec<Edge> = s.edges.into_iter().map(|(from, to, kind, weight)| Edge { from, to, kind, weight }).collect();
@@ -379,7 +385,17 @@ impl ProjectGraph {
             out[e.from].push(k);
             inc[e.to].push(k);
         }
-        Some(Self { version: s.version, nodes, edges, ids, out, inc, cycles: s.cycles, build_ms: started.elapsed().as_millis() as u64, cached: true })
+        Some(Self {
+            version: s.version,
+            nodes,
+            edges,
+            ids,
+            out,
+            inc,
+            cycles: s.cycles,
+            build_ms: started.elapsed().as_millis() as u64,
+            cached: true,
+        })
     }
 
     /// PageRank over the dependency edges (a file is important when important files depend on it),

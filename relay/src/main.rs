@@ -44,7 +44,7 @@ async fn main() {
         static_dir.display()
     );
 
-    axum::serve(listener, router(state, Some(&static_dir)))
+    axum::serve(listener, router(state, Some(&static_dir)).into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("server error");

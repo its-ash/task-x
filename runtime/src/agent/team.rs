@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
 const BRANCH_PREFIX: &str = "task-x/";
+static WORKTREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,7 +81,10 @@ fn git(args: &[&str], cwd: &Path, cancel: &CancellationToken) -> Result<String, 
     let mut argv = vec!["git".to_string(), "--no-pager".into(), "-c".into(), "core.quotepath=off".into()];
     argv.extend(crate::tools::git::SAFE_GIT.iter().map(|s| s.to_string()));
     argv.extend(args.iter().map(|s| s.to_string()));
-    let o = exec::run(&argv, cwd, ".", GIT_TIMEOUT, cancel).map_err(|e| e.message)?;
+    // Isolate git from the user's global and system config, as the timeline does: a bad
+    // `gpg.format` or a hook must not stop worktree commits that task-x makes itself.
+    let o = exec::run_with_env(&argv, cwd, ".", GIT_TIMEOUT, cancel, &[("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null")])
+        .map_err(|e| e.message)?;
     if o.success { Ok(o.stdout) } else { Err(format!("git {}: {}", args.first().unwrap_or(&""), o.stderr.trim())) }
 }
 
@@ -102,7 +106,8 @@ fn base_key(name: &str) -> String {
 /// Creates a worktree and applies `base` patches (work of steps this one depends on) as a
 /// commit, so the subagent starts from that work and its own patch contains only its changes.
 pub fn create_with_base(repo: &Path, name: &str, base: &[String], cancel: &CancellationToken) -> Result<PathBuf, String> {
-    let dir = create(repo, name, cancel)?;
+    let _guard = WORKTREE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let dir = create_locked(repo, name, cancel)?;
     let patches: Vec<&String> = base.iter().filter(|p| !p.trim().is_empty()).collect();
     if patches.is_empty() {
         return Ok(dir);
@@ -141,7 +146,13 @@ pub fn create_with_base(repo: &Path, name: &str, base: &[String], cancel: &Cance
     Ok(dir)
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "production creates worktrees through create_with_base"))]
 pub fn create(repo: &Path, name: &str, cancel: &CancellationToken) -> Result<PathBuf, String> {
+    let _guard = WORKTREE_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    create_locked(repo, name, cancel)
+}
+
+fn create_locked(repo: &Path, name: &str, cancel: &CancellationToken) -> Result<PathBuf, String> {
     if !valid_name(name) {
         return Err(format!("invalid worktree name '{name}'"));
     }
@@ -311,11 +322,20 @@ mod tests {
         let repo = base.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let c = CancellationToken::new();
-        let g = |a: &[&str]| std::process::Command::new("git").args(a).current_dir(&repo).output().unwrap();
+        let g = |a: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(a)
+                .current_dir(&repo)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "git {a:?}: {}", String::from_utf8_lossy(&o.stderr));
+        };
         g(&["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("a.txt"), "one\n").unwrap();
         g(&["add", "."]);
-        g(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"]);
+        g(&["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
         let wt = create(&repo, "w1", &c).unwrap();
         std::fs::write(wt.join("a.txt"), "two\n").unwrap();
         std::fs::write(wt.join("new.txt"), "n\n").unwrap();

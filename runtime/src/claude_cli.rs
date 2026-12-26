@@ -92,6 +92,13 @@ pub struct Params {
     /// Claude is told to do web work there, and every browser call asks the user, `approveAll` too.
     #[serde(default)]
     pub chrome: bool,
+    /// `task-x.agent.denyTools`: always refused, including with `approveAll`.
+    #[serde(default)]
+    pub deny_tools: Vec<String>,
+    /// `task-x.agent.allowTools`: matching tools never ask. Deny, read-only, Chrome-mode browser,
+    /// and a deleting command still follow their own rules.
+    #[serde(default)]
+    pub allow_tools: Vec<String>,
 }
 
 /// The task-x browser tool as Claude Code names it.
@@ -160,7 +167,7 @@ const SHELL_EDIT_BLOCKED: &str = "Blocked: this command writes files from the sh
 /// `sleep` (the task-x waiting tools do that), and code searches (`grep`, `rg`, `find`) with the
 /// task-x search call that does the same.
 pub fn shell_edit_hook(input: &str) -> Result<(), String> {
-    let v = serde_json::from_str::<Value>(input).unwrap_or_default();
+    let v = serde_json::from_str::<Value>(input).map_err(|_| "Blocked: the shell-edit hook received invalid JSON.".to_string())?;
     let cmd = v["tool_input"]["command"].as_str().unwrap_or_default();
     // Writing to the console is not a file edit.
     let script = cmd.replace("stdout.write(", "").replace("stderr.write(", "");
@@ -181,7 +188,7 @@ pub fn bash_hook(input: &str, block: bool, ask: bool) -> Result<Option<String>, 
     if block {
         shell_edit_hook(input)?;
     }
-    let v = serde_json::from_str::<Value>(input).unwrap_or_default();
+    let v = serde_json::from_str::<Value>(input).map_err(|_| "Blocked: the shell-edit hook received invalid JSON.".to_string())?;
     let t = &v["tool_input"];
     let cmd = t["command"].as_str().unwrap_or_default();
     if t["run_in_background"] == json!(true) || t["dangerouslyDisableSandbox"] == json!(true) || !crate::tools::exec::is_long_command(cmd) {
@@ -224,7 +231,9 @@ pub fn validate(p: &Params) -> Result<(), String> {
         }
     }
     crate::provider::types::image_parts(&p.images)?;
-    if p.disabled_mcp.len() > 200 || p.disabled_mcp.iter().any(|n| n.is_empty() || n.len() > 64 || !n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))) {
+    if p.disabled_mcp.len() > 200
+        || p.disabled_mcp.iter().any(|n| n.is_empty() || n.len() > 64 || !n.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
+    {
         return Err("disabledMcp: names must be 1-64 letters, digits, '.', '_', or '-'".into());
     }
     for (name, s) in &p.mcp_servers {
@@ -380,9 +389,21 @@ pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, 
         "network": { "allowedDomains": PACKAGE_HOSTS },
     } });
     // Servers the user turned off: `.mcp.json` ones are not started, and every server's tools are denied.
+    let mut deny_rules: Vec<String> = p.disabled_mcp.iter().map(|n| format!("mcp__{n}")).collect();
+    deny_rules.extend(p.deny_tools.iter().cloned());
+    for d in &p.deny_tools {
+        if d == "run_command" || d == "run_command:delete" {
+            deny_rules.push("Bash".into());
+        }
+        if !d.starts_with("mcp__") {
+            deny_rules.push(format!("mcp__{}__{d}", crate::mcp_server::SERVER_NAME));
+        }
+    }
     if !p.disabled_mcp.is_empty() {
         settings["disabledMcpjsonServers"] = json!(p.disabled_mcp);
-        settings["permissions"] = json!({ "deny": p.disabled_mcp.iter().map(|n| format!("mcp__{n}")).collect::<Vec<_>>() });
+    }
+    if !deny_rules.is_empty() {
+        settings["permissions"] = json!({ "deny": deny_rules });
     }
     let mut servers = p.mcp_servers.clone();
     servers.retain(|name, _| !p.disabled_mcp.contains(name));
@@ -409,6 +430,12 @@ pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, 
         if !disabled_tools.is_empty() {
             env.insert(crate::mcp_server::DISABLED_TOOLS_ENV.into(), json!(disabled_tools.join(",")));
         }
+        if !p.deny_tools.is_empty() {
+            env.insert(crate::mcp_server::DENY_TOOLS_ENV.into(), json!(p.deny_tools.join(",")));
+        }
+        if p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
+            env.insert(crate::mcp_server::READ_ONLY_ENV.into(), json!("1"));
+        }
         if !env.is_empty() {
             server["env"] = Value::Object(env);
         }
@@ -419,6 +446,10 @@ pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, 
         if p.use_task_tools {
             a.push("--disallowedTools".into());
             a.extend(BUILTIN_FILE_TOOLS.iter().chain(SHELL_EDITS).map(|t| t.to_string()));
+            a.extend(p.deny_tools.iter().cloned());
+            if p.deny_tools.iter().any(|d| d == "run_command" || d == "run_command:delete") {
+                a.push("Bash".into());
+            }
             allowed.extend(task_tools_allowed(p));
             // Chrome mode: the browser always asks, so it is never on the allow list.
             if p.chrome {
@@ -697,7 +728,8 @@ impl Mapper {
         }?;
         let was_background = self.tasks.remove(id).is_some_and(|(_, bg)| bg);
         // The subagent this task ran, by its `Agent` call: a background one ends now.
-        let agent = v["tool_use_id"].as_str().filter(|t| self.subagents.get(*t).is_some_and(|s| s.background && !s.done)).map(str::to_owned);
+        let agent =
+            v["tool_use_id"].as_str().filter(|t| self.subagents.get(*t).is_some_and(|s| s.background && !s.done)).map(str::to_owned);
         if was_background || agent.is_some() {
             self.background_finished += 1;
         }
@@ -720,7 +752,9 @@ impl Mapper {
     /// them) as failed.
     pub fn abandon_background_agents(&mut self) -> Vec<Value> {
         let open: Vec<String> = self.subagents.iter().filter(|(_, s)| s.background && !s.done).map(|(id, _)| id.clone()).collect();
-        open.iter().filter_map(|id| self.subagent_finished(id, false, Some("the task ended before this subagent reported".into()))).collect()
+        open.iter()
+            .filter_map(|id| self.subagent_finished(id, false, Some("the task ended before this subagent reported".into())))
+            .collect()
     }
 
     /// The descriptions of Claude Code's background tasks that still run.
@@ -854,11 +888,7 @@ impl Mapper {
             Some("rate_limit_event") => {
                 let info = &v["rate_limit_info"];
                 if info.is_object() {
-                    let kind = info["rateLimitType"]
-                        .as_str()
-                        .or_else(|| info["rate_limit_type"].as_str())
-                        .unwrap_or("limit")
-                        .to_owned();
+                    let kind = info["rateLimitType"].as_str().or_else(|| info["rate_limit_type"].as_str()).unwrap_or("limit").to_owned();
                     let mapped = json!({
                         "rateLimitType": kind,
                         "status": info["status"],
@@ -934,7 +964,8 @@ fn kill_new_shells(pid: u32, before: &HashSet<u32>) {
 /// once Claude Code has exited: only processes that are still there and were orphaned (their
 /// parent is now init or another one of `tree`), so a process id used again is never hit.
 fn kill_orphans(tree: &[u32]) {
-    let left: Vec<u32> = processes().into_iter().filter(|(p, pp, _)| tree.contains(p) && (*pp == 1 || tree.contains(pp))).map(|(p, ..)| p).collect();
+    let left: Vec<u32> =
+        processes().into_iter().filter(|(p, pp, _)| tree.contains(p) && (*pp == 1 || tree.contains(pp))).map(|(p, ..)| p).collect();
     kill_pids(&left);
 }
 
@@ -984,15 +1015,39 @@ async fn decide(line: &str, token: &str, call_id: String, task_id: &str, host: &
     }
     // Chrome mode: the user approves every browser call, whatever approveAll says.
     let supervised = host.chrome && tool == BROWSER_TOOL && raw.starts_with(TASK_TOOL_PREFIX);
-    if host.approve_all && !supervised {
+    let bash = raw == "Bash" || tool == "Bash" || tool == "run_command";
+    let deletes = bash
+        && input.get("command").is_some_and(|command| crate::tools::validate::command_deletes(&json!({ "command": command })).is_some());
+    let listed = |patterns: &[String], name: &str| patterns.iter().any(|p| crate::agent::policy::tool_matches(p, name));
+    if listed(&host.deny, &tool)
+        || listed(&host.deny, raw)
+        || (bash && listed(&host.deny, "run_command"))
+        || (deletes && host.deny.iter().any(|d| d == crate::agent::policy::COMMAND_DELETE))
+    {
+        return deny("This tool is refused by task-x.agent.denyTools.");
+    }
+    if host.read_only && permission_of(raw) != crate::tools::Permission::Read {
+        return deny("This tool is refused in read-only mode.");
+    }
+    // A deleting command asks in every mode. Only the exact `run_command:delete` entry skips that.
+    if deletes {
+        if host.allow.iter().any(|a| a == crate::agent::policy::COMMAND_DELETE)
+            || granted.lock().expect("grants lock").contains(crate::agent::policy::COMMAND_DELETE)
+        {
+            return json!({ "behavior": "allow", "updatedInput": input });
+        }
+    } else if !supervised
+        && (host.approve_all || listed(&host.allow, &tool) || listed(&host.allow, raw) || (bash && listed(&host.allow, "run_command")))
+    {
         return json!({ "behavior": "allow", "updatedInput": input });
     }
-    if !granted.lock().expect("grants lock").contains(&tool) {
-        (host.emit)(task_id, json!({ "type": "approvalRequested", "callId": call_id, "tool": tool }));
+    let prompt_tool = if deletes { crate::agent::policy::COMMAND_DELETE.to_owned() } else { tool.clone() };
+    if !granted.lock().expect("grants lock").contains(&prompt_tool) {
+        (host.emit)(task_id, json!({ "type": "approvalRequested", "callId": call_id, "tool": prompt_tool }));
         let req = crate::agent::ApprovalRequest {
             task_id: task_id.to_owned(),
             call_id: call_id.clone(),
-            tool: tool.clone(),
+            tool: prompt_tool.clone(),
             permission: permission_of(raw),
             input: input.clone(),
             preview: None,
@@ -1008,7 +1063,7 @@ async fn decide(line: &str, token: &str, call_id: String, task_id: &str, host: &
         match decision {
             D::Deny => return deny("The user denied this tool call in task-x."),
             D::AllowSession => {
-                granted.lock().expect("grants lock").insert(tool);
+                granted.lock().expect("grants lock").insert(prompt_tool);
             }
             D::Allow => {}
         }
@@ -1031,8 +1086,12 @@ async fn ask_user(mut input: Value, call_id: String, task_id: &str, host: &Appro
         .enumerate()
         .map(|(i, q)| {
             let kind = if q["multiSelect"].as_bool() == Some(true) { QuestionKind::Checkbox } else { QuestionKind::Radio };
-            let options: Vec<String> =
-                q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str().or_else(|| o.as_str()).map(str::to_owned)).collect();
+            let options: Vec<String> = q["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|o| o["label"].as_str().or_else(|| o.as_str()).map(str::to_owned))
+                .collect();
             // Claude Code marks its pick by ending the label with "(Recommended)".
             let recommended = crate::agent::recommended_options(kind, &options, &[]);
             Question { id: format!("q{}", i + 1), text: q["question"].as_str().unwrap_or_default().to_owned(), kind, options, recommended }
@@ -1066,6 +1125,9 @@ struct ApprovalHost {
     approve_all: bool,
     /// Chrome mode: browser calls ask even with `approve_all`.
     chrome: bool,
+    deny: Vec<String>,
+    allow: Vec<String>,
+    read_only: bool,
 }
 
 pub(crate) struct ChromeModeGuard(String);
@@ -1112,6 +1174,8 @@ struct RuntimeTools {
     task_id: String,
     scanned: Arc<Mutex<Instant>>,
     emitted_ops: Arc<Mutex<HashSet<usize>>>,
+    deny: Vec<String>,
+    read_only: bool,
 }
 
 async fn run_mcp_tool(v: &Value, token: &str, tools: Option<&RuntimeTools>) -> Value {
@@ -1126,6 +1190,12 @@ async fn run_mcp_tool(v: &Value, token: &str, tools: Option<&RuntimeTools>) -> V
     let Some(def) = crate::tools::find(name) else {
         return fail("notFound", &format!("unknown tool '{name}'"));
     };
+    if t.deny.iter().any(|d| crate::agent::policy::tool_matches(d, name)) {
+        return fail("forbidden", &format!("tool '{name}' is refused by denyTools"));
+    }
+    if t.read_only && def.permission != crate::tools::Permission::Read {
+        return fail("forbidden", &format!("tool '{name}' is refused in read-only mode"));
+    }
     let input = if v["input"].is_object() { v["input"].clone() } else { json!({}) };
     if crate::mcp_server::SEARCH_TOOLS.contains(&name) {
         if let Some(ws_slot) = &t.workspace {
@@ -1136,7 +1206,7 @@ async fn run_mcp_tool(v: &Value, token: &str, tools: Option<&RuntimeTools>) -> V
                     let mut at = scanned.lock().expect("scan lock");
                     if at.elapsed() >= Duration::from_secs(2) {
                         if let Some(w) = ws_slot.write().expect("workspace lock").as_mut() {
-                            w.refresh();
+                            let _ = w.rescan();
                         }
                         *at = Instant::now();
                     }
@@ -1185,8 +1255,8 @@ async fn run_tool(v: &Value, token: &str, tools: Option<&RuntimeTools>) -> Value
     let name = v["name"].as_str().unwrap_or_default();
     let input = if v["input"].is_object() { v["input"].clone() } else { json!({}) };
     if let Some(def) = crate::tools::find(name).filter(|d| crate::tools::schedule::is_wait(d.name)) {
-        use std::sync::atomic::Ordering;
         use crate::tools::schedule::Interrupt;
+        use std::sync::atomic::Ordering;
         let (sent, delivered, finished, seen) = (t.sent.clone(), t.delivered.clone(), t.finished.clone(), t.finished_seen.clone());
         let waiting = move || {
             if sent.load(Ordering::SeqCst) > delivered.load(Ordering::SeqCst) {
@@ -1289,11 +1359,7 @@ pub async fn request_mcp_tool(addr: &str, token: &str, name: &str, input: &Value
     if r.get("unhandled") == Some(&json!(true)) {
         return None;
     }
-    if r.get("ok").is_some() {
-        Some(Ok(r["ok"].clone()))
-    } else {
-        Some(Err(r["error"].clone()))
-    }
+    if r.get("ok").is_some() { Some(Ok(r["ok"].clone())) } else { Some(Err(r["error"].clone())) }
 }
 
 pub(crate) struct Bridge {
@@ -1306,6 +1372,7 @@ pub(crate) struct Bridge {
     pub finished_seen: Arc<std::sync::atomic::AtomicU64>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn spawn_bridge(
     host: &Host,
     root: &Path,
@@ -1313,6 +1380,9 @@ pub(crate) async fn spawn_bridge(
     cancel: CancellationToken,
     approve_all: bool,
     chrome: bool,
+    deny: Vec<String>,
+    allow: Vec<String>,
+    read_only: bool,
 ) -> Result<Bridge, String> {
     let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("could not start the approval listener: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
@@ -1350,6 +1420,8 @@ pub(crate) async fn spawn_bridge(
             task_id: task_id.to_owned(),
             scanned: Arc::new(Mutex::new(Instant::now())),
             emitted_ops: Arc::default(),
+            deny: deny.clone(),
+            read_only,
         }
     };
     let ah = ApprovalHost {
@@ -1359,6 +1431,9 @@ pub(crate) async fn spawn_bridge(
         cancel,
         approve_all,
         chrome,
+        deny,
+        allow,
+        read_only,
     };
     let task = tokio::spawn(serve_approvals(listener, token, task_id.to_owned(), ah, Some(runtime_tools)));
     Ok(Bridge { env_value, task, wakeups, sent, delivered, finished, finished_seen })
@@ -1410,7 +1485,19 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     let started_ms = store::now_ms();
     let exe = std::env::current_exe().ok();
     let (wakeups, sent, delivered, finished, finished_seen, approvals, approval) = if exe.is_some() {
-        let b = spawn_bridge(&host, &root, &p.task_id, cancel.clone(), p.approve_all, p.chrome).await?;
+        let read_only = p.chat_mode.as_deref().is_some_and(|m| m != "agent");
+        let b = spawn_bridge(
+            &host,
+            &root,
+            &p.task_id,
+            cancel.clone(),
+            p.approve_all,
+            p.chrome,
+            p.deny_tools.clone(),
+            p.allow_tools.clone(),
+            read_only,
+        )
+        .await?;
         (b.wakeups, b.sent, b.delivered, b.finished, b.finished_seen, Some(b.task), Some(b.env_value))
     } else {
         (
@@ -1801,7 +1888,8 @@ mod tests {
         assert_eq!(m.session_id.as_deref(), Some("s1"));
         assert_eq!(m.result.as_ref().unwrap()["num_turns"], 2);
         // A result whose text never reached the chat (no text since the last result) shows that text.
-        let late = m.map(r#"{"type":"result","subtype":"success","result":"Also done.","usage":{"input_tokens":30,"output_tokens":7}}"#, "agent");
+        let late =
+            m.map(r#"{"type":"result","subtype":"success","result":"Also done.","usage":{"input_tokens":30,"output_tokens":7}}"#, "agent");
         assert_eq!(late[0]["text"], "Also done.");
         assert_eq!((m.results, m.input_tokens, m.output_tokens), (2, Some(150), Some(12)), "a steered message adds a result");
         assert_eq!(m.cached_tokens, Some(90), "cache reads are counted apart: they cost a fraction of new input");
@@ -1850,7 +1938,11 @@ mod tests {
             ],
             json!({ "status": "completed", "chatMode": "agent", "model": "claude-opus-5-5", "text": "There is a.txt.", "toolCalls": 1, "usage": { "inputTokens": 10, "outputTokens": 2 }, "metrics": { "costUsd": 0.5 } }),
         );
-        run("Thanks", &[r#"{"type":"result","subtype":"success","result":"You're welcome."}"#], json!({ "status": "completed", "chatMode": "ask", "text": "You're welcome.", "usage": { "inputTokens": 5 }, "metrics": { "costUsd": 0.25 } }));
+        run(
+            "Thanks",
+            &[r#"{"type":"result","subtype":"success","result":"You're welcome."}"#],
+            json!({ "status": "completed", "chatMode": "ask", "text": "You're welcome.", "usage": { "inputTokens": 5 }, "metrics": { "costUsd": 0.25 } }),
+        );
         let r = store.load("c1").expect("the run is saved");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!((r.title.as_str(), r.provider_kind.as_str(), r.model.as_str()), ("List the files", "claudeCode", "claude-opus-5-5"));
@@ -1859,10 +1951,15 @@ mod tests {
         // Turn 1: prompt, reply with the call, its result, the final text; turn 2: prompt and reply.
         assert_eq!(r.messages.len(), 6);
         assert!(matches!(&r.messages[1].content[1], ContentPart::ToolUse { name, .. } if name == "find_files"));
-        assert!(matches!(&r.messages[2].content[0], ContentPart::ToolResult { content, tool_name: Some(n), .. } if content == "a.txt" && n == "find_files"));
+        assert!(
+            matches!(&r.messages[2].content[0], ContentPart::ToolResult { content, tool_name: Some(n), .. } if content == "a.txt" && n == "find_files")
+        );
         assert_eq!(r.messages[5].text(), "You're welcome.");
         assert_eq!((r.usage.input_tokens, r.usage.output_tokens, r.tool_calls, r.metrics.cost_usd), (Some(15), Some(2), 1, 0.75));
-        assert_eq!((r.status, r.chat_mode, r.final_text.as_str()), (store::Status::Completed, crate::agent::ChatMode::Ask, "You're welcome."));
+        assert_eq!(
+            (r.status, r.chat_mode, r.final_text.as_str()),
+            (store::Status::Completed, crate::agent::ChatMode::Ask, "You're welcome.")
+        );
     }
 
     #[test]
@@ -1900,8 +1997,14 @@ mod tests {
             ["subagentStarted", "subagentStarted", "subagent", "subagent", "subagent", "subagentFinished", "textDelta"],
             "streamed subagent text is dropped; the full message carries it"
         );
-        assert_eq!((evs[0]["taskId"].as_str(), evs[0]["name"].as_str(), evs[0]["role"].as_str()), (Some("a1"), Some("Find tests"), Some("review")));
-        assert_eq!((evs[0]["agent"].as_str(), evs[0]["objective"].as_str(), evs[0]["kind"].as_str()), (Some("code-reviewer"), Some("List the test files"), Some("claudeCode")));
+        assert_eq!(
+            (evs[0]["taskId"].as_str(), evs[0]["name"].as_str(), evs[0]["role"].as_str()),
+            (Some("a1"), Some("Find tests"), Some("review"))
+        );
+        assert_eq!(
+            (evs[0]["agent"].as_str(), evs[0]["objective"].as_str(), evs[0]["kind"].as_str()),
+            (Some("code-reviewer"), Some("List the test files"), Some("claudeCode"))
+        );
         assert_eq!(evs[1]["role"], "research");
         assert_eq!((evs[2]["taskId"].as_str(), evs[2]["event"]["type"].as_str()), (Some("a1"), Some("textDelta")));
         assert_eq!((evs[3]["event"]["type"].as_str(), evs[3]["event"]["tool"].as_str()), (Some("toolStarted"), Some("find_files")));
@@ -1910,10 +2013,23 @@ mod tests {
         assert_eq!(evs[6]["text"], "Done.", "subagent text does not count as the lead's reply");
         assert_eq!((m.background_agents(), m.background_finished), (1, 0), "the background subagent outlives the turn");
         // Claude Code reports the end at once, even in the middle of the lead's tool call.
-        let ended = m.map(r#"{"type":"system","subtype":"task_notification","task_id":"t9","tool_use_id":"a2","status":"completed","summary":"ok"}"#, "agent");
-        assert_eq!((ended.len(), ended[0]["type"].as_str(), ended[0]["taskId"].as_str(), ended[0]["status"].as_str()), (1, Some("subagentFinished"), Some("a2"), Some("completed")));
+        let ended = m.map(
+            r#"{"type":"system","subtype":"task_notification","task_id":"t9","tool_use_id":"a2","status":"completed","summary":"ok"}"#,
+            "agent",
+        );
+        assert_eq!(
+            (ended.len(), ended[0]["type"].as_str(), ended[0]["taskId"].as_str(), ended[0]["status"].as_str()),
+            (1, Some("subagentFinished"), Some("a2"), Some("completed"))
+        );
         assert_eq!((m.background_agents(), m.background_finished), (0, 1));
-        assert!(m.map(r#"{"type":"system","subtype":"task_updated","task_id":"t9","tool_use_id":"a2","patch":{"status":"completed"}}"#, "agent").is_empty(), "a lane ends once");
+        assert!(
+            m.map(
+                r#"{"type":"system","subtype":"task_updated","task_id":"t9","tool_use_id":"a2","patch":{"status":"completed"}}"#,
+                "agent"
+            )
+            .is_empty(),
+            "a lane ends once"
+        );
         assert_eq!(m.background_finished, 1, "and counts once");
         assert!(m.map(r#"{"type":"result","result":"","usage":{}}"#, "agent").is_empty());
     }
@@ -1973,6 +2089,8 @@ mod tests {
             disabled_mcp: Vec::new(),
             subagent_model: Some("haiku".into()),
             chrome: false,
+            deny_tools: Vec::new(),
+            allow_tools: Vec::new(),
         };
         validate(&p).unwrap();
         assert!(validate(&Params { subagent_model: Some("--model opus".into()), ..p.clone() }).is_err(), "no flags through the model name");
@@ -2010,7 +2128,11 @@ mod tests {
         assert!(d["description"].as_str().unwrap().contains("SVG"), "built-in agents are offered to Claude Code");
         assert!(!d["prompt"].as_str().unwrap().contains("read_skill"), "Claude Code has no read_skill: the skill is written in");
         let tools: Vec<&str> = d["tools"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert!(tools.contains(&"mcp__task-x__render_svg") && tools.contains(&"mcp__task-x__read_file") && !tools.iter().any(|t| t.contains("run_command")));
+        assert!(
+            tools.contains(&"mcp__task-x__render_svg")
+                && tools.contains(&"mcp__task-x__read_file")
+                && !tools.iter().any(|t| t.contains("run_command"))
+        );
         assert!(agent_args(&Params { use_task_tools: false, ..p.clone() }, &builtins).is_empty(), "no task-x tools, no built-in agents");
         let mut replaced = builtins.clone();
         replaced[0].source = ".claude/agents/helper.md".into();
@@ -2089,7 +2211,11 @@ mod tests {
         validate(&off).unwrap();
         let oa = args(&off, None, "", None);
         let s: Value = serde_json::from_str(&oa[oa.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
-        assert_eq!((&s["permissions"]["deny"], &s["disabledMcpjsonServers"]), (&json!(["mcp__firebase"]), &json!(["firebase"])), "Claude Code's own copy is blocked too");
+        assert_eq!(
+            (&s["permissions"]["deny"], &s["disabledMcpjsonServers"]),
+            (&json!(["mcp__firebase"]), &json!(["firebase"])),
+            "Claude Code's own copy is blocked too"
+        );
         assert!(!oa.iter().any(|x| x == "--mcp-config"), "a server the user turned off is not passed");
         assert!(validate(&Params { disabled_mcp: vec!["bad name".into()], ..p.clone() }).is_err());
         // Chrome mode: the MCP server reaches only the user's Chrome, the browser is not pre-allowed,
@@ -2127,6 +2253,9 @@ mod tests {
             cancel: CancellationToken::new(),
             approve_all: false,
             chrome: false,
+            deny: Vec::new(),
+            allow: Vec::new(),
+            read_only: false,
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -2153,6 +2282,9 @@ mod tests {
             cancel: CancellationToken::new(),
             approve_all: false,
             chrome: false,
+            deny: Vec::new(),
+            allow: Vec::new(),
+            read_only: false,
         };
         let wakeups = crate::agent::wakeup::Scheduler::new("t", Arc::new(|_, _| {}), CancellationToken::new());
         let tools = RuntimeTools {
@@ -2170,6 +2302,8 @@ mod tests {
             task_id: "t".into(),
             scanned: Arc::new(Mutex::new(Instant::now())),
             emitted_ops: Arc::default(),
+            deny: Vec::new(),
+            read_only: false,
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap().to_string();
@@ -2200,7 +2334,14 @@ mod tests {
         let tools = RuntimeTools {
             wakeups: crate::agent::wakeup::Scheduler::new("t", Arc::new(|_, _| {}), CancellationToken::new()),
             ctx: Arc::new(move |stop| {
-                Arc::new(crate::tools::ToolCtx { root: root.clone(), workspace: workspace.clone(), cancel: stop, seen: seen.clone(), edits: edits.clone(), task_id: None })
+                Arc::new(crate::tools::ToolCtx {
+                    root: root.clone(),
+                    workspace: workspace.clone(),
+                    cancel: stop,
+                    seen: seen.clone(),
+                    edits: edits.clone(),
+                    task_id: None,
+                })
             }),
             sent: sent.clone(),
             delivered: Arc::default(),
@@ -2214,10 +2355,14 @@ mod tests {
             task_id: "t".into(),
             scanned: Arc::new(Mutex::new(Instant::now())),
             emitted_ops: Arc::default(),
+            deny: Vec::new(),
+            read_only: false,
         };
         let sleep = || {
             let tools = tools.clone();
-            tokio::spawn(async move { run_tool(&json!({ "token": "tok", "op": "tool", "name": "sleep", "input": { "seconds": 60 } }), "tok", Some(&tools)).await })
+            tokio::spawn(async move {
+                run_tool(&json!({ "token": "tok", "op": "tool", "name": "sleep", "input": { "seconds": 60 } }), "tok", Some(&tools)).await
+            })
         };
         let started = std::time::Instant::now();
         let call = sleep();
@@ -2246,6 +2391,9 @@ mod tests {
         let host = ApprovalHost {
             approve_all: false,
             chrome: false,
+            deny: Vec::new(),
+            allow: Vec::new(),
+            read_only: false,
             emit: Arc::new(|_, _| {}),
             approve: Arc::new(|_, _| Box::pin(async { crate::agent::ApprovalDecision::Deny })),
             ask: Arc::new(move |req, _| {
@@ -2297,11 +2445,73 @@ mod tests {
         let r = decide(&figma, "tok", "c6".into(), "t", &auto, &Mutex::default()).await;
         assert_eq!((r["behavior"].as_str(), &r["updatedInput"]["nodeId"]), (Some("allow"), &json!("1:2")), "approveAll never asks");
         // Chrome mode: the task-x browser asks the user even with approveAll (this host denies).
-        let browser = json!({ "token": "tok", "tool_name": "mcp__task-x__browser", "input": { "action": "open", "url": "https://example.com" } }).to_string();
-        assert_eq!(decide(&browser, "tok", "c7".into(), "t", &auto, &Mutex::default()).await["behavior"], "allow", "without Chrome mode approveAll covers it");
+        let browser =
+            json!({ "token": "tok", "tool_name": "mcp__task-x__browser", "input": { "action": "open", "url": "https://example.com" } })
+                .to_string();
+        assert_eq!(
+            decide(&browser, "tok", "c7".into(), "t", &auto, &Mutex::default()).await["behavior"],
+            "allow",
+            "without Chrome mode approveAll covers it"
+        );
         let chrome = ApprovalHost { chrome: true, ..auto.clone() };
-        assert_eq!(decide(&browser, "tok", "c8".into(), "t", &chrome, &Mutex::default()).await["behavior"], "deny", "Chrome mode asks, and the user said no");
-        assert_eq!(decide(&figma, "tok", "c9".into(), "t", &chrome, &Mutex::default()).await["behavior"], "allow", "other tools keep approveAll");
+        assert_eq!(
+            decide(&browser, "tok", "c8".into(), "t", &chrome, &Mutex::default()).await["behavior"],
+            "deny",
+            "Chrome mode asks, and the user said no"
+        );
+        assert_eq!(
+            decide(&figma, "tok", "c9".into(), "t", &chrome, &Mutex::default()).await["behavior"],
+            "allow",
+            "other tools keep approveAll"
+        );
+        let denied = ApprovalHost { deny: vec!["mcp__figma-desktop__*".into()], ..auto.clone() };
+        assert_eq!(
+            decide(&figma, "tok", "c10".into(), "t", &denied, &Mutex::default()).await["behavior"],
+            "deny",
+            "denyTools wins over approveAll"
+        );
+        let allowed = ApprovalHost { allow: vec!["mcp__figma-desktop__*".into()], ..dismissed.clone() };
+        assert_eq!(
+            decide(&figma, "tok", "c11".into(), "t", &allowed, &Mutex::default()).await["behavior"],
+            "allow",
+            "allowTools skips the prompt"
+        );
+        let allowed_denied = ApprovalHost { deny: vec!["mcp__figma-desktop__*".into()], ..allowed.clone() };
+        assert_eq!(
+            decide(&figma, "tok", "c12".into(), "t", &allowed_denied, &Mutex::default()).await["behavior"],
+            "deny",
+            "denyTools wins over allowTools"
+        );
+        let chrome_allowed = ApprovalHost { chrome: true, allow: vec!["browser".into()], ..dismissed.clone() };
+        assert_eq!(
+            decide(&browser, "tok", "c13".into(), "t", &chrome_allowed, &Mutex::default()).await["behavior"],
+            "deny",
+            "Chrome mode still asks"
+        );
+        let rm = json!({ "token": "tok", "tool_name": "Bash", "input": { "command": "rm -rf build", "description": "clean" } }).to_string();
+        assert_eq!(
+            decide(&rm, "tok", "c14".into(), "t", &auto, &Mutex::default()).await["behavior"],
+            "deny",
+            "a delete still asks under approveAll"
+        );
+        let allow_run = ApprovalHost { allow: vec!["run_command".into(), "run_*".into()], ..auto.clone() };
+        assert_eq!(
+            decide(&rm, "tok", "c15".into(), "t", &allow_run, &Mutex::default()).await["behavior"],
+            "deny",
+            "run_command in allowTools does not cover a delete"
+        );
+        let allow_delete = ApprovalHost { allow: vec![crate::agent::policy::COMMAND_DELETE.into()], ..dismissed.clone() };
+        assert_eq!(
+            decide(&rm, "tok", "c16".into(), "t", &allow_delete, &Mutex::default()).await["behavior"],
+            "allow",
+            "run_command:delete skips the delete prompt"
+        );
+        let deny_delete = ApprovalHost { deny: vec![crate::agent::policy::COMMAND_DELETE.into()], approve_all: true, ..dismissed.clone() };
+        assert_eq!(
+            decide(&rm, "tok", "c17".into(), "t", &deny_delete, &Mutex::default()).await["behavior"],
+            "deny",
+            "denyTools refuses the delete"
+        );
         let approve_all = ApprovalHost { approve: Arc::new(|_, _| Box::pin(async { crate::agent::ApprovalDecision::Allow })), ..dismissed };
         let unsandboxed =
             json!({ "token": "tok", "tool_name": "Bash", "input": { "command": "cargo test", "dangerouslyDisableSandbox": true } })
@@ -2355,7 +2565,8 @@ mod tests {
         ] {
             assert!(hook(ok).is_ok(), "{ok}");
         }
-        assert!(hook("not json").is_ok() && shell_edit_hook("{}").is_ok());
+        assert!(shell_edit_hook("not json").is_err() && shell_edit_hook("{}").is_ok());
+        assert!(hook("not json").is_ok(), "a command whose text is not json is still valid hook input");
         let bg = |c: &str, ask: bool| bash_hook(&json!({ "tool_input": { "command": c, "description": "d" } }).to_string(), true, ask);
         for long in [
             "export CARGO_HOME=$PWD/.cargo-home && cargo build --workspace 2>&1 | tail -5",

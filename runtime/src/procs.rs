@@ -137,7 +137,10 @@ pub fn start(command: &str, cwd: &str, pid: u32, task_id: Option<&str>, stop: Ca
             status: Status::Running,
             exit_code: None,
         };
-        let p = Arc::new(Proc { state: Mutex::new(State { info, log: Vec::new(), cut: false, pending: Vec::new(), skipped: 0, sent: 0 }), stop });
+        let p = Arc::new(Proc {
+            state: Mutex::new(State { info, log: Vec::new(), cut: false, pending: Vec::new(), skipped: 0, sent: 0 }),
+            stop,
+        });
         r.procs.push(p.clone());
         while r.procs.len() > MAX_KEPT {
             match r.procs.iter().position(|p| p.info().status != Status::Running) {
@@ -324,10 +327,18 @@ mod tests {
         let id = p.info().id;
         p.push(b"hello\n");
         let early = output(&id).unwrap();
-        assert_eq!((early["data"].as_str(), early["to"].as_u64()), (Some(""), Some(0)), "output not sent yet comes with the next notification");
+        assert_eq!(
+            (early["data"].as_str(), early["to"].as_u64()),
+            (Some(""), Some(0)),
+            "output not sent yet comes with the next notification"
+        );
         p.flush();
         let sent = output(&id).unwrap();
-        assert_eq!((sent["data"].as_str(), sent["to"].as_u64()), (Some("hello\n"), Some(6)), "the answer says where the notifications go on");
+        assert_eq!(
+            (sent["data"].as_str(), sent["to"].as_u64()),
+            (Some("hello\n"), Some(6)),
+            "the answer says where the notifications go on"
+        );
         assert!(list()["procs"].as_array().unwrap().iter().any(|v| v["id"] == id.as_str() && v["status"] == "running"));
         assert!(stop(&id).unwrap() && p.stop_requested());
         p.end(Status::Stopped, None);

@@ -237,11 +237,15 @@ fn apply_one(ch: &Change) -> std::io::Result<()> {
     }
 }
 
-fn revert_one(ch: &Change) {
-    let _ = match &ch.before {
+fn revert_one(ch: &Change) -> std::io::Result<()> {
+    match &ch.before {
         Some(b) => write_atomic(&ch.abs, b),
-        None => std::fs::remove_file(&ch.abs),
-    };
+        None => match std::fs::remove_file(&ch.abs) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        },
+    }
 }
 
 /// Validates freshness, writes all changes (rolling back on failure), records them, and reindexes.
@@ -267,7 +271,15 @@ pub fn commit(c: &ToolCtx, op: &str, changes: Vec<Change>) -> ToolResult {
     }
     for (i, ch) in changes.iter().enumerate() {
         if let Err(e) = apply_one(ch) {
-            changes[..i].iter().rev().for_each(revert_one);
+            let mut rollback = None;
+            for prev in changes[..i].iter().rev() {
+                if let Err(re) = revert_one(prev) {
+                    rollback = Some(re);
+                }
+            }
+            if let Some(re) = rollback {
+                return Err(ToolError::io(e, &format!("writing {} (rollback also failed: {re})", ch.rel)));
+            }
             return Err(ToolError::io(e, &format!("writing {} (all changes rolled back)", ch.rel)));
         }
     }
@@ -313,7 +325,13 @@ struct ReplaceSymbolIn {
     line: Option<u32>,
 }
 
-fn pick_span(rel: &str, abs: &Path, text: &str, symbol: &str, line: Option<u32>) -> Result<(crate::context::symbols::Lang, crate::context::symbols::SymbolSpan), ToolError> {
+fn pick_span(
+    rel: &str,
+    abs: &Path,
+    text: &str,
+    symbol: &str,
+    line: Option<u32>,
+) -> Result<(crate::context::symbols::Lang, crate::context::symbols::SymbolSpan), ToolError> {
     let lang = crate::context::symbols::parser_lang(abs)
         .ok_or_else(|| ToolError::invalid(format!("no Tree-sitter parser for {rel}; use replace_text or apply_patch")))?;
     let mut spans = crate::context::symbols::symbol_spans(lang, text, symbol);
@@ -343,10 +361,7 @@ fn replace_symbol_body(c: &ToolCtx, input: Value) -> ToolResult {
     after.push_str(&i.new_code);
     after.push_str(&before[span.end_byte..]);
     if !had_err && crate::context::symbols::has_syntax_error(lang, &after) {
-        return Err(ToolError::invalid(format!(
-            "replacement for '{}' in {rel} introduced a syntax error; file not modified",
-            i.symbol
-        )));
+        return Err(ToolError::invalid(format!("replacement for '{}' in {rel} introduced a syntax error; file not modified", i.symbol)));
     }
     commit(c, "replace_symbol_body", vec![Change { abs, rel, before: Some(before), after: Some(after) }])
 }
@@ -385,7 +400,15 @@ fn insert_after_symbol(c: &ToolCtx, input: Value) -> ToolResult {
 struct ReplaceIn {
     #[serde(alias = "file_path", alias = "filePath", alias = "file")]
     path: String,
-    #[serde(alias = "old_text", alias = "old_string", alias = "oldString", alias = "search", alias = "old", alias = "find", alias = "original")]
+    #[serde(
+        alias = "old_text",
+        alias = "old_string",
+        alias = "oldString",
+        alias = "search",
+        alias = "old",
+        alias = "find",
+        alias = "original"
+    )]
     old_text: String,
     #[serde(alias = "new_text", alias = "new_string", alias = "newString", alias = "replace", alias = "new", alias = "replacement")]
     new_text: String,
@@ -543,7 +566,9 @@ fn edit_files(c: &ToolCtx, input: Value) -> ToolResult {
         if v.as_object_mut().is_some_and(|o| !PATH_FIELDS.iter().any(|k| o.contains_key(*k))) {
             errors.push((
                 ToolErrorKind::InvalidInput,
-                format!("- edits[{k}] names no file: give each edit a \"path\", or put one \"path\" beside \"edits\" for edits to a single file"),
+                format!(
+                    "- edits[{k}] names no file: give each edit a \"path\", or put one \"path\" beside \"edits\" for edits to a single file"
+                ),
             ));
             continue;
         }
@@ -665,11 +690,7 @@ fn reindent_replacement(new_text: &str, old_indent: &str, file_indent: &str, nl:
     out
 }
 
-fn match_line_windows(
-    spans: &[LineSpan<'_>],
-    pat: &[&str],
-    eq: fn(&str, &str) -> bool,
-) -> Vec<(usize, usize)> {
+fn match_line_windows(spans: &[LineSpan<'_>], pat: &[&str], eq: fn(&str, &str) -> bool) -> Vec<(usize, usize)> {
     if pat.is_empty() || spans.len() < pat.len() {
         return Vec::new();
     }
@@ -703,11 +724,8 @@ fn apply_line_hits(
         let last = &spans[end_line - 1];
         let byte_end = if pat_trailing_nl { last.end } else { last.end - last.nl.len() };
         let mut repl = if reindent {
-            let file_indent = spans[start_line..end_line]
-                .iter()
-                .find(|s| !s.body.trim().is_empty())
-                .map(|s| leading_ws(s.body))
-                .unwrap_or("");
+            let file_indent =
+                spans[start_line..end_line].iter().find(|s| !s.body.trim().is_empty()).map(|s| leading_ws(s.body)).unwrap_or("");
             reindent_replacement(new_text, old_indent, file_indent, file_nl)
         } else {
             let norm = new_text.replace("\r\n", "\n");
@@ -1385,17 +1403,28 @@ mod tests {
     fn replace_lenient_handles_crlf_trailing_ws_and_indent() {
         // Pass 2: CRLF file matched with LF oldText, preserving CRLF.
         let c = ctx(&[("win.ts", "const a = 1;\r\nconst b = 2;\r\n")]);
-        run(&c, "replace_text", json!({ "path": "win.ts", "oldText": "const a = 1;\nconst b = 2;", "newText": "const a = 10;\nconst b = 20;" })).unwrap();
+        run(
+            &c,
+            "replace_text",
+            json!({ "path": "win.ts", "oldText": "const a = 1;\nconst b = 2;", "newText": "const a = 10;\nconst b = 20;" }),
+        )
+        .unwrap();
         assert_eq!(std::fs::read_to_string(c.root.join("win.ts")).unwrap(), "const a = 10;\r\nconst b = 20;\r\n");
 
         // Pass 3: trailing whitespace difference.
         let c = ctx(&[("ws.ts", "fn a() {   \n  return 1;\n}\n")]);
-        run(&c, "replace_text", json!({ "path": "ws.ts", "oldText": "fn a() {\n  return 1;\n}", "newText": "fn a() {\n  return 2;\n}" })).unwrap();
+        run(&c, "replace_text", json!({ "path": "ws.ts", "oldText": "fn a() {\n  return 1;\n}", "newText": "fn a() {\n  return 2;\n}" }))
+            .unwrap();
         assert_eq!(std::fs::read_to_string(c.root.join("ws.ts")).unwrap(), "fn a() {\n  return 2;\n}\n");
 
         // Pass 4: indentation-flexible match preserves the file's indentation.
         let c = ctx(&[("ind.ts", "function run() {\n    const x = 1;\n    return x;\n}\n")]);
-        run(&c, "replace_text", json!({ "path": "ind.ts", "oldText": "  const x = 1;\n  return x;", "newText": "  const x = 42;\n  return x + 1;" })).unwrap();
+        run(
+            &c,
+            "replace_text",
+            json!({ "path": "ind.ts", "oldText": "  const x = 1;\n  return x;", "newText": "  const x = 42;\n  return x + 1;" }),
+        )
+        .unwrap();
         assert_eq!(std::fs::read_to_string(c.root.join("ind.ts")).unwrap(), "function run() {\n    const x = 42;\n    return x + 1;\n}\n");
     }
 

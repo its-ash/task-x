@@ -101,7 +101,8 @@ fn read(path: &Path, id: Option<&str>, source: &str, enabled: bool) -> Option<Pl
 /// Plugins Claude Code installed: the newest install of each id, enabled per `settings.json`.
 fn claude_plugins(home: &Path, out: &mut BTreeMap<String, Plugin>) {
     let Some(installed) = read_json(&home.join(".claude").join("plugins").join("installed_plugins.json")) else { return };
-    let enabled = read_json(&home.join(".claude").join("settings.json")).and_then(|s| s.get("enabledPlugins").cloned()).unwrap_or(Value::Null);
+    let enabled =
+        read_json(&home.join(".claude").join("settings.json")).and_then(|s| s.get("enabledPlugins").cloned()).unwrap_or(Value::Null);
     let Some(map) = installed["plugins"].as_object() else { return };
     for (id, entries) in map {
         let entry = match entries {
@@ -175,7 +176,11 @@ pub fn load(workspace: Option<&Path>, home: Option<&Path>, extra: &[PathBuf], di
 /// The folders of the enabled plugins. A workspace's own plugins count only in a trusted workspace:
 /// their agents and skills shape what the agent does, and a cloned repository could ship them.
 pub fn enabled_dirs(plugins: &[Plugin], workspace_trusted: bool) -> Vec<(String, PathBuf)> {
-    plugins.iter().filter(|p| p.enabled && (workspace_trusted || p.source != "workspace")).map(|p| (p.name.clone(), p.path.clone())).collect()
+    plugins
+        .iter()
+        .filter(|p| p.enabled && (workspace_trusted || p.source != "workspace"))
+        .map(|p| (p.name.clone(), p.path.clone()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -200,7 +205,11 @@ mod tests {
         let base = std::env::temp_dir().join(format!("task-x-plugins-{}", std::process::id()));
         let home = base.join("home");
         let ws = base.join("ws");
-        let cache = plugin_dir(&home.join(".claude/plugins/cache/mk/seo"), "1.0.0", r#"{ "name": "seo", "version": "1.0.0", "description": "SEO tools" }"#);
+        let cache = plugin_dir(
+            &home.join(".claude/plugins/cache/mk/seo"),
+            "1.0.0",
+            r#"{ "name": "seo", "version": "1.0.0", "description": "SEO tools" }"#,
+        );
         std::fs::write(cache.join(".mcp.json"), r#"{ "mcpServers": { "dataforseo": { "command": "npx", "args": ["x"] } } }"#).unwrap();
         let off = plugin_dir(&home.join(".claude/plugins/cache/mk/old"), "2.0.0", r#"{ "name": "old" }"#);
         std::fs::write(

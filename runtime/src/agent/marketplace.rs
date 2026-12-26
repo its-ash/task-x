@@ -116,7 +116,8 @@ fn fetch(source: &Source, subdir: Option<&str>, dest: &Path, cancel: &Cancellati
         let pick = match subdir.map(|s| s.trim_start_matches("./").trim_end_matches('/')).filter(|s| !s.is_empty() && *s != ".") {
             Some(s) => {
                 let p = tmp.join(s);
-                let (canon, base) = (p.canonicalize().map_err(|_| format!("{s} is not in the source"))?, tmp.canonicalize().map_err(|e| e.to_string())?);
+                let (canon, base) =
+                    (p.canonicalize().map_err(|_| format!("{s} is not in the source"))?, tmp.canonicalize().map_err(|e| e.to_string())?);
                 if !canon.starts_with(&base) || !canon.is_dir() {
                     return Err(format!("{s} is not a folder inside the source"));
                 }
@@ -124,11 +125,7 @@ fn fetch(source: &Source, subdir: Option<&str>, dest: &Path, cancel: &Cancellati
             }
             None => tmp.clone(),
         };
-        if pick == tmp {
-            std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
-        } else {
-            copy_dir(&pick, dest)
-        }
+        if pick == tmp { std::fs::rename(&tmp, dest).map_err(|e| e.to_string()) } else { copy_dir(&pick, dest) }
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     if res.is_err() {
@@ -158,8 +155,11 @@ fn read_marketplace(dir: &Path, owner: &str) -> Option<Marketplace> {
 /// Marketplaces task-x keeps, then those Claude Code added (a task-x one wins on a name clash).
 pub fn list(home: &Path) -> Vec<Marketplace> {
     let mut out: Vec<Marketplace> = Vec::new();
-    for (dir, owner) in [(home.join(".task-x").join("marketplaces"), "task-x"), (home.join(".claude").join("plugins").join("marketplaces"), "claude")] {
-        let mut entries: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    for (dir, owner) in
+        [(home.join(".task-x").join("marketplaces"), "task-x"), (home.join(".claude").join("plugins").join("marketplaces"), "claude")]
+    {
+        let mut entries: Vec<PathBuf> =
+            std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
         entries.sort();
         for p in entries {
             if let Some(m) = read_marketplace(&p, owner).filter(|m| !out.iter().any(|o| o.name == m.name)) {
@@ -195,7 +195,11 @@ fn ours(home: &Path, name: &str) -> Result<PathBuf, String> {
         return Err(format!("invalid marketplace name '{name}'"));
     }
     let d = home.join(".task-x").join("marketplaces").join(name);
-    if d.is_dir() { Ok(d) } else { Err(format!("task-x has no marketplace named {name} (Claude Code's are managed with `claude plugin marketplace`)")) }
+    if d.is_dir() {
+        Ok(d)
+    } else {
+        Err(format!("task-x has no marketplace named {name} (Claude Code's are managed with `claude plugin marketplace`)"))
+    }
 }
 
 /// Pulls the newest commit of a marketplace, or copies its folder again.
@@ -244,12 +248,24 @@ fn entry_source(m: &Marketplace, entry: &Value) -> Result<(Source, Option<String
 }
 
 /// Installs a plugin: `name@marketplace`, a git URL, `owner/repo`, or an absolute folder.
-pub fn install(home: &Path, workspace: Option<&Path>, spec: &str, scope: &str, force: bool, cancel: &CancellationToken) -> Result<Value, String> {
+pub fn install(
+    home: &Path,
+    workspace: Option<&Path>,
+    spec: &str,
+    scope: &str,
+    force: bool,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
     let dir = plugins_dir(home, workspace, scope)?;
-    let (source, subdir, market, wanted) = match spec.split_once('@').filter(|(n, m)| valid_name(n) && valid_name(m) && !spec.contains("://")) {
+    let (source, subdir, market, wanted) = match spec
+        .split_once('@')
+        .filter(|(n, m)| valid_name(n) && valid_name(m) && !spec.contains("://"))
+    {
         Some((name, market)) => {
-            let m = list(home).into_iter().find(|m| m.name == market).ok_or_else(|| format!("no marketplace named {market}; add it first"))?;
-            let entry = m.plugins.iter().find(|p| p["name"] == name).cloned().ok_or_else(|| format!("{market} has no plugin named {name}"))?;
+            let m =
+                list(home).into_iter().find(|m| m.name == market).ok_or_else(|| format!("no marketplace named {market}; add it first"))?;
+            let entry =
+                m.plugins.iter().find(|p| p["name"] == name).cloned().ok_or_else(|| format!("{market} has no plugin named {name}"))?;
             let (src, sub) = entry_source(&m, &entry)?;
             (src, sub, Some(market.to_owned()), Some(name.to_owned()))
         }
@@ -258,7 +274,8 @@ pub fn install(home: &Path, workspace: Option<&Path>, spec: &str, scope: &str, f
     let staging = dir.join(format!(".new-{}", super::store::now_ms()));
     fetch(&source, subdir.as_deref(), &staging, cancel)?;
     let manifest = read_json(&staging.join(".claude-plugin").join("plugin.json")).unwrap_or(Value::Null);
-    let looks_like_plugin = ["skills", "agents", "commands", "hooks", ".claude-plugin", ".mcp.json"].iter().any(|d| staging.join(d).exists());
+    let looks_like_plugin =
+        ["skills", "agents", "commands", "hooks", ".claude-plugin", ".mcp.json"].iter().any(|d| staging.join(d).exists());
     let folder = match &source {
         Source::Git(u) => u.trim_end_matches('/').trim_end_matches(".git").rsplit(['/', ':']).next().unwrap_or("plugin").to_owned(),
         Source::Dir(d) => d.file_name().and_then(|n| n.to_str()).unwrap_or("plugin").to_owned(),
@@ -284,7 +301,9 @@ pub fn install(home: &Path, workspace: Option<&Path>, spec: &str, scope: &str, f
     std::fs::rename(&staging, &dest).map_err(|e| fail(e.to_string()))?;
     let record = json!({ "spec": spec, "marketplace": market, "installedMs": super::store::now_ms() });
     std::fs::write(dest.join(SOURCE_FILE), record.to_string()).map_err(|e| e.to_string())?;
-    Ok(json!({ "name": name, "path": dest, "scope": if scope.is_empty() { "user" } else { scope }, "version": manifest["version"], "marketplace": market }))
+    Ok(
+        json!({ "name": name, "path": dest, "scope": if scope.is_empty() { "user" } else { scope }, "version": manifest["version"], "marketplace": market }),
+    )
 }
 
 fn installed(home: &Path, workspace: Option<&Path>, name: &str, scope: &str) -> Result<PathBuf, String> {
@@ -292,7 +311,11 @@ fn installed(home: &Path, workspace: Option<&Path>, name: &str, scope: &str) -> 
         return Err(format!("invalid plugin name '{name}'"));
     }
     let d = plugins_dir(home, workspace, scope)?.join(name);
-    if d.is_dir() { Ok(d) } else { Err(format!("no plugin named {name} in the {} plugins of task-x", if scope.is_empty() { "user" } else { scope })) }
+    if d.is_dir() {
+        Ok(d)
+    } else {
+        Err(format!("no plugin named {name} in the {} plugins of task-x", if scope.is_empty() { "user" } else { scope }))
+    }
 }
 
 pub fn uninstall(home: &Path, workspace: Option<&Path>, name: &str, scope: &str) -> Result<(), String> {
@@ -302,7 +325,9 @@ pub fn uninstall(home: &Path, workspace: Option<&Path>, name: &str, scope: &str)
 /// Installs a plugin again from where it came from (its marketplace may have a newer version).
 pub fn update_plugin(home: &Path, workspace: Option<&Path>, name: &str, scope: &str, cancel: &CancellationToken) -> Result<Value, String> {
     let d = installed(home, workspace, name, scope)?;
-    let spec = read_json(&d.join(SOURCE_FILE)).and_then(|v| v["spec"].as_str().map(str::to_owned)).ok_or_else(|| format!("{name} was not installed by task-x, so it has no source to update from"))?;
+    let spec = read_json(&d.join(SOURCE_FILE))
+        .and_then(|v| v["spec"].as_str().map(str::to_owned))
+        .ok_or_else(|| format!("{name} was not installed by task-x, so it has no source to update from"))?;
     if let Some(m) = spec.split_once('@').map(|(_, m)| m.to_owned()).filter(|m| valid_name(m)) {
         // A task-x marketplace is pulled first, so the plugin comes from its newest version.
         let _ = update(home, &m, cancel);

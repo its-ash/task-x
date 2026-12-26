@@ -401,7 +401,10 @@ pub fn install(args: &[String]) -> ExitCode {
             }
         }
     }
-    println!("The host runs {}. Load the extension from the chrome/ folder (chrome://extensions, Developer mode, Load unpacked).", binary.display());
+    println!(
+        "The host runs {}. Load the extension from the chrome/ folder (chrome://extensions, Developer mode, Load unpacked).",
+        binary.display()
+    );
     if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
 
@@ -452,7 +455,12 @@ mod tests {
     #[tokio::test]
     async fn status_says_whether_the_extension_answers() {
         assert_eq!(status_of(None).await["connected"], false);
-        let (sock, hub) = fake_hub("status", |method, _| if method == "ping" { Ok(json!({ "version": "0.1.0", "paused": true })) } else { Err("no".into()) }).await;
+        let (sock, hub) =
+            fake_hub(
+                "status",
+                |method, _| if method == "ping" { Ok(json!({ "version": "0.1.0", "paused": true })) } else { Err("no".into()) },
+            )
+            .await;
         let s = status_of(Conn::connect_to(&sock).await.ok()).await;
         assert_eq!((s["connected"].clone(), s["paused"].clone(), s["version"].clone()), (json!(true), json!(true), json!("0.1.0")));
         hub.abort();

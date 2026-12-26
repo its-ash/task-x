@@ -70,13 +70,40 @@ fn check_target(url: &url::Url) -> Result<(), ToolError> {
         return Err(private_target(host));
     }
     let Some(port) = url.port_or_known_default() else { return Ok(()) };
-    // A failed lookup is left to the request, which reports it in its own terms.
-    if let Ok(addrs) = (name.as_str(), port).to_socket_addrs() {
-        if addrs.map(|a| a.ip()).any(blocked_ip) {
-            return Err(private_target(host));
-        }
+    let addrs: Vec<_> = (name.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|_| ToolError::new(ToolErrorKind::Failed, format!("could not resolve {host}")))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(ToolError::new(ToolErrorKind::Failed, format!("could not resolve {host}")));
+    }
+    if addrs.iter().any(|a| blocked_ip(a.ip())) {
+        return Err(private_target(host));
     }
     Ok(())
+}
+
+/// Resolves names at connect time and refuses any address `web_fetch` would not fetch, so a name
+/// that later points at a private address cannot slip through after `check_target`.
+struct PublicOnlyDns;
+
+impl reqwest::dns::Resolve for PublicOnlyDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let host = name.as_str().to_owned();
+            let addrs = tokio::task::spawn_blocking(move || (host.as_str(), 0).to_socket_addrs().map(|i| i.collect::<Vec<_>>()))
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+            if addrs.is_empty() {
+                return Err("no addresses".into());
+            }
+            if addrs.iter().any(|a| blocked_ip(a.ip())) {
+                return Err("resolved to a local or private address".into());
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
 }
 
 fn client() -> Result<reqwest::Client, ToolError> {
@@ -91,43 +118,51 @@ fn client() -> Result<reqwest::Client, ToolError> {
             a.follow()
         }
     });
-    reqwest::Client::builder().user_agent(USER_AGENT).timeout(FETCH_TIMEOUT).redirect(redirects).build().map_err(fail)
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(FETCH_TIMEOUT)
+        .redirect(redirects)
+        .dns_resolver(PublicOnlyDns)
+        .build()
+        .map_err(fail)
 }
 
 pub fn tools() -> Vec<ToolDef> {
-    vec![tool(
-        "web_fetch",
-        "Fetch one http(s) URL (docs, API references, widget or embed pages). Returns the page as readable text, or the raw source with format \"source\" (use it to copy embed code, scripts, or JSON). Follows redirects.",
-        Permission::Network,
-        || {
-            object(
-                json!({
-                    "url": { "type": "string", "description": "http:// or https:// URL" },
-                    "format": { "type": "string", "enum": ["text", "source"], "description": "text (default): HTML reduced to readable text. source: the body as sent." },
-                    "maxChars": int("Max characters returned (default 20000, max 50000)", 1),
-                    "offset": int("Skip this many characters first, to read a long page in parts", 0),
-                }),
-                &["url"],
-            )
-        },
-        web_fetch,
-    ),
-    tool(
-        "web_search",
-        "Search the web and get the top results (title, URL, snippet). Use it for current facts, error messages, library versions, or to find the docs page, then read a result with web_fetch.",
-        Permission::Network,
-        || {
-            object(
-                json!({
-                    "query": { "type": "string", "description": "What to search for" },
-                    "count": int("How many results (default 8, max 20)", 1),
-                    "site": { "type": "string", "description": "Only results from this domain, e.g. docs.rs" },
-                }),
-                &["query"],
-            )
-        },
-        web_search,
-    )]
+    vec![
+        tool(
+            "web_fetch",
+            "Fetch one http(s) URL (docs, API references, widget or embed pages). Returns the page as readable text, or the raw source with format \"source\" (use it to copy embed code, scripts, or JSON). Follows redirects.",
+            Permission::Network,
+            || {
+                object(
+                    json!({
+                        "url": { "type": "string", "description": "http:// or https:// URL" },
+                        "format": { "type": "string", "enum": ["text", "source"], "description": "text (default): HTML reduced to readable text. source: the body as sent." },
+                        "maxChars": int("Max characters returned (default 20000, max 50000)", 1),
+                        "offset": int("Skip this many characters first, to read a long page in parts", 0),
+                    }),
+                    &["url"],
+                )
+            },
+            web_fetch,
+        ),
+        tool(
+            "web_search",
+            "Search the web and get the top results (title, URL, snippet). Use it for current facts, error messages, library versions, or to find the docs page, then read a result with web_fetch.",
+            Permission::Network,
+            || {
+                object(
+                    json!({
+                        "query": { "type": "string", "description": "What to search for" },
+                        "count": int("How many results (default 8, max 20)", 1),
+                        "site": { "type": "string", "description": "Only results from this domain, e.g. docs.rs" },
+                    }),
+                    &["query"],
+                )
+            },
+            web_search,
+        ),
+    ]
 }
 
 const SEARCH_URL: &str = "https://html.duckduckgo.com/html/";
@@ -137,7 +172,8 @@ const MAX_QUERY_CHARS: usize = 400;
 
 static RESULT_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?is)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#).expect("regex"));
-static RESULT_SNIPPET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?is)class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|td|div)>"#).expect("regex"));
+static RESULT_SNIPPET: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</(?:a|td|div)>"#).expect("regex"));
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -196,13 +232,19 @@ fn web_search(ctx: &ToolCtx, input: serde_json::Value) -> ToolResult {
     let cancel = ctx.cancel.clone();
     let html: String = tokio::runtime::Handle::current().block_on(async {
         let send = async {
-            let fail = |e: reqwest::Error| ToolError::new(if e.is_timeout() { ToolErrorKind::Timeout } else { ToolErrorKind::Failed }, format!("search failed: {e}"));
-            let url = url::Url::parse_with_params(SEARCH_URL, [("q", q.as_str()), ("kl", "wt-wt")]).map_err(|e| ToolError::invalid(e.to_string()))?;
+            let fail = |e: reqwest::Error| {
+                ToolError::new(if e.is_timeout() { ToolErrorKind::Timeout } else { ToolErrorKind::Failed }, format!("search failed: {e}"))
+            };
+            let url = url::Url::parse_with_params(SEARCH_URL, [("q", q.as_str()), ("kl", "wt-wt")])
+                .map_err(|e| ToolError::invalid(e.to_string()))?;
             let r = client()?.get(url).send().await.map_err(fail)?;
             let status = r.status();
             let body = r.text().await.map_err(fail)?;
             if !status.is_success() {
-                return Err(ToolError::new(ToolErrorKind::Failed, format!("the search service answered HTTP {status}; try again, or fetch a known docs URL with web_fetch")));
+                return Err(ToolError::new(
+                    ToolErrorKind::Failed,
+                    format!("the search service answered HTTP {status}; try again, or fetch a known docs URL with web_fetch"),
+                ));
             }
             Ok(body)
         };
@@ -403,7 +445,10 @@ mod tests {
             <div class="result"><a class="result__a" href="https://serde.rs/">Serde</a><a class="result__snippet">Home</a></div>"#;
         let r = parse_results(html, 5);
         assert_eq!(r.len(), 2, "the ad is left out: {r:?}");
-        assert_eq!((r[0]["url"].as_str(), r[0]["title"].as_str(), r[0]["snippet"].as_str()), (Some("https://docs.rs/serde"), Some("serde - Rust"), Some("A serialization framework.")));
+        assert_eq!(
+            (r[0]["url"].as_str(), r[0]["title"].as_str(), r[0]["snippet"].as_str()),
+            (Some("https://docs.rs/serde"), Some("serde - Rust"), Some("A serialization framework."))
+        );
         assert_eq!(r[1]["url"], "https://serde.rs/");
         assert_eq!(parse_results(html, 1).len(), 1);
     }
@@ -436,5 +481,6 @@ mod tests {
         for u in ["https://1.1.1.1/", "https://[2606:4700:4700::1111]/"] {
             assert!(ok(u), "{u} is a public address");
         }
+        assert!(!ok("https://this-name-should-not-resolve.invalid/"), "a failed lookup is refused");
     }
 }

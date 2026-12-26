@@ -1,24 +1,26 @@
 use crate::db::{DeviceKind, DeviceRow, RelayDb, now_ms};
 use crate::hub::{Outbound, RelayHub};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path as AxumPath, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
+use axum::extract::{ConnectInfo, Path as AxumPath, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::services::ServeDir;
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CLAIM_PER_MIN: u32 = 12;
+const MAX_REGISTER_PER_MIN: u32 = 6;
 
 struct RateEntry {
     count: u32,
@@ -29,6 +31,7 @@ pub struct AppState {
     pub db: RelayDb,
     pub hub: RelayHub,
     claim_rates: Mutex<HashMap<String, RateEntry>>,
+    register_rates: Mutex<HashMap<String, RateEntry>>,
 }
 
 impl AppState {
@@ -37,18 +40,24 @@ impl AppState {
             db: RelayDb::open(db_path)?,
             hub: RelayHub::new(),
             claim_rates: Mutex::new(HashMap::new()),
+            register_rates: Mutex::new(HashMap::new()),
         }))
     }
 
     fn check_rate(&self, ip: &str) -> bool {
+        Self::hit(&self.claim_rates, ip, MAX_CLAIM_PER_MIN)
+    }
+
+    fn check_register(&self, ip: &str) -> bool {
+        Self::hit(&self.register_rates, ip, MAX_REGISTER_PER_MIN)
+    }
+
+    fn hit(map: &Mutex<HashMap<String, RateEntry>>, ip: &str, max: u32) -> bool {
         let now = now_ms();
-        let mut map = self.claim_rates.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut map = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.retain(|_, e| e.reset_at >= now);
         let entry = map.entry(ip.to_owned()).or_insert(RateEntry { count: 0, reset_at: now + 60_000 });
-        if entry.reset_at < now {
-            entry.count = 0;
-            entry.reset_at = now + 60_000;
-        }
-        if entry.count >= MAX_CLAIM_PER_MIN {
+        if entry.count >= max {
             return false;
         }
         entry.count += 1;
@@ -64,20 +73,55 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
-fn client_ip(headers: &HeaderMap) -> String {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("unknown")
-        .to_owned()
+fn trust_proxy() -> bool {
+    std::env::var("RELAY_TRUST_PROXY").ok().as_deref() == Some("1")
+}
+
+fn client_ip(headers: &HeaderMap, addr: SocketAddr) -> String {
+    if trust_proxy()
+        && let Some(ip) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return ip.to_owned();
+    }
+    addr.ip().to_string()
+}
+
+fn allowed_origin(origin: &HeaderValue) -> bool {
+    let Ok(o) = origin.to_str() else { return false };
+    o == "https://agent.itsash.in"
+        || o.starts_with("http://127.0.0.1:")
+        || o.starts_with("http://localhost:")
+        || o.starts_with("http://[::1]:")
+        || o.starts_with("https://127.0.0.1:")
+        || o.starts_with("https://localhost:")
+        || o.starts_with("vscode-webview://")
+}
+
+fn unauthorized() -> Response {
+    (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response()
+}
+
+fn db_error() -> Response {
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "database error" }))).into_response()
+}
+
+fn authed(st: &AppState, headers: &HeaderMap) -> Result<DeviceRow, Response> {
+    let Some(token) = bearer(headers) else { return Err(unauthorized()) };
+    match st.db.auth_token(token) {
+        Ok(Some(dev)) => Ok(dev),
+        Ok(None) => Err(unauthorized()),
+        Err(_) => Err(db_error()),
+    }
 }
 
 pub fn router(state: Arc<AppState>, static_dir: Option<&Path>) -> Router {
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(AllowOrigin::predicate(|origin, _| allowed_origin(origin)))
         .allow_methods(Any)
         .allow_headers(Any);
 
@@ -113,18 +157,24 @@ struct RegisterBody {
 
 async fn register_machine(
     State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     body: Option<Json<RegisterBody>>,
 ) -> impl IntoResponse {
+    if !st.check_register(&client_ip(&headers, addr)) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Too many registrations. Wait a minute." }))).into_response();
+    }
     let name = body.map(|b| b.0.name).unwrap_or_default();
     match st.db.register_machine(&name) {
         Ok(reg) => (StatusCode::CREATED, Json(json!(reg))).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(_) => db_error(),
     }
 }
 
 async fn create_pairing(State(st): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
-    let Some(dev) = bearer(&headers).and_then(|t| st.db.auth_token(t)) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    let dev = match authed(&st, &headers) {
+        Ok(d) => d,
+        Err(r) => return r,
     };
     match st.db.create_pairing(&dev.group_id, &dev.id) {
         Ok(pair) => (StatusCode::CREATED, Json(json!(pair))).into_response(),
@@ -145,10 +195,11 @@ struct ClaimBody {
 
 async fn claim_pairing(
     State(st): State<Arc<AppState>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<ClaimBody>,
 ) -> impl IntoResponse {
-    if !st.check_rate(&client_ip(&headers)) {
+    if !st.check_rate(&client_ip(&headers, addr)) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Too many pairing attempts. Wait a minute." }))).into_response();
     }
     let kind = if body.kind == "machine" { DeviceKind::Machine } else { DeviceKind::Mobile };
@@ -159,8 +210,9 @@ async fn claim_pairing(
 }
 
 async fn list_devices(State(st): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
-    let Some(dev) = bearer(&headers).and_then(|t| st.db.auth_token(t)) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    let dev = match authed(&st, &headers) {
+        Ok(d) => d,
+        Err(r) => return r,
     };
     let devices = st.db.list_devices(&dev.group_id);
     Json(json!({ "selfId": dev.id, "groupId": dev.group_id, "devices": devices })).into_response()
@@ -171,8 +223,9 @@ async fn revoke_device(
     headers: HeaderMap,
     AxumPath(target_id): AxumPath<String>,
 ) -> impl IntoResponse {
-    let Some(dev) = bearer(&headers).and_then(|t| st.db.auth_token(t)) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    let dev = match authed(&st, &headers) {
+        Ok(d) => d,
+        Err(r) => return r,
     };
     if !st.db.revoke_device(&dev.group_id, &target_id) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "Device not found" }))).into_response();
@@ -192,8 +245,9 @@ async fn register_push(
     headers: HeaderMap,
     Json(body): Json<PushBody>,
 ) -> impl IntoResponse {
-    let Some(dev) = bearer(&headers).and_then(|t| st.db.auth_token(t)) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    let dev = match authed(&st, &headers) {
+        Ok(d) => d,
+        Err(r) => return r,
     };
     let tok = body.push_token.as_deref().map(str::trim).filter(|s| !s.is_empty());
     st.db.set_push_token(&dev.id, tok);
@@ -205,7 +259,13 @@ async fn ws_upgrade(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let header_device = bearer(&headers).and_then(|t| st.db.auth_token(t));
+    let header_device = match bearer(&headers) {
+        Some(t) => match st.db.auth_token(t) {
+            Ok(d) => d,
+            Err(_) => return db_error(),
+        },
+        None => None,
+    };
     ws.max_message_size(10 * 1024 * 1024)
         .on_upgrade(move |socket| handle_socket(socket, st, header_device))
 }
@@ -242,7 +302,21 @@ async fn handle_socket(socket: WebSocket, st: Arc<AppState>, header_device: Opti
         }
     };
 
-    let device = header_device.or_else(|| hello["token"].as_str().and_then(|t| st.db.auth_token(t)));
+    let device = match header_device {
+        Some(d) => Some(d),
+        None => match hello["token"].as_str() {
+            Some(t) => match st.db.auth_token(t) {
+                Ok(d) => d,
+                Err(_) => {
+                    let _ = tx.try_send(Outbound::Close(1011, "database error"));
+                    drop(tx);
+                    let _ = writer.await;
+                    return;
+                }
+            },
+            None => None,
+        },
+    };
     let Some(device) = device else {
         let _ = tx.try_send(Outbound::Close(4003, "Invalid token"));
         drop(tx);

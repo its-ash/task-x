@@ -69,7 +69,7 @@ Run `task-x-runtime --help` for every option.
 
 - **Settings dialog** (the button beside the model picker, labelled with the edit mode): the edit mode, Loop Mode, and Auto-commit.
 - **Edit mode** (`task-x.agent.editMode`). Commands always run in the OS sandbox where one is available, so they can write only inside the workspace, temp folders, and build caches.
-  - *Auto* (default): every tool runs without asking, MCP tools included.
+  - *Auto* (default): ordinary tools run without asking, MCP tools included. Commands that delete files still ask, and Chrome-mode `browser` calls still ask.
   - *Safe*: free inside the project (edits, deletes, and sandboxed commands; edits and deletes can be undone). Asks before anything that can write or delete beyond it: installs, git writes, network calls, files from outside the workspace, MCP tools, and commands when the OS sandbox is off (always on Windows).
   - *Ask*: asks before every edit, delete, and command.
   - In every mode, `task-x.agent.denyTools` refuses a tool and `task-x.agent.allowTools` never asks. With Claude Code as the engine, Ask sends each edit and command to you; Safe keeps Claude Code's own sandbox and asks before MCP tools.

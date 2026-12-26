@@ -69,10 +69,14 @@ pub fn remove(data_dir: &Path, name: &str) -> bool {
 /// Whether `u` is under the start page: same host, and a path inside the start's folder.
 fn in_scope(start: &url::Url, u: &url::Url) -> bool {
     let base = start.path().rsplit_once('/').map_or("/", |(d, _)| d);
-    u.host_str() == start.host_str() && u.path().starts_with(base) && !u.path().rsplit('/').next().is_some_and(|f| {
-        let f = f.to_ascii_lowercase();
-        [".png", ".jpg", ".jpeg", ".gif", ".svg", ".zip", ".gz", ".pdf", ".css", ".js", ".woff", ".woff2", ".ico"].iter().any(|x| f.ends_with(x))
-    })
+    u.host_str() == start.host_str()
+        && u.path().starts_with(base)
+        && !u.path().rsplit('/').next().is_some_and(|f| {
+            let f = f.to_ascii_lowercase();
+            [".png", ".jpg", ".jpeg", ".gif", ".svg", ".zip", ".gz", ".pdf", ".css", ".js", ".woff", ".woff2", ".ico"]
+                .iter()
+                .any(|x| f.ends_with(x))
+        })
 }
 
 /// Crawls and indexes one source, calling `progress(pages done, pages queued)` as it goes.
@@ -132,7 +136,17 @@ pub async fn add(
                 let texts: Vec<String> = batch.iter().map(semantic::embed_text).collect();
                 let vecs = providers.embed(cfg, &texts, cancel).await.map_err(|e| format!("embedding failed: {}", e.message))?;
                 for (p, v) in batch.iter().zip(vecs) {
-                    store.add(semantic::Piece { source: p.source.clone(), start: p.start, end: p.end, title: p.title.clone(), text: p.text.clone() }, v, true);
+                    store.add(
+                        semantic::Piece {
+                            source: p.source.clone(),
+                            start: p.start,
+                            end: p.end,
+                            title: p.title.clone(),
+                            text: p.text.clone(),
+                        },
+                        v,
+                        true,
+                    );
                 }
             }
         }
@@ -154,7 +168,9 @@ pub async fn add(
     let p = path(data_dir, name).ok_or("invalid name")?;
     std::fs::create_dir_all(dir(data_dir)).map_err(|e| e.to_string())?;
     std::fs::write(&p, serde_json::to_vec(&src).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    Ok(json!({ "name": name, "url": src.url, "pages": pages, "chunks": chunks, "semantic": !src.model.is_empty(), "skipped": errors.len() }))
+    Ok(
+        json!({ "name": name, "url": src.url, "pages": pages, "chunks": chunks, "semantic": !src.model.is_empty(), "skipped": errors.len() }),
+    )
 }
 
 /// The best chunks for `query` in one source or all of them: by embedding when the source has
@@ -190,7 +206,9 @@ pub async fn search(
             }
             None => semantic::keyword_search(&src.store.chunks, query, k, |_| true),
         };
-        hits.extend(found.into_iter().map(|(s, c)| (s, json!({ "source": name, "url": c.source, "title": c.title, "score": (s * 1000.0).round() / 1000.0, "text": c.text }))));
+        hits.extend(found.into_iter().map(|(s, c)| {
+            (s, json!({ "source": name, "url": c.source, "title": c.title, "score": (s * 1000.0).round() / 1000.0, "text": c.text }))
+        }));
     }
     hits.sort_by(|a, b| b.0.total_cmp(&a.0));
     Ok(json!({ "query": query, "results": hits.into_iter().take(k).map(|(_, v)| v).collect::<Vec<_>>() }))
@@ -214,7 +232,9 @@ mod tests {
     fn sources_are_listed_searched_and_removed() {
         let dir = std::env::temp_dir().join(format!("task-x-docs-{}", std::process::id()));
         let mut store = Store::default();
-        for p in semantic::doc_pieces("https://x.dev/a", "Client", "Build a client with Client::builder().\n\nTimeouts are set per request.") {
+        for p in
+            semantic::doc_pieces("https://x.dev/a", "Client", "Build a client with Client::builder().\n\nTimeouts are set per request.")
+        {
             store.add(p, Vec::new(), true);
         }
         let src = Source { name: "x".into(), url: "https://x.dev/".into(), pages: 1, indexed_ms: 1, model: String::new(), store };

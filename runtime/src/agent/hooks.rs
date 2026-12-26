@@ -61,7 +61,13 @@ impl Event {
     pub fn can_block(self) -> bool {
         matches!(
             self,
-            Self::BeforeTask | Self::BeforeTool | Self::BeforeEdit | Self::BeforeValidation | Self::UserPromptSubmit | Self::Stop | Self::SubagentStop
+            Self::BeforeTask
+                | Self::BeforeTool
+                | Self::BeforeEdit
+                | Self::BeforeValidation
+                | Self::UserPromptSubmit
+                | Self::Stop
+                | Self::SubagentStop
         )
     }
 
@@ -90,7 +96,16 @@ impl Event {
 pub fn claude_tool_name(tool: &str) -> &str {
     match tool {
         "run_command" | "run_tests" | "check_build" | "run_linter" | "format_code" => "Bash",
-        "replace_text" | "edit_files" | "apply_patch" | "insert_at_line" | "delete_range" | "replace_all" | "replace_symbol_body" | "insert_after_symbol" | "ast_replace" | "fast_apply_edit" => "Edit",
+        "replace_text"
+        | "edit_files"
+        | "apply_patch"
+        | "insert_at_line"
+        | "delete_range"
+        | "replace_all"
+        | "replace_symbol_body"
+        | "insert_after_symbol"
+        | "ast_replace"
+        | "fast_apply_edit" => "Edit",
         "create_file" => "Write",
         "read_file" | "read_range" | "read_symbol" | "read_multiple_files" | "get_file_outline" => "Read",
         "search_text" | "search_regex" | "multi_search" | "find_symbol" | "find_references" => "Grep",
@@ -282,7 +297,9 @@ pub fn parse_claude(v: &Value, root: &Path, trusted: bool) -> Vec<Hook> {
         for g in groups.as_array().into_iter().flatten() {
             let matcher = g["matcher"].as_str().map(str::trim).filter(|m| !m.is_empty() && *m != "*").map(str::to_owned);
             for h in g["hooks"].as_array().into_iter().flatten() {
-                let Some(cmd) = h["command"].as_str().filter(|c| !c.trim().is_empty() && h["type"].as_str().unwrap_or("command") == "command") else {
+                let Some(cmd) =
+                    h["command"].as_str().filter(|c| !c.trim().is_empty() && h["type"].as_str().unwrap_or("command") == "command")
+                else {
                     continue;
                 };
                 out.push(Hook {
@@ -360,17 +377,22 @@ pub fn run(hooks: &[Hook], ctx: &HookContext, cwd: &Path, cancel: &CancellationT
     for h in hooks.iter().filter(|h| h.event == ctx.event) {
         if let (Some(m), Some(t)) = (&h.matcher, &ctx.tool_name) {
             let alias = claude_tool_name(t);
-            if !Regex::new(&format!("^(?:{m})$")).is_ok_and(|r| r.is_match(t) || r.is_match(alias)) && !Regex::new(m).is_ok_and(|r| r.is_match(t)) {
+            if !Regex::new(&format!("^(?:{m})$")).is_ok_and(|r| r.is_match(t) || r.is_match(alias))
+                && !Regex::new(m).is_ok_and(|r| r.is_match(t))
+            {
                 continue;
             }
         }
         let timeout = Duration::from_millis(h.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(MAX_TIMEOUT_MS));
         let started = std::time::Instant::now();
-        let (success, code, raw, stdout, stderr) = match crate::tools::exec::run_with_input(&h.command, cwd, ".", timeout, cancel, Some(&input)) {
-            Ok(o) if o.timed_out => (false, None, o.stdout.clone(), kept(&o.stdout), Some(format!("hook timed out after {}ms", timeout.as_millis()))),
-            Ok(o) => (o.success, o.exit_code, o.stdout.clone(), kept(&o.stdout), kept(&o.stderr)),
-            Err(e) => (false, None, String::new(), None, kept(&e.message)),
-        };
+        let (success, code, raw, stdout, stderr) =
+            match crate::tools::exec::run_with_input(&h.command, cwd, ".", timeout, cancel, Some(&input)) {
+                Ok(o) if o.timed_out => {
+                    (false, None, o.stdout.clone(), kept(&o.stdout), Some(format!("hook timed out after {}ms", timeout.as_millis())))
+                }
+                Ok(o) => (o.success, o.exit_code, o.stdout.clone(), kept(&o.stdout), kept(&o.stderr)),
+                Err(e) => (false, None, String::new(), None, kept(&e.message)),
+            };
         let failed_blocks = if h.claude { code == Some(CLAUDE_BLOCK_EXIT) } else { !success };
         let mut r = HookResult {
             command: h.command.join(" "),
@@ -398,7 +420,11 @@ mod tests {
     use super::*;
 
     fn hook(event: Event, script: &str, matcher: Option<&str>) -> Hook {
-        Hook { matcher: matcher.map(Into::into), timeout_ms: Some(5_000), ..Hook::new(event, vec!["sh".into(), "-c".into(), script.into()]) }
+        Hook {
+            matcher: matcher.map(Into::into),
+            timeout_ms: Some(5_000),
+            ..Hook::new(event, vec!["sh".into(), "-c".into(), script.into()])
+        }
     }
 
     #[test]
@@ -438,7 +464,8 @@ mod tests {
     fn json_answers_block_approve_rewrite_and_add_context() {
         let cwd = std::env::temp_dir();
         let c = CancellationToken::new();
-        let ctx = HookContext::new(Event::BeforeTool, Some("run_command"), serde_json::json!({ "input": { "command": ["rm", "-rf", "x"] } }));
+        let ctx =
+            HookContext::new(Event::BeforeTool, Some("run_command"), serde_json::json!({ "input": { "command": ["rm", "-rf", "x"] } }));
         let block = vec![hook(Event::BeforeTool, r#"echo '{"decision":"block","reason":"no rm"}'"#, Some("Bash"))];
         let r = Outcome::from_results(run(&block, &ctx, &cwd, &c));
         assert_eq!(r.blocked().map(HookResult::message).as_deref(), Some("no rm"), "a Claude matcher matches the task-x tool");

@@ -137,7 +137,14 @@ fn execute(c: &ToolCtx, cmd: &Command, extra: &[String], timeout: Duration) -> R
         }
         argv.extend(extra.iter().cloned());
     }
-    exec::run_sandboxed(&argv, &abs, &label, timeout, &c.cancel, &exec::Sandbox { writable_root: &c.root, terminal: true, task_id: c.task_id.as_deref() })
+    exec::run_sandboxed(
+        &argv,
+        &abs,
+        &label,
+        timeout,
+        &c.cancel,
+        &exec::Sandbox { writable_root: &c.root, terminal: true, task_id: c.task_id.as_deref() },
+    )
 }
 
 fn validate_args(args: &[String]) -> Result<(), ToolError> {
@@ -166,7 +173,7 @@ fn run_kind(c: &ToolCtx, input: Value, kind: Kind) -> ToolResult {
     if matches!(kind, Kind::Format) && out.success {
         // Formatters rewrite files; refresh the index so later reads and edits see the new content.
         if let Some(w) = c.workspace.write().expect("workspace lock").as_mut() {
-            w.refresh();
+            let _ = w.rescan();
         }
         c.seen.lock().expect("seen lock").clear();
     }
@@ -290,7 +297,11 @@ fn segment_deletes(words: &[String]) -> bool {
         let rest = &words[i + 1..];
         let has = |a: &str| rest.iter().any(|r| r == a);
         return DELETERS.contains(&base)
-            || (base == "find" && (has("-delete") || rest.windows(2).any(|p| p[0].starts_with("-exec") && DELETERS.contains(&p[1].rsplit('/').next().unwrap_or(&p[1])))))
+            || (base == "find"
+                && (has("-delete")
+                    || rest
+                        .windows(2)
+                        .any(|p| p[0].starts_with("-exec") && DELETERS.contains(&p[1].rsplit('/').next().unwrap_or(&p[1])))))
             || (base == "git" && git_subcommand(rest).is_some_and(|sub| sub == "clean" || sub == "rm"));
     }
     false
@@ -307,7 +318,9 @@ pub fn command_deletes(input: &Value) -> Option<String> {
     let mut words: Vec<String> = Vec::new();
     for (n, a) in argv.iter().enumerate() {
         // A shell script: its own words, split the same way.
-        let shell = n > 0 && argv[n - 1] == "-c" && argv.first().is_some_and(|s| ["sh", "bash", "zsh", "dash", "fish"].contains(&s.rsplit('/').next().unwrap_or(s)));
+        let shell = n > 0
+            && argv[n - 1] == "-c"
+            && argv.first().is_some_and(|s| ["sh", "bash", "zsh", "dash", "fish"].contains(&s.rsplit('/').next().unwrap_or(s)));
         if shell {
             words.push(";".into());
             words.extend(split_args(&a.replace(['\n', ';', '|', '&', '(', ')'], " ; ")));
@@ -397,7 +410,7 @@ fn run(c: &ToolCtx, input: Value, check: bool) -> ToolResult {
     }
     // Commands can change files: refresh the index and require re-reads before edits.
     if let Some(w) = c.workspace.write().expect("workspace lock").as_mut() {
-        w.refresh();
+        let _ = w.rescan();
     }
     c.seen.lock().expect("seen lock").clear();
     Ok(json!({ "result": out }))

@@ -111,7 +111,12 @@ fn squash(s: &str) -> String {
 
 /// `(pid, parent pid, full command line)` of every process; empty where `ps` is missing.
 fn process_lines() -> Vec<(u32, u32, String)> {
-    let Ok(out) = std::process::Command::new("ps").args(["-A", "-ww", "-o", "pid=,ppid=,command="]).stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+    let Ok(out) = std::process::Command::new("ps")
+        .args(["-A", "-ww", "-o", "pid=,ppid=,command="])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
         return Vec::new();
     };
     String::from_utf8_lossy(&out.stdout)
@@ -140,7 +145,8 @@ fn matching_under(root: u32, command: &str) -> Vec<u32> {
         tree.extend(all.iter().filter(|(p, pp, _)| *pp == parent && *p > 1 && !tree.contains(p)).map(|(p, ..)| *p).collect::<Vec<_>>());
         i += 1;
     }
-    let hits: Vec<(u32, u32)> = all.iter().filter(|(p, _, c)| *p != root && tree.contains(p) && squash(c).contains(&needle)).map(|(p, pp, _)| (*p, *pp)).collect();
+    let hits: Vec<(u32, u32)> =
+        all.iter().filter(|(p, _, c)| *p != root && tree.contains(p) && squash(c).contains(&needle)).map(|(p, pp, _)| (*p, *pp)).collect();
     hits.iter().filter(|(_, pp)| !hits.iter().any(|(h, _)| h == pp)).map(|(p, _)| *p).collect()
 }
 
@@ -194,7 +200,11 @@ impl ProcTracker {
         match ev["type"].as_str() {
             Some("toolStarted") => {
                 let Some(call_id) = ev["callId"].as_str() else { return };
-                let tool = ev["tool"].as_str().unwrap_or_default().strip_prefix("mcp__task-x__").unwrap_or_else(|| ev["tool"].as_str().unwrap_or_default());
+                let tool = ev["tool"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .strip_prefix("mcp__task-x__")
+                    .unwrap_or_else(|| ev["tool"].as_str().unwrap_or_default());
                 let input = &ev["input"];
                 let cmd = input["CommandLine"]
                     .as_str()
@@ -204,7 +214,15 @@ impl ProcTracker {
                     .filter(|s| !s.is_empty());
                 let is_proc_tool = matches!(
                     tool,
-                    "run_command" | "run_shell_command" | "Bash" | "run_tests" | "check_build" | "run_linter" | "format_code" | "execute_command" | "shell"
+                    "run_command"
+                        | "run_shell_command"
+                        | "Bash"
+                        | "run_tests"
+                        | "check_build"
+                        | "run_linter"
+                        | "format_code"
+                        | "execute_command"
+                        | "shell"
                 );
                 if !is_proc_tool && cmd.is_none() {
                     return;
@@ -304,13 +322,34 @@ fn infer_validation_tool(tool: &str, cmd: Option<&str>) -> Option<&'static str> 
         _ => {}
     }
     let c = cmd?.trim();
-    if c.contains("cargo test") || c.contains("cargo nextest") || c.contains("pytest") || c.contains("go test") || c.contains("vitest") || c.contains("jest") || (c.contains("npm ") && c.contains(" test")) || (c.contains("pnpm ") && c.contains(" test")) || (c.contains("bun ") && c.contains(" test")) {
+    if c.contains("cargo test")
+        || c.contains("cargo nextest")
+        || c.contains("pytest")
+        || c.contains("go test")
+        || c.contains("vitest")
+        || c.contains("jest")
+        || (c.contains("npm ") && c.contains(" test"))
+        || (c.contains("pnpm ") && c.contains(" test"))
+        || (c.contains("bun ") && c.contains(" test"))
+    {
         Some("run_tests")
-    } else if c.contains("cargo clippy") || c.contains("eslint") || c.contains("oxlint") || c.contains("biome check") || c.contains("ruff check") || c.contains("golangci-lint") {
+    } else if c.contains("cargo clippy")
+        || c.contains("eslint")
+        || c.contains("oxlint")
+        || c.contains("biome check")
+        || c.contains("ruff check")
+        || c.contains("golangci-lint")
+    {
         Some("run_linter")
     } else if c.contains("cargo fmt") || c.contains("rustfmt") || c.contains("prettier") || c.contains("ruff format") {
         Some("format_code")
-    } else if c.contains("cargo check") || c.contains("cargo build") || c.contains("tsc") || (c.contains("npm ") && c.contains(" build")) || (c.contains("pnpm ") && c.contains(" build")) || c.contains("go build") {
+    } else if c.contains("cargo check")
+        || c.contains("cargo build")
+        || c.contains("tsc")
+        || (c.contains("npm ") && c.contains(" build"))
+        || (c.contains("pnpm ") && c.contains(" build"))
+        || c.contains("go build")
+    {
         Some("check_build")
     } else {
         None
@@ -355,8 +394,7 @@ impl ChangeTracker {
         ]
         .iter()
         .filter(|(_, tool, cmds)| {
-            !cmds.is_empty()
-                && !self.validations.iter().any(|v| v.tool == *tool || (*tool == "check_build" && v.tool == "get_diagnostics"))
+            !cmds.is_empty() && !self.validations.iter().any(|v| v.tool == *tool || (*tool == "check_build" && v.tool == "get_diagnostics"))
         })
         .map(|(name, _, cmds)| format!("{name} ({})", cmds[0].argv.join(" ")))
         .collect()
@@ -369,14 +407,11 @@ impl ChangeTracker {
         }
         let p = Path::new(s);
         let rel_path = if p.is_absolute() {
-            p.strip_prefix(&self.root)
-                .ok()
-                .or_else(|| self.canon_root.as_ref().and_then(|cr| p.strip_prefix(cr).ok()))
-                .or_else(|| {
-                    let cp = std::fs::canonicalize(p).ok()?;
-                    self.canon_root.as_ref().and_then(|cr| cp.strip_prefix(cr).ok()).map(|_| ())?;
-                    None
-                })
+            p.strip_prefix(&self.root).ok().or_else(|| self.canon_root.as_ref().and_then(|cr| p.strip_prefix(cr).ok())).or_else(|| {
+                let cp = std::fs::canonicalize(p).ok()?;
+                self.canon_root.as_ref().and_then(|cr| cp.strip_prefix(cr).ok()).map(|_| ())?;
+                None
+            })
         } else {
             Some(p)
         };
@@ -412,7 +447,24 @@ impl ChangeTracker {
             return;
         }
         let Some(obj) = v.as_object() else { return };
-        for key in ["Path", "path", "file_path", "TargetFile", "file", "notebook_path", "from", "to", "src", "dst", "source", "dest", "destination", "old_path", "new_path", "target"] {
+        for key in [
+            "Path",
+            "path",
+            "file_path",
+            "TargetFile",
+            "file",
+            "notebook_path",
+            "from",
+            "to",
+            "src",
+            "dst",
+            "source",
+            "dest",
+            "destination",
+            "old_path",
+            "new_path",
+            "target",
+        ] {
             if let Some(s) = obj.get(key).and_then(Value::as_str) {
                 if let Some(rel) = self.normalize_rel(s) {
                     out.push(rel);
@@ -465,12 +517,7 @@ impl ChangeTracker {
             let ok = ev["ok"].as_bool().unwrap_or(false);
             if let Some((vtool, cmd)) = self.pending_cmds.remove(call_id) {
                 let out = ev["output"].as_str().unwrap_or_default().lines().next().unwrap_or(if ok { "passed" } else { "failed" });
-                self.validations.push(ValidationRun {
-                    tool: vtool,
-                    command: cmd,
-                    success: ok,
-                    summary: clip(out, 200),
-                });
+                self.validations.push(ValidationRun { tool: vtool, command: cmd, success: ok, summary: clip(out, 200) });
             }
             let pending = self.pending_edits.remove(call_id);
             if ok {
@@ -559,36 +606,33 @@ pub fn sync_agy_mcp_at(
     if !config_path.exists() && !state_path.exists() && !use_task_tools && disabled_mcp.is_empty() && !chrome {
         return;
     }
-    let original: Value = std::fs::read_to_string(config_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| json!({}));
+    let original: Value = match std::fs::read_to_string(config_path) {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(v) => v,
+            Err(_) => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(_) => return,
+    };
     if !original.is_object() {
         return;
     }
     let mut root = original.clone();
-    let raw_state: Option<Value> = std::fs::read_to_string(state_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok());
-    let mut prev_stashed: serde_json::Map<String, Value> = raw_state
-        .as_ref()
-        .and_then(|v| v["mcpServers"].as_object())
-        .cloned()
-        .unwrap_or_default();
-    let legacy_managed: HashSet<String> = raw_state
-        .as_ref()
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect();
+    let raw_state: Option<Value> = match std::fs::read_to_string(state_path) {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(v) => Some(v),
+            Err(_) => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return,
+    };
+    let mut prev_stashed: serde_json::Map<String, Value> =
+        raw_state.as_ref().and_then(|v| v["mcpServers"].as_object()).cloned().unwrap_or_default();
+    let legacy_managed: HashSet<String> =
+        raw_state.as_ref().and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
 
     let disabled_lower: HashSet<String> = disabled_mcp.iter().map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect();
-    let servers = root
-        .as_object_mut()
-        .unwrap()
-        .entry("mcpServers")
-        .or_insert_with(|| json!({}));
+    let servers = root.as_object_mut().unwrap().entry("mcpServers").or_insert_with(|| json!({}));
     let Some(map) = servers.as_object_mut() else { return };
 
     // Migrate any legacy array-tracked entries before processing.
@@ -703,10 +747,7 @@ pub fn agy_toolless_home() -> Option<PathBuf> {
     if !real_agy.is_dir() {
         return None;
     }
-    let dir = std::env::temp_dir().join(format!(
-        "task-x-agy-toolless-{:016x}",
-        crate::tools::fingerprint(&real_home.to_string_lossy())
-    ));
+    let dir = std::env::temp_dir().join(format!("task-x-agy-toolless-{:016x}", crate::tools::fingerprint(&real_home.to_string_lossy())));
     let dst_gemini = dir.join(".gemini");
     let dst_agy = dst_gemini.join("antigravity-cli");
     let dst_cfg = dst_gemini.join("config");
@@ -724,11 +765,8 @@ pub fn agy_toolless_home() -> Option<PathBuf> {
         // If `agy` atomically replaced a symlink with a refreshed OAuth token file, copy it back first.
         if let Ok(meta) = std::fs::symlink_metadata(dst) {
             if !meta.file_type().is_symlink() {
-                let dst_newer = meta
-                    .modified()
-                    .ok()
-                    .zip(std::fs::metadata(src).and_then(|m| m.modified()).ok())
-                    .is_some_and(|(dm, sm)| dm > sm);
+                let dst_newer =
+                    meta.modified().ok().zip(std::fs::metadata(src).and_then(|m| m.modified()).ok()).is_some_and(|(dm, sm)| dm > sm);
                 if dst_newer {
                     let _ = std::fs::copy(dst, src);
                 }
@@ -796,7 +834,9 @@ pub fn names_code(index: &crate::context::index::Index, text: &str) -> bool {
         if tok.len() < 3 {
             continue;
         }
-        let ext = tok.rsplit_once('.').is_some_and(|(stem, e)| !stem.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
+        let ext = tok
+            .rsplit_once('.')
+            .is_some_and(|(stem, e)| !stem.is_empty() && (1..=5).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
         if tok.contains('/') || ext {
             if index.files().any(|f| f.rel == tok || f.rel.ends_with(&format!("/{tok}"))) {
                 return true;
@@ -857,7 +897,12 @@ fn valid_cli_token(s: &str) -> bool {
 }
 
 /// Runs a single-turn toolless text completion through `claude` or `agy` CLI.
-pub async fn complete_cli(fb: &CliFallback, system: Option<&str>, prompt: &str, cancel: &CancellationToken) -> Result<(String, String), String> {
+pub async fn complete_cli(
+    fb: &CliFallback,
+    system: Option<&str>,
+    prompt: &str,
+    cancel: &CancellationToken,
+) -> Result<(String, String), String> {
     if !fb.cli_path.is_absolute() || !fb.cli_path.is_file() {
         return Err(format!("CLI executable not found at {}", fb.cli_path.display()));
     }
@@ -901,8 +946,8 @@ pub async fn complete_cli(fb: &CliFallback, system: Option<&str>, prompt: &str, 
     let mut child = cmd.spawn().map_err(|e| format!("could not start CLI fallback: {e}"))?;
     let _tree_guard = crate::tools::exec::ProcessTreeGuard(child.id());
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(stdin_payload.as_bytes()).await;
-        let _ = stdin.flush().await;
+        stdin.write_all(stdin_payload.as_bytes()).await.map_err(|e| format!("could not write the CLI prompt: {e}"))?;
+        stdin.flush().await.map_err(|e| format!("could not write the CLI prompt: {e}"))?;
     }
     let out = tokio::select! {
         _ = cancel.cancelled() => return Err("cancelled".into()),
@@ -961,11 +1006,17 @@ pub async fn snap(root: &Path, task_id: &str, label: String, host: &Host) {
 /// Refreshes the index and records ONLY files written by THIS chat's model (either already logged
 /// live via proxied MCP tools with this `task_id`, or directly written by a succeeded edit tool call
 /// in `tracker.touched`). Files pasted/edited by the user or modified in other chat tabs/windows are ignored.
-pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String, Arc<str>>, tool: &str, tracker: &ChangeTracker) -> Result<(Vec<String>, Vec<usize>), String> {
+pub async fn record_changes(
+    host: &Host,
+    task_id: &str,
+    before: &BTreeMap<String, Arc<str>>,
+    tool: &str,
+    tracker: &ChangeTracker,
+) -> Result<(Vec<String>, Vec<usize>), String> {
     let ws = host.workspace.clone();
     let after = tokio::task::spawn_blocking(move || {
         if let Some(w) = ws.write().expect("workspace lock").as_mut() {
-            w.refresh();
+            let _ = w.rescan();
         }
         snapshot(&ws)
     })
@@ -1019,36 +1070,56 @@ pub async fn record_changes(host: &Host, task_id: &str, before: &BTreeMap<String
 /// checkpoint, then the transcript, and the summary's totals. The CLI keeps the conversation
 /// itself; the record is what `agent/turns`, `agent/export`, and the history read. `kind` is the
 /// record's `providerKind`.
-pub fn save_turn(store: &Store, task_id: &str, prompt: &str, kind: &str, started_ms: u64, transcript: Vec<Message>, s: &Value) -> std::io::Result<()> {
+pub fn save_turn(
+    store: &Store,
+    task_id: &str,
+    prompt: &str,
+    kind: &str,
+    started_ms: u64,
+    transcript: Vec<Message>,
+    s: &Value,
+) -> std::io::Result<()> {
     let prompt = prompt.trim();
-    let mut r = store.load(task_id).unwrap_or_else(|| TaskRecord {
-        version: store::RECORD_VERSION,
-        id: task_id.to_owned(),
-        title: prompt.lines().next().unwrap_or_default().chars().take(80).collect(),
+    let mut r = match store.try_load(task_id) {
+        Ok(Some(r)) => r,
+        Ok(None) => TaskRecord {
+            version: store::RECORD_VERSION,
+            id: task_id.to_owned(),
+            title: prompt.lines().next().unwrap_or_default().chars().take(80).collect(),
+            created_ms: started_ms,
+            updated_ms: started_ms,
+            status: Status::Running,
+            chat_mode: Default::default(),
+            provider_kind: kind.into(),
+            model: String::new(),
+            system: String::new(),
+            messages: Vec::new(),
+            usage: Default::default(),
+            iterations: 0,
+            tool_calls: 0,
+            changed_files: Default::default(),
+            operations: Vec::new(),
+            validations: Vec::new(),
+            final_text: String::new(),
+            error: None,
+            enrichment: None,
+            metrics: Default::default(),
+            skipped_checks: Vec::new(),
+            checkpoints: Vec::new(),
+            forked_from: None,
+        },
+        Err(e) => return Err(std::io::Error::other(e)),
+    };
+    r.checkpoints.push(Checkpoint {
+        messages: r.messages.len(),
+        operations: r.operations.len(),
+        prompt: prompt.chars().take(200).collect(),
         created_ms: started_ms,
-        updated_ms: started_ms,
-        status: Status::Running,
-        chat_mode: Default::default(),
-        provider_kind: kind.into(),
-        model: String::new(),
-        system: String::new(),
-        messages: Vec::new(),
-        usage: Default::default(),
-        iterations: 0,
-        tool_calls: 0,
-        changed_files: Default::default(),
-        operations: Vec::new(),
-        validations: Vec::new(),
-        final_text: String::new(),
-        error: None,
-        enrichment: None,
-        metrics: Default::default(),
-        skipped_checks: Vec::new(),
-        checkpoints: Vec::new(),
-        forked_from: None,
     });
-    r.checkpoints.push(Checkpoint { messages: r.messages.len(), operations: r.operations.len(), prompt: prompt.chars().take(200).collect(), created_ms: started_ms });
-    r.messages.push(Message { role: Role::User, content: vec![ContentPart::Text { text: format!("<user_request>\n{prompt}\n</user_request>") }] });
+    r.messages.push(Message {
+        role: Role::User,
+        content: vec![ContentPart::Text { text: format!("<user_request>\n{prompt}\n</user_request>") }],
+    });
     r.messages.extend(transcript);
     r.updated_ms = store::now_ms();
     r.status = match s["status"].as_str() {
@@ -1295,25 +1366,34 @@ pub async fn run_streaming_cli<D: StreamingCliDriver>(
     proc_tracker.set_root(child.id());
     let mut change_tracker = ChangeTracker::with_start_op(&spec.task_id, &root, start_op);
 
-    if let Some(bytes) = spec.stdin_bytes
+    let stdin_task = if let Some(bytes) = spec.stdin_bytes
         && let Some(mut stdin) = child.stdin.take()
     {
-        tokio::spawn(async move {
-            let _ = stdin.write_all(&bytes).await;
-            let _ = stdin.shutdown().await;
-        });
-    }
+        Some(tokio::spawn(async move {
+            stdin.write_all(&bytes).await?;
+            stdin.shutdown().await
+        }))
+    } else {
+        None
+    };
 
     let stderr = child.stderr.take();
     let stderr_task = tokio::spawn(async move {
         let mut s = String::new();
         if let Some(e) = stderr {
             let mut lines = BufReader::new(e).lines();
+            let mut last = String::new();
             while let Ok(Some(l)) = lines.next_line().await {
+                last.clone_from(&l);
                 if s.len() < 8_000 {
                     s.push_str(&l);
                     s.push('\n');
                 }
+            }
+            // The wait-timeout line is last. Keep it when earlier stderr already filled the cap.
+            if !last.is_empty() && !s.ends_with(&format!("{last}\n")) {
+                s.push_str(&last);
+                s.push('\n');
             }
         }
         s
@@ -1353,11 +1433,32 @@ pub async fn run_streaming_cli<D: StreamingCliDriver>(
     }
 
     let status = child.wait().await.ok();
+    if let Some(task) = stdin_task {
+        match task.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) if cancelled => {
+                let _ = e;
+            }
+            Ok(Err(e)) => return Err(format!("could not write {} stdin: {e}", spec.label)),
+            Err(e) if cancelled => {
+                let _ = e;
+            }
+            Err(e) => return Err(format!("{} stdin writer stopped: {e}", spec.label)),
+        }
+    }
     let stderr_text = stderr_task.await.unwrap_or_default();
-    let outcome = driver.take().ok_or("missing CLI driver")?.finish();
+    let mut outcome = driver.take().ok_or("missing CLI driver")?.finish();
+    // Grok exits 1 after a finished turn for leftover background work or a later turn. Keep the answer.
+    let wait_warning = (spec.kind == crate::grok_cli::KIND && !cancelled && !outcome.text.trim().is_empty())
+        .then(|| crate::grok_cli::post_turn_warning(&stderr_text, outcome.error.as_deref()))
+        .flatten()
+        .filter(|_| outcome.error.as_deref().is_none_or(crate::grok_cli::is_post_turn_exit));
+    if wait_warning.is_some() {
+        outcome.error = None;
+    }
 
     let (changed, operations) = record_changes(&host, &spec.task_id, &before, spec.tool_source, &change_tracker).await?;
-    let failed = !cancelled && (outcome.error.is_some() || status.is_some_and(|s| !s.success()));
+    let failed = !cancelled && wait_warning.is_none() && (outcome.error.is_some() || status.is_some_and(|s| !s.success()));
     let status_name = if cancelled {
         "cancelled"
     } else if failed {
@@ -1402,7 +1503,12 @@ pub async fn run_streaming_cli<D: StreamingCliDriver>(
         "engine": spec.kind,
         "sessionId": outcome.session_id,
     });
-    let _ = save_turn(&host.store, &spec.task_id, &spec.prompt, spec.kind, started_ms, outcome.transcript, &summary);
+    if let Err(e) = save_turn(&host.store, &spec.task_id, &spec.prompt, spec.kind, started_ms, outcome.transcript, &summary) {
+        (host.emit)(&spec.task_id, json!({ "type": "warning", "message": format!("The chat could not be saved: {e}") }));
+    }
+    if let Some(message) = wait_warning {
+        (host.emit)(&spec.task_id, json!({ "type": "warning", "message": crate::grok_cli::post_turn_notice(&message) }));
+    }
     (host.emit)(&spec.task_id, json!({ "type": "done", "summary": summary }));
     Ok(summary)
 }
@@ -1492,15 +1598,7 @@ mod tests {
         .unwrap();
 
         let exe = Path::new("/usr/local/bin/task-x-runtime");
-        sync_agy_mcp_at(
-            &cfg,
-            &state,
-            Some(exe),
-            Some(&plugins),
-            true,
-            &["firebase".into(), "Neon".into(), "dart-mcp-server".into()],
-            true,
-        );
+        sync_agy_mcp_at(&cfg, &state, Some(exe), Some(&plugins), true, &["firebase".into(), "Neon".into(), "dart-mcp-server".into()], true);
         let v1: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
         let st1: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
         assert!(v1["mcpServers"].get("Neon").is_none(), "removed from mcp_config.json so agy never spawns it");

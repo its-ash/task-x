@@ -31,7 +31,8 @@ fn last_answer(r: &TaskRecord) -> String {
 /// Cuts a record back to the state before checkpoint `at`. Returns the edit operations made since,
 /// newest first, for the caller to undo.
 pub fn cut(r: &mut TaskRecord, at: usize) -> Result<Vec<usize>, String> {
-    let cp = r.checkpoints.get(at).cloned().ok_or_else(|| format!("task {} has no checkpoint {at} (it has {})", r.id, r.checkpoints.len()))?;
+    let cp =
+        r.checkpoints.get(at).cloned().ok_or_else(|| format!("task {} has no checkpoint {at} (it has {})", r.id, r.checkpoints.len()))?;
     let ops: Vec<usize> = r.operations.get(cp.operations..).unwrap_or_default().iter().rev().copied().collect();
     r.messages.truncate(cp.messages);
     r.operations.truncate(cp.operations);

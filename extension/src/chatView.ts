@@ -193,7 +193,7 @@ type Item =
   | { kind: 'steer'; text: string }
   | { kind: 'compressed'; before: number; after: number; window: number; pruned: number; folded: number; dropped: boolean }
   | { kind: 'taskInfo'; taskKind: string; label: string; files: string[]; instructions: { label: string; path: string }[]; skills: string[] }
-  | { kind: 'summary'; text: string; ok: boolean; canContinue?: boolean; title?: string; stats?: string[]; error?: string; signIn?: boolean; raiseLimit?: boolean }
+  | { kind: 'summary'; text: string; ok: boolean; canContinue?: boolean; status?: string; title?: string; stats?: string[]; error?: string; signIn?: boolean; raiseLimit?: boolean }
   | { kind: 'error'; text: string; retryText?: string }
   | { kind: 'questions'; questions: Question[]; answers: Record<string, string[]> | null; other?: Record<string, string> }
   | Lane;
@@ -232,6 +232,7 @@ export type Lane = {
 type Inbound =
   | { type: 'ready' }
   | { type: 'send'; text: string; queue?: boolean; images?: unknown }
+  | { type: 'resume' }
   | { type: 'cancel'; tab?: unknown }
   | { type: 'clear' }
   | { type: 'newTab' }
@@ -551,7 +552,7 @@ const fmtDuration = (ms: number) => {
   return s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
 };
 
-function summaryText(s: AgentSummary): { text: string; ok: boolean; canContinue: boolean; title: string; stats: string[]; error?: string; signIn: boolean; raiseLimit: boolean } {
+function summaryText(s: AgentSummary): { text: string; ok: boolean; canContinue: boolean; status: string; title: string; stats: string[]; error?: string; signIn: boolean; raiseLimit: boolean } {
   const status: Record<string, string> = {
     completed: 'Done',
     cancelled: 'Stopped',
@@ -585,6 +586,7 @@ function summaryText(s: AgentSummary): { text: string; ok: boolean; canContinue:
     text: [title, ...parts, ...(error ? [error] : [])].join(' · '),
     ok: s.status === 'completed',
     canContinue,
+    status: s.status,
     raiseLimit: s.status === 'maxIterations',
     title: isClaudeAuth ? 'Sign in required' : title,
     stats: parts,
@@ -1249,8 +1251,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (!uri) return [];
     try {
       return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri)).split('\n');
-    } catch {
-      return [];
+    } catch (e) {
+      if (e instanceof vscode.FileSystemError && e.code === 'FileNotFound') return [];
+      throw e;
     }
   }
 
@@ -1290,7 +1293,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       await this.setNightTodo(!!items?.length);
     }
     if (!this.nightTodo) return text;
-    const items = await this.readTodo();
+    let items: { text: string; done: boolean }[];
+    try {
+      items = await this.readTodo();
+    } catch (e) {
+      throw new Error(`Could not read ${TODO_FILE}: ${describeError(e)}`);
+    }
     const n = items.findIndex((i) => !i.done);
     if (n < 0) return text;
     await this.setNightTodo(true, items[n].text);
@@ -1300,8 +1308,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** Night mode: after a completed run, checks its item off and starts the next one, until the list is done. */
   private async nextTodo(): Promise<void> {
     if (!this.nightTodo || !this.nightRequest) return;
-    if (this.nightItem) await this.checkTodo(this.nightItem);
-    const items = await this.readTodo();
+    let items: { text: string; done: boolean }[];
+    try {
+      if (this.nightItem) await this.checkTodo(this.nightItem);
+      items = await this.readTodo();
+    } catch (e) {
+      this.add({ kind: 'error', text: `Could not update ${TODO_FILE}: ${describeError(e)}` });
+      await this.setNightTodo(false);
+      void this.persist();
+      return;
+    }
     const left = items.filter((i) => !i.done);
     if (!left.length) {
       await this.setNightTodo(false);
@@ -1496,7 +1512,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (!this.night || !this.nightRequest || (this.nightTab && this.runs.has(this.nightTab))) return;
       if (this.loopExpired()) return;
       // With a todo list, the transcript and the commit name the item.
-      const items = this.nightTodo ? await this.readTodo() : [];
+      let items: { text: string; done: boolean }[] = [];
+      if (this.nightTodo) {
+        try {
+          items = await this.readTodo();
+        } catch (e) {
+          this.add({ kind: 'error', text: `Could not read ${TODO_FILE}: ${describeError(e)}` });
+          void this.setNightTodo(false);
+          void this.persist();
+          return;
+        }
+      }
       const n = items.findIndex((i) => !i.done);
       void this.send(n >= 0 ? `Todo ${n + 1}/${items.length}: ${items[n].text}` : nightPrompt(this.nightRequest), undefined, true, [], this.nightTab);
     }, wait);
@@ -1799,8 +1825,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           await client.request('ports/stop', { pid });
           const res = await client.request<{ ports: unknown[] }>('ports/list');
           this.remoteSink?.({ type: 'remoteData', kind: 'ports', ports: res.ports ?? [] });
-        } catch {
-          // ignore
+        } catch (e) {
+          this.remoteSink?.({ type: 'remoteData', kind: 'error', text: describeError(e) });
         }
         break;
       }
@@ -1816,9 +1842,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         if (!subTaskId) break;
         try {
           const client = await this.getClient();
-          await client.request('agent/cancel', { taskId: subTaskId });
-        } catch {
-          // ignore
+          await client.request('agent/cancelSubagent', { taskId: subTaskId });
+        } catch (e) {
+          this.remoteSink?.({ type: 'remoteData', kind: 'error', text: describeError(e) });
         }
         break;
       }
@@ -1977,8 +2003,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           false,
         );
         return;
-      } catch {
-        // Fall back to clearing earlier items from the view when no saved task record exists.
+      } catch (e) {
+        void vscode.window.showErrorMessage(`task-x: compact failed (${describeError(e)}).`);
+        return;
       }
     }
     this.pruneViewForCompact({ kind: 'context', text: 'Earlier messages cleared from chat view.' }, busy);
@@ -2178,6 +2205,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'diffFile':
         if (typeof m.path === 'string') await this.diffFile(m.path);
         break;
+      case 'resume': {
+        await this.resumeInterrupted();
+        break;
+      }
       case 'send': {
         if (typeof m.text !== 'string') break;
         // Each chat tab runs its own task. In a tab whose task runs, Enter steers it (text only); a
@@ -2639,11 +2670,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       this.onPending?.(mine);
       next = new Map(mine.map((f) => [f.path, { path: f.path, added: f.added, removed: f.removed, status: f.original === null ? 'added' : f.current === null ? 'deleted' : 'modified', seq }]));
       for (const [p, row] of this.changes) if (row.seq > seq && !next.has(p)) next.set(p, row);
-    } catch {
-      // No runtime or workspace yet: nothing to review.
+    } catch (e) {
       if (gen !== this.changesGen) return;
-      this.originals.clear();
-      this.onPending?.([]);
+      void vscode.window.showErrorMessage(`task-x: could not load pending edits (${describeError(e)}).`);
+      return;
     }
     this.changes = next;
     this.postChanges();
@@ -3002,8 +3032,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     client.onRequest('agent/requestApproval', (p) => {
       const req = p as ApprovalRequest;
       const tab = this.tabForTask(req.taskId);
-      const runMode = tab ? this.runs.get(tab)?.editMode : editMode();
-      if (runMode === 'auto') return Promise.resolve({ decision: 'allowSession' as const });
       return tab ? this.inTab(tab, () => this.requestApproval(req)) : (this.foreignApproval?.(req) ?? Promise.resolve({ decision: 'deny' as const }));
     });
     client.onRequest('agent/askUser', (p) => {
@@ -3585,14 +3613,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    * Runs a request in a chat tab (`tabId`, else the current chat). Each tab runs its own task, beside
    * the others; a request to a tab whose task runs waits in that tab's queue.
    */
-  private send(raw: string, modeOverride?: ChatMode, retry = false, images: ImageInput[] = [], tabId?: string, capturedEditor?: EditorContext): Promise<void> {
+  private send(raw: string, modeOverride?: ChatMode, retry = false, images: ImageInput[] = [], tabId?: string, capturedEditor?: EditorContext, resume = false): Promise<void> {
     const tab = tabId && this.tabs.some((t) => t.id === tabId && t.kind === 'chat') ? tabId : this.chat.id;
-    return this.inTab(tab, () => this.sendIn(raw, modeOverride, retry, images, capturedEditor));
+    return this.inTab(tab, () => this.sendIn(raw, modeOverride, retry, images, capturedEditor, resume));
+  }
+
+  /** Continues an interrupted task with an empty prompt, as the protocol requires. */
+  private async resumeInterrupted(): Promise<void> {
+    if (this.lastSummary()?.status === 'interrupted' && this.taskId) await this.send('', undefined, false, [], undefined, undefined, true);
+    else await this.send(CONTINUE_PROMPT);
   }
 
   /** `send` inside the tab's scope: `chat`, `items`, and `taskId` are that tab's for the whole run. */
-  private async sendIn(raw: string, modeOverride: ChatMode | undefined, retry: boolean, images: ImageInput[], capturedEditor?: EditorContext): Promise<void> {
-    const text = raw.trim() || (images.length ? `Look at the attached image${images.length > 1 ? 's' : ''}.` : '');
+  private async sendIn(raw: string, modeOverride: ChatMode | undefined, retry: boolean, images: ImageInput[], capturedEditor?: EditorContext, resume = false): Promise<void> {
+    const interrupted = resume && this.lastSummary()?.status === 'interrupted' && !!this.taskId;
+    const text = interrupted ? 'Continue' : raw.trim() || (images.length ? `Look at the attached image${images.length > 1 ? 's' : ''}.` : '');
     if (!text) return;
     const tab = this.chat.id;
     if (text.length > MAX_INPUT_CHARS) return void vscode.window.showWarningMessage(`task-x: the message is longer than ${MAX_INPUT_CHARS} characters.`);
@@ -3712,7 +3747,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       this.wire(client);
       this.taskId ??= `c${Date.now()}${randomBytes(3).toString('hex')}`;
       const taskId = this.taskId;
-      const prompt = this.night ? await this.nightTask(full, retry, abort.signal) : full;
+      const prompt = interrupted ? '' : this.night ? await this.nightTask(full, retry, abort.signal) : full;
       const tabChoice = this.chat.modelChoice?.engine === 'anvil' && this.chat.modelChoice.provider ? this.chat.modelChoice : undefined;
       const provider = worker && isProviderRef(worker.kind)
         ? await providerConfigWith(this.ctx.secrets, worker.kind, worker.model)
@@ -3721,7 +3756,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           : undefined;
       // A chat tab is its own session: it cannot recall other tabs' tasks (project memory stays).
       const chromeOn = this.isChromeOn();
-      const chromeNote = chromeOn ? this.chromePromptNote() : '';
+      const chromeNote = !interrupted && chromeOn ? this.chromePromptNote() : '';
       const params = { ...(await runParams(this.ctx.secrets, { prompt: prompt + chromeNote, mode, taskId, editor, provider, images, isolated: true })), ...(chromeOn ? { chrome: true } : {}) };
       const state: { assistant?: Extract<Item, { kind: 'assistant' }> } = {};
       // Bound to this run's tab: the event arrives outside the run's async context.
@@ -3805,8 +3840,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       try {
         const client = await this.getClient();
         await client.request('agent/rewind', { taskId, checkpoint: turnIdx });
-      } catch {
-        // External CLI engines or unsaved runs have no runtime checkpoint.
+      } catch (e) {
+        void vscode.window.showErrorMessage(`task-x: rewind failed (${describeError(e)}).`);
+        return;
       }
       await this.clearCliSession(taskId);
     }
@@ -3855,8 +3891,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         for (const p of r.restored) restored.add(p);
         kept.push(...r.conflicts.map((c) => c.path));
         for (const it of this.allItems()) if (it.kind === 'file' && it.operation === op && r.restored.includes(it.path)) it.undone = true;
-      } catch {
-        // Already undone or no longer in the edit log.
+      } catch (e) {
+        void vscode.window.showErrorMessage(`task-x: restore failed (${describeError(e)}).`);
+        return;
       }
     }
     for (const i of items.slice(at)) if (i.kind === 'user') i.operations = undefined;

@@ -53,7 +53,7 @@ pub fn add(file: &Path, task_id: &str, title: &str, text: &str, files: &[String]
         files: files.iter().take(MAX_FILES).cloned().collect(),
         created_ms: super::store::now_ms(),
     };
-    let mut all = load(file);
+    let mut all = load_checked(file)?;
     all.retain(|o| o.id != e.id);
     all.push(e);
     if all.len() > MAX_ENTRIES {
@@ -69,12 +69,20 @@ pub fn add(file: &Path, task_id: &str, title: &str, text: &str, files: &[String]
 }
 
 pub fn load(file: &Path) -> Vec<Entry> {
-    std::fs::read_to_string(file).map(|t| t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()).unwrap_or_default()
+    load_checked(file).unwrap_or_default()
+}
+
+fn load_checked(file: &Path) -> std::io::Result<Vec<Entry>> {
+    match std::fs::read_to_string(file) {
+        Ok(t) => Ok(t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Removes one entry by id. Returns whether it was there.
 pub fn forget(file: &Path, id: &str) -> std::io::Result<bool> {
-    let mut all = load(file);
+    let mut all = load_checked(file)?;
     let before = all.len();
     all.retain(|e| e.id != id);
     if all.len() == before {
@@ -140,7 +148,14 @@ pub fn notes(root: &Path) -> Vec<Entry> {
                 .map(|l| l.trim().trim_start_matches("- ").trim())
                 .filter(|l| !l.is_empty() && !l.starts_with('#'))
                 .enumerate()
-                .map(|(i, l)| Entry { id: format!("note{}", i + 1), kind: "note".into(), title: l.into(), text: String::new(), files: Vec::new(), created_ms: 0 })
+                .map(|(i, l)| Entry {
+                    id: format!("note{}", i + 1),
+                    kind: "note".into(),
+                    title: l.into(),
+                    text: String::new(),
+                    files: Vec::new(),
+                    created_ms: 0,
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -179,7 +194,8 @@ mod tests {
         std::fs::create_dir_all(root.join(".task-x")).unwrap();
         std::fs::write(root.join(".task-x/memory.md"), "# Project memory\n\n- Tests: cargo test in runtime\n").unwrap();
         let f = file(&dir, &root);
-        add(&f, "t1", "Fix the login redirect", "The redirect loop came from the session cookie path.", &["src/auth/session.rs".into()]).unwrap();
+        add(&f, "t1", "Fix the login redirect", "The redirect loop came from the session cookie path.", &["src/auth/session.rs".into()])
+            .unwrap();
         add(&f, "t2", "Add dark mode", "Added a theme toggle.", &["web/theme.css".into()]).unwrap();
         add(&f, "t3", "", "", &[]).unwrap();
         assert_eq!(load(&f).len(), 2, "an empty task is not kept");

@@ -6,7 +6,7 @@ test('normalizes a local http endpoint and refuses everything else', () => {
   assert.equal(normalizeCdpEndpoint(' http://127.0.0.1:9223 '), 'http://127.0.0.1:9223');
   assert.equal(normalizeCdpEndpoint('http://localhost:9222/'), 'http://localhost:9222');
   assert.equal(normalizeCdpEndpoint('http://[::1]:9222'), 'http://[::1]:9222');
-  for (const bad of ['https://127.0.0.1:9222', 'http://10.0.0.5:9222', 'http://example.com:9222', 'not a url']) {
+  for (const bad of ['https://127.0.0.1:9222', 'http://10.0.0.5:9222', 'http://example.com:9222', 'http://127.0.0.1.example.com:9222', 'not a url']) {
     assert.throws(() => normalizeCdpEndpoint(bad), `${bad} must be refused`);
   }
 });

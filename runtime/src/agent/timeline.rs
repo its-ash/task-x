@@ -102,7 +102,11 @@ fn valid_task(id: &str) -> Result<(), String> {
 }
 
 fn valid_commit(id: &str) -> Result<(), String> {
-    if (4..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_hexdigit()) { Ok(()) } else { Err(format!("invalid snapshot id '{id}'")) }
+    if (4..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(format!("invalid snapshot id '{id}'"))
+    }
 }
 
 /// One line, no control characters, at most `MAX_LABEL_CHARS`.
@@ -110,7 +114,11 @@ fn clean_label(s: &str) -> String {
     let line: String = s.lines().next().unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let line = line.trim();
     let line = if line.is_empty() { "Snapshot" } else { line };
-    if line.chars().count() > MAX_LABEL_CHARS { format!("{}…", line.chars().take(MAX_LABEL_CHARS - 1).collect::<String>()) } else { line.to_owned() }
+    if line.chars().count() > MAX_LABEL_CHARS {
+        format!("{}…", line.chars().take(MAX_LABEL_CHARS - 1).collect::<String>())
+    } else {
+        line.to_owned()
+    }
 }
 
 fn status_name(code: &str) -> &'static str {
@@ -200,7 +208,7 @@ impl Timeline {
     }
 
     fn snapshot_locked(&self, task_id: &str, label: &str) -> Result<Option<Snapshot>, String> {
-        let listed = self.git_bytes(&["ls-files", "-z", "--others", "--modified", "--exclude-standard"])?;
+        let listed = self.git_bytes(&["ls-files", "-z", "--others", "--modified", "--deleted", "--exclude-standard"])?;
         let changed: Vec<String> =
             listed.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect();
         if changed.len() > MAX_FILES {
@@ -215,11 +223,13 @@ impl Timeline {
             .collect();
         // `ls-files --others` emits nested git repositories with a trailing `/`. Exclude them so
         // `git add` never warns on embedded repos or fails on one without a commit checked out.
-        let embedded: Vec<String> =
-            changed.iter().filter_map(|p| p.strip_suffix('/')).map(|p| format!(":(top,literal,exclude){p}")).collect();
-        let mut add_args = vec!["add", "-A", "--", "."];
-        add_args.extend(embedded.iter().map(String::as_str));
-        self.git(&add_args)?;
+        let addable: Vec<String> = changed.iter().filter(|p| !p.ends_with('/')).map(|p| format!(":(top,literal){p}")).collect();
+        for chunk in addable.chunks(200) {
+            let mut add_args: Vec<&str> = Vec::with_capacity(chunk.len() + 3);
+            add_args.extend(["add", "-A", "--"]);
+            add_args.extend(chunk.iter().map(String::as_str));
+            self.git(&add_args)?;
+        }
         for chunk in big.chunks(200) {
             let mut args = vec!["rm", "--cached", "-q", "--ignore-unmatch", "--"];
             args.extend(chunk.iter().map(|s| s.as_str()));
@@ -304,7 +314,13 @@ impl Timeline {
                 let mut f = rec.trim_start_matches('\n').splitn(3, '\x1f');
                 let task_id = f.next()?.strip_prefix(REFS)?.to_owned();
                 let last_label = f.next().unwrap_or("").to_owned();
-                let last_ms = f.next().unwrap_or("").lines().find_map(|l| l.strip_prefix("time-ms: ")).and_then(|t| t.trim().parse().ok()).unwrap_or(0);
+                let last_ms = f
+                    .next()
+                    .unwrap_or("")
+                    .lines()
+                    .find_map(|l| l.strip_prefix("time-ms: "))
+                    .and_then(|t| t.trim().parse().ok())
+                    .unwrap_or(0);
                 let snapshots = self.git(&["rev-list", "--count", &format!("{REFS}{task_id}")]).ok()?.trim().parse().unwrap_or(0);
                 Some(TaskTimeline { task_id, snapshots, last_ms, last_label })
             })
@@ -331,7 +347,9 @@ impl Timeline {
         valid_task(task_id)?;
         valid_commit(snapshot)?;
         let tip = self.tip(task_id).ok_or_else(|| format!("task {task_id} has no timeline (only the last {KEEP_TASKS} tasks keep one)"))?;
-        let id = self.git(&["rev-parse", "--verify", "-q", &format!("{snapshot}^{{commit}}")]).map_err(|_| format!("unknown snapshot {snapshot}"))?;
+        let id = self
+            .git(&["rev-parse", "--verify", "-q", &format!("{snapshot}^{{commit}}")])
+            .map_err(|_| format!("unknown snapshot {snapshot}"))?;
         let id = id.trim().to_owned();
         if self.cmd().args(["merge-base", "--is-ancestor", &id, &tip]).status().map_err(|e| e.to_string())?.success() {
             Ok(id)
@@ -439,7 +457,8 @@ mod tests {
 
     #[test]
     fn ignored_and_large_files_stay_out() {
-        let root = temp_repo(&[(".gitignore", "secret.txt\n"), ("a.txt", "a\n"), ("node_modules/x/index.js", "x\n"), ("secret.txt", "s\n")]);
+        let root =
+            temp_repo(&[(".gitignore", "secret.txt\n"), ("a.txt", "a\n"), ("node_modules/x/index.js", "x\n"), ("secret.txt", "s\n")]);
         let t = Timeline::open(&root).unwrap();
         fs::write(root.join("big.bin"), vec![0u8; (MAX_FILE_BYTES + 1) as usize]).unwrap();
         let base = t.snapshot("t", "Before").unwrap().unwrap();
@@ -507,13 +526,33 @@ mod tests {
             fs::remove_dir_all(root).ok();
             return;
         }
-        assert!(Command::new("git").args(["init", "-q"]).current_dir(&committed).status().unwrap().success());
+        assert!(
+            Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&committed)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .unwrap()
+                .success()
+        );
         fs::write(committed.join("f.txt"), "hi\n").unwrap();
-        assert!(Command::new("git").args(["add", "f.txt"]).current_dir(&committed).status().unwrap().success());
+        assert!(
+            Command::new("git")
+                .args(["add", "f.txt"])
+                .current_dir(&committed)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .status()
+                .unwrap()
+                .success()
+        );
         assert!(
             Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "init"])
                 .current_dir(&committed)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
                 .status()
                 .unwrap()
                 .success()

@@ -9,7 +9,6 @@ pub mod fs;
 pub mod git;
 pub mod logs;
 pub mod memory;
-pub mod todos;
 pub mod patch;
 pub mod repomap;
 pub mod schedule;
@@ -17,6 +16,7 @@ pub mod search;
 pub mod shell_search;
 pub mod stream;
 pub mod system;
+pub mod todos;
 pub mod validate;
 pub mod vector;
 pub mod web;
@@ -187,6 +187,8 @@ pub struct EditLog {
     pub operations: Vec<Operation>,
     /// Where the log is saved after every change, so checkpoints survive a restart.
     pub file: Option<PathBuf>,
+    /// True when the on-disk log exists but could not be read. `save` then leaves that file alone.
+    corrupt: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -202,19 +204,28 @@ impl EditLog {
         id
     }
 
-    /// Loads the saved log for one workspace. A missing or unreadable file gives an empty log.
+    /// Loads the saved log for one workspace. A missing file gives an empty log. An existing
+    /// unreadable or corrupt file also gives an empty in-memory log, and `save` will not overwrite it.
     pub fn open(file: PathBuf) -> Self {
-        let operations = std::fs::read(&file)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Checkpoints>(&b).ok())
-            .filter(|c| c.version <= CHECKPOINT_VERSION && c.operations.iter().enumerate().all(|(i, o)| o.id == i))
-            .map(|c| c.operations)
-            .unwrap_or_default();
-        Self { operations, file: Some(file) }
+        let parsed = match std::fs::read(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self { operations: Vec::new(), file: Some(file), corrupt: false },
+            Err(_) => return Self { operations: Vec::new(), file: Some(file), corrupt: true },
+            Ok(b) => serde_json::from_slice::<Checkpoints>(&b)
+                .ok()
+                .filter(|c| c.version <= CHECKPOINT_VERSION && c.operations.iter().enumerate().all(|(i, o)| o.id == i)),
+        };
+        match parsed {
+            Some(c) => Self { operations: c.operations, file: Some(file), corrupt: false },
+            None => Self { operations: Vec::new(), file: Some(file), corrupt: true },
+        }
     }
 
     /// Writes the log atomically. Failures are not fatal: the log still works in memory.
+    /// A log opened from an unreadable file is not written back, so the file stays as it is.
     pub fn save(&mut self) {
+        if self.corrupt {
+            return;
+        }
         let Some(file) = self.file.clone() else { return };
         let cut = self.operations.len().saturating_sub(MAX_KEPT_OPERATIONS);
         for op in self.operations[..cut].iter_mut().filter(|o| !o.expired && (o.undone || o.changes.iter().all(|c| c.settled))) {
@@ -328,8 +339,10 @@ pub fn keep(ctx: &ToolCtx, paths: Option<&[String]>, task: Option<&str>) -> Vec<
 /// on disk after the agent's last write is left alone and reported as a conflict. With `task`,
 /// only that task's changes (see `pending_for`).
 pub fn revert(ctx: &ToolCtx, paths: Option<&[String]>, task: Option<&str>) -> ToolResult {
-    let targets: Vec<PendingFile> =
-        pending_for(&ctx.edits.lock().expect("edit log lock"), task).into_iter().filter(|p| paths.is_none_or(|ps| ps.contains(&p.path))).collect();
+    let targets: Vec<PendingFile> = pending_for(&ctx.edits.lock().expect("edit log lock"), task)
+        .into_iter()
+        .filter(|p| paths.is_none_or(|ps| ps.contains(&p.path)))
+        .collect();
     let mut changes = Vec::new();
     let mut reverted = Vec::new();
     let mut conflicts = Vec::new();
@@ -467,17 +480,45 @@ impl ToolCtx {
             }
         }
         let rel = parts.join("/");
-        if parts.first() == Some(&".git") {
+        if parts.first().is_some_and(|p| p.eq_ignore_ascii_case(".git")) {
             return Err(ToolError::new(ToolErrorKind::Forbidden, "the .git directory is not accessible to tools"));
         }
         let abs = self.root.join(&rel);
+        // A dangling symlink is invisible to `exists`, so check the link itself before walking ancestors.
+        if abs.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            let target = std::fs::read_link(&abs).map_err(|e| ToolError::io(e, raw))?;
+            let joined = if target.is_absolute() { target } else { abs.parent().unwrap_or(&self.root).join(target) };
+            let existing = joined.ancestors().find(|a| a.symlink_metadata().is_ok()).unwrap_or(&self.root);
+            let canon = existing.canonicalize().unwrap_or_else(|_| lexical(&joined));
+            if !canon.starts_with(&self.root) {
+                return Err(ToolError::new(ToolErrorKind::Forbidden, format!("{raw} resolves outside the workspace")));
+            }
+            self.reject_git(&canon)?;
+        }
         // Canonicalize the deepest existing ancestor so symlinks cannot point outside the root.
-        let existing = abs.ancestors().find(|a| a.exists()).unwrap_or(&self.root);
-        let canon = existing.canonicalize().map_err(|e| ToolError::io(e, raw))?;
+        let existing = abs.ancestors().find(|a| a.symlink_metadata().is_ok()).unwrap_or(&self.root);
+        let canon = match existing.canonicalize() {
+            Ok(c) => c,
+            Err(_) if existing.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) => self.root.clone(),
+            Err(e) => return Err(ToolError::io(e, raw)),
+        };
         if !canon.starts_with(&self.root) {
             return Err(ToolError::new(ToolErrorKind::Forbidden, format!("{raw} resolves outside the workspace")));
         }
+        self.reject_git(&canon)?;
         Ok((abs, if rel.is_empty() { ".".into() } else { rel }))
+    }
+
+    fn reject_git(&self, path: &Path) -> Result<(), ToolError> {
+        if let Ok(rel) = path.strip_prefix(&self.root)
+            && rel
+                .components()
+                .next()
+                .is_some_and(|c| matches!(c, Component::Normal(s) if s.to_str().is_some_and(|n| n.eq_ignore_ascii_case(".git"))))
+        {
+            return Err(ToolError::new(ToolErrorKind::Forbidden, "the .git directory is not accessible to tools"));
+        }
+        Ok(())
     }
 
     /// Like `resolve`, but a missing path that names exactly one indexed file by its trailing
@@ -768,7 +809,11 @@ fn repair<T: DeserializeOwned>(v: &mut Value, err: &str) -> bool {
             });
     }
     // A number or boolean where a string goes: `5` for `"5"`.
-    for (prefix, close) in [("invalid type: integer `", "`, expected a string"), ("invalid type: floating point `", "`, expected a string"), ("invalid type: boolean `", "`, expected a string")] {
+    for (prefix, close) in [
+        ("invalid type: integer `", "`, expected a string"),
+        ("invalid type: floating point `", "`, expected a string"),
+        ("invalid type: boolean `", "`, expected a string"),
+    ] {
         if let Some(raw) = err.strip_prefix(prefix).and_then(|r| r.split_once(close)).map(|(r, _)| r) {
             return map_scalar(v, raw);
         }
@@ -816,7 +861,11 @@ fn drop_duplicate<T: DeserializeOwned>(v: &mut Value, field: &str) -> bool {
         };
         if ended {
             *v = trial;
-            let note = if key == field { format!("`{key}` (given twice)") } else { format!("`{key}` (another name for `{field}`, which was also given)") };
+            let note = if key == field {
+                format!("`{key}` (given twice)")
+            } else {
+                format!("`{key}` (another name for `{field}`, which was also given)")
+            };
             IGNORED.with(|i| i.borrow_mut().push(note));
             return true;
         }
@@ -1130,7 +1179,11 @@ pub(crate) mod tests {
         assert_eq!((f.glob.as_str(), f.limit), ("src/**", Some(5)), "the field's own name wins");
         let ignored = take_ignored();
         assert_eq!(ignored.len(), 2, "{ignored:?}");
-        assert!(ignored.iter().any(|n| n.starts_with("`max_depth`")) && ignored.iter().any(|n| n.starts_with("`pattern` (another name for `glob`")), "{ignored:?}");
+        assert!(
+            ignored.iter().any(|n| n.starts_with("`max_depth`"))
+                && ignored.iter().any(|n| n.starts_with("`pattern` (another name for `glob`")),
+            "{ignored:?}"
+        );
         // In a nested list item too.
         #[derive(Deserialize)]
         struct Batch {
@@ -1236,13 +1289,15 @@ pub(crate) mod tests {
         assert_eq!(c.resolve("./a.txt").unwrap().1, "a.txt");
         assert_eq!(c.resolve(&c.root.join("a.txt").to_string_lossy()).unwrap().1, "a.txt");
         assert_eq!(c.resolve(".env").unwrap().1, ".env");
-        for bad in ["../x", "/etc/passwd", ".git/config", "a/../../x", ""] {
+        for bad in ["../x", "/etc/passwd", ".git/config", ".GIT/config", "a/../../x", ""] {
             assert!(c.resolve(bad).is_err(), "{bad} should be rejected");
         }
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/tmp", c.root.join("link")).unwrap();
             assert_eq!(c.resolve("link/x").unwrap_err().kind, ToolErrorKind::Forbidden);
+            std::os::unix::fs::symlink("/tmp/task-x-missing-outside-target", c.root.join("dangling")).unwrap();
+            assert_eq!(c.resolve("dangling").unwrap_err().kind, ToolErrorKind::Forbidden);
         }
     }
 
@@ -1314,7 +1369,14 @@ pub(crate) mod tests {
     #[test]
     fn pending_keep_and_revert_can_be_limited_to_one_task() {
         let c = ctx(&[("a.txt", "a\n"), ("b.txt", "b\n"), ("s.txt", "s\n")]);
-        let as_task = |id: &str| ToolCtx { root: c.root.clone(), workspace: c.workspace.clone(), cancel: c.cancel.clone(), seen: c.seen.clone(), edits: c.edits.clone(), task_id: Some(id.into()) };
+        let as_task = |id: &str| ToolCtx {
+            root: c.root.clone(),
+            workspace: c.workspace.clone(),
+            cancel: c.cancel.clone(),
+            seen: c.seen.clone(),
+            edits: c.edits.clone(),
+            task_id: Some(id.into()),
+        };
         let (one, sub, two, other) = (as_task("c1"), as_task("c1-sub1"), as_task("c2"), as_task("c1x"));
         run(&one, "replace_text", json!({ "path": "a.txt", "oldText": "a", "newText": "A" })).unwrap();
         run(&sub, "replace_text", json!({ "path": "s.txt", "oldText": "s", "newText": "S" })).unwrap();

@@ -29,7 +29,8 @@ pub fn render(w: &Workspace, focus: &[String], budget_tokens: usize) -> String {
         defs.sort_by_key(|s| (s.kind == "method", s.start_line));
         let names: Vec<String> = defs.iter().take(MAX_SYMBOLS).map(|s| format!("{} {}:{}", s.kind, s.name, s.start_line)).collect();
         let more = defs.len().saturating_sub(MAX_SYMBOLS);
-        let line = if more > 0 { format!("{path}: {} (+{more} more)\n", names.join(", ")) } else { format!("{path}: {}\n", names.join(", ")) };
+        let line =
+            if more > 0 { format!("{path}: {} (+{more} more)\n", names.join(", ")) } else { format!("{path}: {}\n", names.join(", ")) };
         if out.len() + line.len() > budget {
             break;
         }

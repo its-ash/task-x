@@ -204,7 +204,13 @@ fn clip(s: &str) -> String {
 }
 
 /// The listed ports among `found`: those of processes under `me`, then those running in `root`.
-fn collect(found: Vec<Listener>, procs: &HashMap<u32, Proc>, me: u32, root: Option<&Path>, cwds: impl Fn(&[u32]) -> HashMap<u32, String>) -> Vec<PortInfo> {
+fn collect(
+    found: Vec<Listener>,
+    procs: &HashMap<u32, Proc>,
+    me: u32,
+    root: Option<&Path>,
+    cwds: impl Fn(&[u32]) -> HashMap<u32, String>,
+) -> Vec<PortInfo> {
     let ours = descendants(me, procs);
     let above = ancestors(me, procs);
     // The workspace path as given and as resolved (macOS `/tmp` is `/private/tmp`).
@@ -311,7 +317,10 @@ mod tests {
         assert_eq!((l[1].address.as_str(), l[2].pid, l[2].port), ("::1", 77, 8000));
         let ss = "LISTEN 0 511 127.0.0.1:3000 0.0.0.0:* users:((\"node\",pid=1234,fd=20))\nLISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nLISTEN 0 128 [::]:8080 [::]:* users:((\"java\",pid=9,fd=5),(\"java\",pid=10,fd=5))\n";
         let s = parse_ss(ss);
-        assert_eq!(s.iter().map(|l| (l.pid, l.port, l.address.as_str())).collect::<Vec<_>>(), [(1234, 3000, "127.0.0.1"), (9, 8080, "::"), (10, 8080, "::")]);
+        assert_eq!(
+            s.iter().map(|l| (l.pid, l.port, l.address.as_str())).collect::<Vec<_>>(),
+            [(1234, 3000, "127.0.0.1"), (9, 8080, "::"), (10, 8080, "::")]
+        );
         let ps = parse_ps("    1     0 /sbin/launchd\n  501   400 node /app/node_modules/.bin/vite --port 5173\n");
         assert_eq!((ps[&501].ppid, ps[&501].command.as_str()), (400, "node /app/node_modules/.bin/vite --port 5173"));
     }
@@ -320,9 +329,24 @@ mod tests {
     fn lists_what_task_x_started_or_what_runs_in_the_workspace() {
         // 1 launchd → 10 editor → 20 runtime (me) → 30 shell → 40 vite; 50 a server left in the workspace;
         // 60 elsewhere; 10 (the editor) and 20 (the runtime) listen too.
-        let p = procs(&[(1, 0, "launchd"), (10, 1, "Code"), (20, 10, "task-x-runtime"), (30, 20, "sh -c npm run dev"), (40, 30, "node vite"), (50, 1, "python3 -m http.server"), (60, 1, "postgres")]);
+        let p = procs(&[
+            (1, 0, "launchd"),
+            (10, 1, "Code"),
+            (20, 10, "task-x-runtime"),
+            (30, 20, "sh -c npm run dev"),
+            (40, 30, "node vite"),
+            (50, 1, "python3 -m http.server"),
+            (60, 1, "postgres"),
+        ]);
         let l = |pid: u32, port: u16, address: &str| Listener { pid, name: format!("p{pid}"), address: address.into(), port };
-        let found = vec![l(40, 5173, "*"), l(40, 5173, "::1"), l(50, 8000, "127.0.0.1"), l(60, 5432, "127.0.0.1"), l(10, 9229, "127.0.0.1"), l(20, 4000, "127.0.0.1")];
+        let found = vec![
+            l(40, 5173, "*"),
+            l(40, 5173, "::1"),
+            l(50, 8000, "127.0.0.1"),
+            l(60, 5432, "127.0.0.1"),
+            l(10, 9229, "127.0.0.1"),
+            l(20, 4000, "127.0.0.1"),
+        ];
         let dirs = |pids: &[u32]| -> HashMap<u32, String> {
             assert!(!pids.contains(&40) && !pids.contains(&10), "only processes outside task-x and the editor are looked up");
             HashMap::from([(50, "/work/app/site".to_owned()), (60, "/var/db".to_owned())])
@@ -343,7 +367,8 @@ mod tests {
         if listeners().is_none() {
             return; // no lsof or ss here
         }
-        let script = "use IO::Socket::INET; my $s = IO::Socket::INET->new(Listen => 5, LocalAddr => '127.0.0.1', LocalPort => 0) or die; sleep 60;";
+        let script =
+            "use IO::Socket::INET; my $s = IO::Socket::INET->new(Listen => 5, LocalAddr => '127.0.0.1', LocalPort => 0) or die; sleep 60;";
         let Ok(mut child) = Command::new("perl").args(["-e", script]).stdout(Stdio::null()).spawn() else { return };
         let pid = child.id();
         let deadline = Instant::now() + Duration::from_secs(10);

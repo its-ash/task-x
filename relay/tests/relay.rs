@@ -23,7 +23,7 @@ async fn pairing_multi_window_subscribe_cmd_notify_and_revoke() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
-        let _ = axum::serve(listener, router(state, None)).await;
+        let _ = axum::serve(listener, router(state, None).into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
     });
 
     let base = format!("http://{addr}");
@@ -131,5 +131,61 @@ async fn pairing_multi_window_subscribe_cmd_notify_and_revoke() {
         other => panic!("expected close 4003, got {other:?}"),
     }
 
+    server.abort();
+}
+
+async fn serve() -> (String, tokio::task::JoinHandle<()>) {
+    let state = AppState::new(Path::new(":memory:")).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router(state, None).into_make_service_with_connect_info::<std::net::SocketAddr>()).await;
+    });
+    (format!("http://{addr}"), server)
+}
+
+#[tokio::test]
+async fn cors_allows_known_origins_only() {
+    let (base, server) = serve().await;
+    let http = reqwest::Client::new();
+    let allowed = http
+        .get(format!("{base}/health"))
+        .header("Origin", "https://agent.itsash.in")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(allowed.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("https://agent.itsash.in"));
+    let denied = http
+        .get(format!("{base}/health"))
+        .header("Origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert!(denied.headers().get("access-control-allow-origin").is_none());
+    server.abort();
+}
+
+#[tokio::test]
+async fn register_is_rate_limited_and_ignores_forwarded_for() {
+    let (base, server) = serve().await;
+    let http = reqwest::Client::new();
+    for i in 0..6 {
+        let res = http
+            .post(format!("{base}/api/machine/register"))
+            .header("X-Forwarded-For", format!("203.0.113.{i}"))
+            .json(&json!({ "name": format!("m{i}") }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 201, "register {i}");
+    }
+    let blocked = http
+        .post(format!("{base}/api/machine/register"))
+        .header("X-Forwarded-For", "198.51.100.9")
+        .json(&json!({ "name": "again" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 429);
     server.abort();
 }

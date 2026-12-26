@@ -21,10 +21,14 @@ const withDisabled = (servers: Record<string, McpServer>): Record<string, McpSer
   return Object.fromEntries(Object.entries(servers).map(([n, s]) => [n, off.has(n) ? { ...s, disabled: true } : s]));
 };
 
+/** The import sources the user left on in `task-x.mcp.import`, including an empty list. */
+export function mcpImportSources(): ImportSource[] {
+  return vscode.workspace.getConfiguration(SECTION).get<string[]>('mcp.import', IMPORT_SOURCES).filter((s): s is ImportSource => (IMPORT_SOURCES as string[]).includes(s));
+}
+
 /** Servers imported from Claude and Copilot, per `task-x.mcp.import`. Workspace files need a trusted workspace. */
 export function importedMcp(ctx: vscode.ExtensionContext): Imported {
-  const c = vscode.workspace.getConfiguration(SECTION);
-  const sources = c.get<string[]>('mcp.import', IMPORT_SOURCES).filter((s): s is ImportSource => (IMPORT_SOURCES as string[]).includes(s));
+  const sources = mcpImportSources();
   return importServers({
     home: homedir(),
     platform: process.platform,

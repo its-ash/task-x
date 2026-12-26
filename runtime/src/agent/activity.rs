@@ -105,7 +105,12 @@ pub fn observe(task_id: &str, event: &Value) {
     if kind == "subagentStarted" {
         let child = event["taskId"].as_str().unwrap_or_default();
         if !child.is_empty() {
-            let mut s = fresh(child, Some(task_id.to_owned()), event["name"].as_str().unwrap_or("subagent"), event["objective"].as_str().unwrap_or_default());
+            let mut s = fresh(
+                child,
+                Some(task_id.to_owned()),
+                event["name"].as_str().unwrap_or("subagent"),
+                event["objective"].as_str().unwrap_or_default(),
+            );
             s.role = event["role"].as_str().map(str::to_owned);
             s.agent = event["agent"].as_str().map(str::to_owned);
             s.model = event["model"].as_str().map(str::to_owned);
@@ -194,7 +199,8 @@ pub fn snapshot() -> Vec<(usize, AgentState)> {
     prune(&mut a);
     let all: Vec<AgentState> = a.values().cloned().collect();
     drop(a);
-    let mut roots: Vec<&AgentState> = all.iter().filter(|s| s.parent_id.as_ref().is_none_or(|p| !all.iter().any(|o| &o.task_id == p))).collect();
+    let mut roots: Vec<&AgentState> =
+        all.iter().filter(|s| s.parent_id.as_ref().is_none_or(|p| !all.iter().any(|o| &o.task_id == p))).collect();
     roots.sort_by_key(|s| (!s.running, std::cmp::Reverse(s.started_ms)));
     let mut out = Vec::new();
     fn walk<'a>(s: &'a AgentState, depth: usize, all: &'a [AgentState], out: &mut Vec<(usize, AgentState)>) {
@@ -237,7 +243,10 @@ mod tests {
         let kid = format!("{lead}-scout");
         begin(&lead, "Fix the login bug", "claude-x");
         observe(&lead, &json!({ "type": "iteration", "n": 1 }));
-        observe(&lead, &json!({ "type": "subagentStarted", "taskId": kid, "name": "scout-1", "role": "research", "objective": "find the bug", "model": "m" }));
+        observe(
+            &lead,
+            &json!({ "type": "subagentStarted", "taskId": kid, "name": "scout-1", "role": "research", "objective": "find the bug", "model": "m" }),
+        );
         begin(&kid, "find the bug", "m");
         observe(&kid, &json!({ "type": "toolStarted", "tool": "read_file", "input": { "path": "src/login.rs" } }));
         observe(&lead, &json!({ "type": "approvalRequested", "tool": "run_command" }));
@@ -248,12 +257,16 @@ mod tests {
         let (d0, l) = mine[0];
         let (d1, k) = mine[1];
         assert_eq!((*d0, l.name.as_str(), l.status.as_str(), l.iteration), (0, "lead", "waitingApproval", 1));
-        assert_eq!((*d1, k.name.as_str(), k.parent_id.as_deref(), k.current_tool.as_deref(), k.tokens), (1, "scout-1", Some(lead.as_str()), Some("read_file src/login.rs"), 120));
+        assert_eq!(
+            (*d1, k.name.as_str(), k.parent_id.as_deref(), k.current_tool.as_deref(), k.tokens),
+            (1, "scout-1", Some(lead.as_str()), Some("read_file src/login.rs"), 120)
+        );
         assert_eq!(k.role.as_deref(), Some("research"));
         observe(&lead, &json!({ "type": "subagentFinished", "taskId": kid, "status": "completed" }));
         observe(&lead, &json!({ "type": "done", "summary": { "status": "completed" } }));
         let v = json();
-        let done: Vec<&Value> = v["agents"].as_array().unwrap().iter().filter(|a| a["taskId"].as_str().unwrap().starts_with(&lead)).collect();
+        let done: Vec<&Value> =
+            v["agents"].as_array().unwrap().iter().filter(|a| a["taskId"].as_str().unwrap().starts_with(&lead)).collect();
         assert!(done.iter().all(|a| a["running"] == false && a["endedMs"].is_u64()), "finished agents stay listed for a while");
         assert_eq!(done[1]["depth"], 1);
     }

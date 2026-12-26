@@ -138,7 +138,9 @@ pub fn parse_kind(text: &str, fallback_name: &str, source: &str, kind: Kind) -> 
     }
     let mut body = body.trim().to_owned();
     // SEP-2640 digest check: when frontmatter declares `sha256`, verify the body matches it.
-    if let Some(expected) = fields.get("sha256").map(|s| s.trim().trim_start_matches("sha256:").to_ascii_lowercase()).filter(|s| !s.is_empty()) {
+    if let Some(expected) =
+        fields.get("sha256").map(|s| s.trim().trim_start_matches("sha256:").to_ascii_lowercase()).filter(|s| !s.is_empty())
+    {
         let digest = ring::digest::digest(&ring::digest::SHA256, body.as_bytes());
         let actual: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
         if actual != expected {
@@ -203,7 +205,8 @@ fn load_dir_with(dir: &Path, suffix: &str, kind: Kind, prefix: &str, out: &mut B
         if meta.len() > MAX_SKILL_FILE_BYTES {
             continue;
         }
-        if let Some(mut s) = std::fs::read_to_string(&file).ok().and_then(|t| parse_kind(&t, &fallback, &file.display().to_string(), kind)) {
+        if let Some(mut s) = std::fs::read_to_string(&file).ok().and_then(|t| parse_kind(&t, &fallback, &file.display().to_string(), kind))
+        {
             s.on_demand = kind != Kind::Command && s.triggers.is_empty() && s.patterns.is_empty();
             if !prefix.is_empty() {
                 s.name = format!("{prefix}{}", s.name);
@@ -521,7 +524,11 @@ mod tests {
         let (user, ws, plug) = (base.join("home/.claude/skills"), base.join("ws"), base.join("plug"));
         std::fs::create_dir_all(&user).unwrap();
         std::fs::create_dir_all(base.join("home/.claude/commands")).unwrap();
-        std::fs::write(base.join("home/.claude/commands/fix.md"), "---\ndescription: Fix an issue\nargument-hint: [issue]\nallowed-tools: Bash(git:*), Read\n---\nFix issue $1 then $ARGUMENTS").unwrap();
+        std::fs::write(
+            base.join("home/.claude/commands/fix.md"),
+            "---\ndescription: Fix an issue\nargument-hint: [issue]\nallowed-tools: Bash(git:*), Read\n---\nFix issue $1 then $ARGUMENTS",
+        )
+        .unwrap();
         std::fs::create_dir_all(ws.join(".claude/commands/frontend")).unwrap();
         std::fs::write(ws.join(".claude/commands/frontend/test.md"), "Test ${ARGUMENTS}").unwrap();
         std::fs::create_dir_all(plug.join("commands")).unwrap();

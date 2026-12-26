@@ -431,9 +431,16 @@ mod tests {
     use super::*;
 
     fn cfg(kind: ProviderKind, base: Option<&str>) -> ResolvedConfig {
-        ProviderConfig { kind, model: "m".into(), base_url: base.map(Into::into), api_key: Some("k".into()), timeout_ms: None, context_window: None }
-            .resolve()
-            .unwrap()
+        ProviderConfig {
+            kind,
+            model: "m".into(),
+            base_url: base.map(Into::into),
+            api_key: Some("k".into()),
+            timeout_ms: None,
+            context_window: None,
+        }
+        .resolve()
+        .unwrap()
     }
 
     #[test]
@@ -568,9 +575,15 @@ mod tests {
             "",
         ];
         assert_eq!(run(&reasoning), "Missing: colors.");
-        let message = [r#"data: {"choices":[{"index":0,"message":{"content":"Whole answer"},"finish_reason":"stop"}]}"#, "", "data: [DONE]", ""];
+        let message =
+            [r#"data: {"choices":[{"index":0,"message":{"content":"Whole answer"},"finish_reason":"stop"}]}"#, "", "data: [DONE]", ""];
         assert_eq!(run(&message), "Whole answer");
-        let both = [r#"data: {"choices":[{"index":0,"delta":{"content":"Real","reasoning_content":"why"},"finish_reason":"stop"}]}"#, "", "data: [DONE]", ""];
+        let both = [
+            r#"data: {"choices":[{"index":0,"delta":{"content":"Real","reasoning_content":"why"},"finish_reason":"stop"}]}"#,
+            "",
+            "data: [DONE]",
+            "",
+        ];
         assert_eq!(run(&both), "Real", "reasoning stays out when there is reply text");
     }
 

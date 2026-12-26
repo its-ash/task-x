@@ -21,6 +21,8 @@ use tokio_util::sync::CancellationToken;
 
 pub const SERVER_NAME: &str = "task-x";
 pub const DISABLED_TOOLS_ENV: &str = "TASK_X_DISABLED_TOOLS";
+pub const DENY_TOOLS_ENV: &str = "TASK_X_DENY_TOOLS";
+pub const READ_ONLY_ENV: &str = "TASK_X_READ_ONLY";
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const MAX_LINE: usize = 32 * 1024 * 1024;
 /// Other processes (builds, the user) change files too; search tools rescan at most this often.
@@ -48,6 +50,10 @@ pub struct McpServer {
     /// Serve the tool registry (off with `--no-tools` or `TASK_X_TOOLS=0`: only the approval tool).
     tools: bool,
     disabled: HashSet<String>,
+    /// `task-x.agent.denyTools` patterns (`*` suffix allowed).
+    deny: Vec<String>,
+    /// Ask/Plan and `--read-only`: writes and commands are refused.
+    read_only: bool,
     /// Where the `approve` tool and forwarded tool calls reach the live runtime (`<addr> <token>`).
     approval: Option<(String, String)>,
 }
@@ -74,6 +80,14 @@ impl McpServer {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
             .collect();
+        let deny: Vec<String> = std::env::var(DENY_TOOLS_ENV)
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let read_only = std::env::var(READ_ONLY_ENV).ok().as_deref() == Some("1");
         Ok(Self {
             // Opened lazily on the first local `tools/call`, so `initialize`/`tools/list` and
             // runtime-proxied calls never pay duplicate tree-sitter indexing costs.
@@ -84,6 +98,8 @@ impl McpServer {
             scanned: Arc::new(Mutex::new(Instant::now())),
             tools,
             disabled,
+            deny,
+            read_only,
             approval,
         })
     }
@@ -151,7 +167,7 @@ impl McpServer {
                 let mut at = scanned.lock().expect("scan lock");
                 if at.elapsed() >= RESCAN_AFTER {
                     if let Some(w) = ws_slot.write().expect("workspace lock").as_mut() {
-                        w.refresh();
+                        let _ = w.rescan();
                     }
                     *at = Instant::now();
                 }
@@ -167,8 +183,15 @@ impl McpServer {
             let answer = crate::claude_cli::request_approval(addr, token, &args).await;
             return json!({ "content": [{ "type": "text", "text": answer.to_string() }], "isError": false });
         }
-        if self.disabled.contains(name) {
+        if self.disabled.contains(name) || self.deny.iter().any(|d| crate::agent::policy::tool_matches(d, name)) {
             return json!({ "content": [{ "type": "text", "text": format!("Tool '{name}' is disabled for this session.") }], "isError": true });
+        }
+        if self.read_only
+            && tools::find(name).is_some_and(|t| t.permission != tools::Permission::Read)
+            && name != "semantic_search"
+            && name != "recall"
+        {
+            return json!({ "content": [{ "type": "text", "text": format!("Tool '{name}' is refused in read-only mode.") }], "isError": true });
         }
         let input = if args.is_null() { json!({}) } else { args };
         // Waits run in the runtime, which ends one early when the user sends a message (a wait here
@@ -355,7 +378,10 @@ mod tests {
         let woken = McpServer::open(root.clone(), true, Some(("127.0.0.1:1".into(), "t".into()))).unwrap();
         let list = rpc(&woken, 1, "tools/list", json!({})).await;
         let all: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert!(all.contains(&"wait_until") && !["schedule_wakeup", "list_wakeups", "cancel_wakeup"].iter().any(|n| all.contains(n)), "{all:?}");
+        assert!(
+            all.contains(&"wait_until") && !["schedule_wakeup", "list_wakeups", "cancel_wakeup"].iter().any(|n| all.contains(n)),
+            "{all:?}"
+        );
         let gone = rpc(&woken, 2, "tools/call", json!({ "name": "list_wakeups", "arguments": {} })).await;
         assert_eq!(gone["result"]["isError"], true, "the call goes to the runtime, which is not there");
         let only = McpServer::open(root.clone(), false, Some(("127.0.0.1:1".into(), "t".into()))).unwrap();
@@ -390,7 +416,9 @@ mod tests {
             tool_cancels: Arc::default(),
         };
         let cancel = CancellationToken::new();
-        let bridge = crate::claude_cli::spawn_bridge(&host, &root, "task-live", cancel.clone(), true, false).await.unwrap();
+        let bridge = crate::claude_cli::spawn_bridge(&host, &root, "task-live", cancel.clone(), true, false, Vec::new(), Vec::new(), false)
+            .await
+            .unwrap();
         let (addr, token) = bridge.env_value.split_once(' ').unwrap();
         let s = McpServer::open(root.clone(), true, Some((addr.to_owned(), token.to_owned()))).unwrap();
         assert!(s.workspace.read().unwrap().is_none(), "McpServer opens lazily without indexing on open");

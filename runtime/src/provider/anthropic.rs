@@ -299,7 +299,8 @@ fn finish_tool(tb: ToolBlock) -> Result<StreamEvent, ProviderError> {
     let input = if tb.json.trim().is_empty() {
         json!({})
     } else {
-        serde_json::from_str(&tb.json).map_err(|e| ProviderError::bad_tool_call(format!("invalid tool input JSON for '{}': {e}", tb.name)))?
+        serde_json::from_str(&tb.json)
+            .map_err(|e| ProviderError::bad_tool_call(format!("invalid tool input JSON for '{}': {e}", tb.name)))?
     };
     Ok(StreamEvent::ToolCall { id: tb.id, name: tb.name, input })
 }
