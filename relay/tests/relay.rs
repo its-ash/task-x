@@ -112,6 +112,25 @@ async fn pairing_multi_window_subscribe_cmd_notify_and_revoke() {
     assert_eq!(cmd["type"], "cmd");
     assert_eq!(cmd["action"], "send");
 
+    mob.send(Message::Text(json!({"type":"cmd","action":"openMarkdown","payload":{"path":"notes.md"}}).to_string().into())).await.unwrap();
+    let cmd = next_json(&mut w1).await;
+    assert_eq!(cmd["action"], "openMarkdown");
+    w1.send(Message::Text(json!({"type":"document","mobileId":cmd["mobileId"],"text":"# Notes"}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut mob).await["text"],"# Notes");
+
+    let (mut shared, _) = connect_async(&ws_url).await.unwrap();
+    shared.send(Message::Text(json!({"type":"hello","role":"runtime","token":m_token}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut shared).await["type"],"runtimeReady");
+    for id in ["win-3","win-4"] {
+        shared.send(Message::Text(json!({"type":"window:open","windowId":id,"summary":{"runningSubagents":3}}).to_string().into())).await.unwrap();
+        assert_eq!(next_json(&mut shared).await["windowId"],id);
+        let list = next_json(&mut mob).await;
+        assert!(list["sessions"].as_array().unwrap().iter().any(|w| w["windowId"]==id && w["runningSubagents"]==3));
+    }
+    mob.send(Message::Text(json!({"type":"cmd","windowId":"win-4","action":"cancel"}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut shared).await["windowId"],"win-4");
+    shared.send(Message::Text(json!({"type":"window:close","windowId":"win-4"}).to_string().into())).await.unwrap();
+    assert_eq!(next_json(&mut mob).await["sessions"].as_array().unwrap().len(),3);
     // 7. Notification win-1 -> mobile
     w1.send(Message::Text(json!({ "type": "notify", "kind": "approval", "title": "Approve bash", "body": "cargo test" }).to_string().into())).await.unwrap();
     let notif = next_json(&mut mob).await;

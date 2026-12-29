@@ -31,6 +31,10 @@ pub struct WindowSummary {
     pub pending_approvals: u32,
     pub pending_questions: u32,
     pub running_procs: u32,
+    pub running_subagents: Option<u32>,
+    pub tokens: u64,
+    pub usage_limits: Value,
+    pub daily: Value,
     pub tabs: Vec<Value>,
     pub connected_at: i64,
     pub updated_at: i64,
@@ -129,6 +133,10 @@ impl RelayHub {
         let seq = inner.next_seq;
         let group_id = device.group_id.clone();
         let g = inner.groups.entry(group_id.clone()).or_default();
+        if g.windows.get(&window_id).is_some_and(|w| w.device.id != device.id) {
+            let _ = tx.try_send(Outbound::Close(4002, "Window identity conflict"));
+            return seq;
+        }
         if let Some(prev) = g.windows.remove(&window_id) {
             let _ = prev.tx.try_send(Outbound::Close(4001, "Replaced by new connection"));
         }
@@ -145,6 +153,10 @@ impl RelayHub {
             pending_approvals: init["pendingApprovals"].as_u64().unwrap_or(0) as u32,
             pending_questions: init["pendingQuestions"].as_u64().unwrap_or(0) as u32,
             running_procs: init["runningProcs"].as_u64().unwrap_or(0) as u32,
+            running_subagents: init["runningSubagents"].as_u64().and_then(|n| n.try_into().ok()),
+            tokens: init["tokens"].as_u64().unwrap_or(0),
+            daily: init["daily"].clone(),
+            usage_limits: init["usageLimits"].clone(),
             tabs: init["tabs"].as_array().cloned().unwrap_or_default(),
             connected_at: now,
             updated_at: now,
@@ -153,6 +165,7 @@ impl RelayHub {
         let ready = json!({
             "type": "ready",
             "role": "window",
+            "windowId": window_id,
             "groupId": group_id,
             "deviceId": device.id,
             "mobilesOnline": g.mobiles.len(),
@@ -221,9 +234,10 @@ impl RelayHub {
         }
     }
 
-    pub fn handle_window_message(&self, group_id: &str, window_id: &str, mut msg: Value) {
+    pub fn handle_window_message(&self, group_id: &str, window_id: &str, seq:u64, mut msg: Value) {
         let mut inner = self.lock();
         let Some(g) = inner.groups.get_mut(group_id) else { return };
+        if !g.windows.get(window_id).is_some_and(|w|w.conn_seq == seq) { return; }
         let Some(kind) = msg["type"].as_str().map(str::to_owned) else { return };
         match kind.as_str() {
             "window:update" => {
@@ -238,9 +252,20 @@ impl RelayHub {
                     if let Some(v) = patch["pendingQuestions"].as_u64() { win.summary.pending_questions = v as u32; }
                     if let Some(v) = patch["runningProcs"].as_u64() { win.summary.running_procs = v as u32; }
                     if let Some(v) = patch["readOnly"].as_bool() { win.summary.read_only = v; }
+                    if let Some(v) = patch["runningSubagents"].as_u64() { win.summary.running_subagents = v.try_into().ok(); }
+                    if let Some(v) = patch["tokens"].as_u64() { win.summary.tokens = v; }
+                    if patch["daily"].is_object() { win.summary.daily = patch["daily"].clone(); }
+                    if patch["usageLimits"].is_array() { win.summary.usage_limits = patch["usageLimits"].clone(); }
                     if let Some(v) = patch["tabs"].as_array() { win.summary.tabs = v.clone(); }
                     win.summary.updated_at = now_ms();
                     Self::broadcast_sessions(g);
+                }
+            }
+            "document" => {
+                if let Some(m) = msg["mobileId"].as_str().and_then(|id| g.mobiles.get(id))
+                    .filter(|m| m.subscribed_window.as_deref() == Some(window_id)) {
+                    msg["windowId"] = json!(window_id);
+                    send_json(&m.tx, &msg);
                 }
             }
             "snapshot" => {
@@ -333,7 +358,7 @@ impl RelayHub {
                     }
                 }
                 if let Some(w) = g.windows.get(&window_id) {
-                    send_json(&w.tx, &json!({ "type": "subscribe", "mobileId": mobile_id, "tabId": msg["tabId"] }));
+                    send_json(&w.tx, &json!({ "type": "subscribe", "windowId": window_id, "mobileId": mobile_id, "tabId": msg["tabId"] }));
                 }
             }
             "unsubscribe" => {
@@ -346,7 +371,7 @@ impl RelayHub {
                 if action == "cancelAllWindows" {
                     for w in g.windows.values() {
                         if !w.summary.read_only {
-                            send_json(&w.tx, &json!({ "type": "cmd", "mobileId": mobile_id, "action": "cancelAll", "payload": {} }));
+                            send_json(&w.tx, &json!({ "type": "cmd", "windowId": w.summary.window_id, "mobileId": mobile_id, "action": "cancelAll", "payload": {} }));
                         }
                     }
                     return;
@@ -359,14 +384,15 @@ impl RelayHub {
                     }
                     return;
                 };
-                if w.summary.read_only {
+                if action == "openMarkdown" && g.mobiles.get(mobile_id).and_then(|m| m.subscribed_window.as_ref()) != Some(&window_id) { return; }
+                if w.summary.read_only && action != "openMarkdown" {
                     if let Some(m) = g.mobiles.get(mobile_id) {
                         send_json(&m.tx, &json!({ "type": "error", "code": "READ_ONLY", "message": "This VS Code window is in read-only mode.", "windowId": window_id }));
                     }
                     return;
                 }
                 let payload = if msg["payload"].is_object() { msg["payload"].clone() } else { json!({}) };
-                send_json(&w.tx, &json!({ "type": "cmd", "mobileId": mobile_id, "action": action, "payload": payload }));
+                send_json(&w.tx, &json!({ "type": "cmd", "windowId": w.summary.window_id, "mobileId": mobile_id, "action": action, "payload": payload }));
             }
             _ => {}
         }

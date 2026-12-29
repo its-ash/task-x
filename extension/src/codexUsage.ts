@@ -1,3 +1,4 @@
+import { sharedLookup } from './sharedRuntime.js';
 // Tracks and fetches OpenAI Codex CLI daily usage and live rate-limit windows (5-hour/hourly + 7-day weekly)
 // via `codex app-server` JSON-RPC (`account/rateLimits/read`), mirroring ClaudeUsage and AgyCli.
 import { spawn } from 'node:child_process';
@@ -140,7 +141,9 @@ export class CodexUsage implements vscode.Disposable {
     if (!cliPath) return Promise.resolve();
     if (this.usageLoad) return this.usageLoad;
     if (!force && Date.now() - this.usageAt < USAGE_TTL_MS) return Promise.resolve();
-    this.usageLoad = fetchCodexRateLimits(cliPath).then((res) => {
+    this.usageLoad = sharedLookup('codex/usage',cliPath,USAGE_TTL_MS,force,async ()=>(await fetchCodexRateLimits(cliPath)).buckets,
+      ()=>{ this.usageAt=0; void this.refreshUsage(); }).then((buckets) => {
+      const res = {buckets, error: 'No limits returned by Codex.'};
       if (res.buckets?.length) {
         this.ensureToday();
         this.data.buckets = res.buckets;

@@ -4048,7 +4048,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_deleting_command_asks_even_in_auto_mode() {
+    async fn a_deleting_command_asks_in_safe_mode_and_runs_in_auto_mode() {
         let root = temp_repo(&[("build/out.txt", "x\n"), ("a.txt", "a\n")]);
         let (base, seen) = mock(vec![
             sse_tool("c1", "run_command", json!({ "command": "rm -rf build" })),
@@ -4057,16 +4057,32 @@ mod tests {
         ]);
         let events = Arc::new(Mutex::new(Vec::new()));
         let mut p = params(&base, ChatMode::Agent, Mode::Autonomous);
-        p.policy.edit_mode = Some(policy::EditMode::Auto);
-        p.policy.allow_all = true;
+        p.policy.edit_mode = Some(policy::EditMode::Safe);
         let r = run(host(&root, ApprovalDecision::Deny, events.clone()), p, CancellationToken::new()).await.unwrap();
         assert_eq!(r.status, Status::Completed);
-        assert!(root.join("build/out.txt").exists(), "the user said no, so nothing was deleted");
-        let ev = events.lock().unwrap();
-        let asked: Vec<&str> = ev.iter().filter(|e| e["type"] == "approvalRequested").filter_map(|e| e["tool"].as_str()).collect();
-        assert_eq!(asked, ["run_command:delete"], "only the delete asks; cat runs in auto mode");
-        let reqs = seen.lock().unwrap();
-        assert!(reqs[1]["messages"].to_string().contains("The user denied this action"));
+        assert!(root.join("build/out.txt").exists(), "the user said no in safe mode, so nothing was deleted");
+        let asked: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "approvalRequested")
+            .filter_map(|e| e["tool"].as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(asked, ["run_command:delete"], "only the delete asks in safe mode; cat runs");
+        assert!(seen.lock().unwrap()[1]["messages"].to_string().contains("The user denied this action"));
+
+        let (base2, _) = mock(vec![
+            sse_tool("c1", "run_command", json!({ "command": "rm -rf build" })),
+            sse_text("Done."),
+        ]);
+        let events2 = Arc::new(Mutex::new(Vec::new()));
+        let mut auto_p = params(&base2, ChatMode::Agent, Mode::Autonomous);
+        auto_p.policy.edit_mode = Some(policy::EditMode::Auto);
+        auto_p.policy.allow_all = true;
+        let r2 = run(host(&root, ApprovalDecision::Deny, events2.clone()), auto_p, CancellationToken::new()).await.unwrap();
+        assert_eq!(r2.status, Status::Completed);
+        assert!(!root.join("build/out.txt").exists(), "auto mode runs without asking");
+        assert!(events2.lock().unwrap().iter().all(|e| e["type"] != "approvalRequested"));
         std::fs::remove_dir_all(root).ok();
     }
 

@@ -1,12 +1,11 @@
+import { service } from './sharedRuntime.js';
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
-import { SECTION, effort, useTaskXTools, windowChoice } from './config.js';
-import { agyModel, agyPermissions, findAgy } from './agyCli.js';
+import { SECTION, isProviderRef, providerConfigWith } from './config.js';
 import { type ChatViewProvider, describeError } from './chatView.js';
-import { claudeModel, claudePermissions, claudeSubagentModel, findClaude } from './claudeCode.js';
 import type { AgentSummary, ApprovalDecision, ApprovalRequest, ChatMode } from './protocol.js';
 import type { JsonRpcClient } from './rpc.js';
-import { formatCost, policy, runParams } from './runParams.js';
+import { formatCost, runParams } from './runParams.js';
 
 const MAX_FINISHED = 20;
 const MAX_TITLE = 60;
@@ -35,7 +34,7 @@ export class BackgroundTasks implements vscode.Disposable {
   private chatBusy = false;
 
   constructor(
-    private readonly secrets: vscode.SecretStorage,
+    private readonly ctx: vscode.ExtensionContext,
     private readonly getClient: () => Promise<JsonRpcClient>,
     private readonly chat: ChatViewProvider,
     private readonly log: (level: 'info' | 'warn' | 'error', msg: string) => void,
@@ -92,65 +91,38 @@ export class BackgroundTasks implements vscode.Disposable {
     this.tasks.set(task.id, task);
     this.render();
     this.log('info', `background task ${task.id} started (${mode})`);
+    const { engine, model, provider: ref } = this.chat.currentSelection;
+    const signal = task.abort!.signal;
+    let release = () => {};
     try {
+      release = await service.acquire('agent', signal);
       const client = await this.getClient();
       this.chat.wireClient(client);
-      const eng = this.chat.activeEngine;
-      const offTools = (windowChoice().offTools ?? []).filter((t) => /^[\w.-]{1,64}$/.test(t));
-      if (eng === 'claudeCode') {
-        const cliPath = findClaude();
-        if (!cliPath) throw new Error('Claude Code CLI not found.');
-        const model = claudeModel();
-        task.summary = await client.request<AgentSummary>(
-          'claude/run',
-          {
-            prompt,
-            taskId: task.id,
-            cliPath,
-            chatMode: mode,
-            model: model === 'default' ? undefined : model,
-            subagentModel: claudeSubagentModel(),
-            useTaskTools: useTaskXTools(),
-            disabledMcp: [...this.chat.claudeDisabledMcpList(), ...offTools.map((t) => `task-x__${t}`)],
-            effort: effort(),
-            ...claudePermissions(mode),
-            denyTools: policy().deny,
-            allowTools: policy().allow,
-            allowOutsideEdit: policy().allowOutsideEdit === true,
-          },
-          { signal: task.abort!.signal },
-        );
-      } else if (eng === 'antigravity') {
-        const cliPath = findAgy();
-        if (!cliPath) throw new Error('Antigravity CLI (agy) not found.');
-        const model = agyModel();
-        task.summary = await client.request<AgentSummary>(
-          'agy/run',
-          {
-            prompt,
-            taskId: task.id,
-            cliPath,
-            chatMode: mode,
-            model: model === 'default' ? undefined : model,
-            effort: effort(),
-            useTaskTools: useTaskXTools(),
-            ...(offTools.length ? { disabledTools: offTools } : {}),
-            ...(this.chat.agyDisabledMcpList().length ? { disabledMcp: this.chat.agyDisabledMcpList() } : {}),
-            ...agyPermissions(mode),
-            denyTools: policy().deny,
-            allowTools: policy().allow,
-            allowOutsideEdit: policy().allowOutsideEdit === true,
-          },
-          { signal: task.abort!.signal },
-        );
+      if (engine === 'anvil') {
+        if (!isProviderRef(ref)) throw new Error('Choose an available provider in this workspace.');
+        const provider = await providerConfigWith(this.ctx.secrets, ref, model);
+        const params = await runParams(this.ctx.secrets, { prompt, mode, taskId: task.id, provider, editor: { openFiles: [], diagnostics: [] } });
+        task.summary = await client.request<AgentSummary>('agent/run', params, { signal });
       } else {
-        const params = await runParams(this.secrets, { prompt, mode, taskId: task.id, editor: { openFiles: [], diagnostics: [] } });
-        task.summary = await client.request<AgentSummary>('agent/run', params, { signal: task.abort!.signal });
+        const adapter = this.chat.cliEngines.byId(engine);
+        const cliPath = adapter?.findPath();
+        if (!adapter || !cliPath) throw new Error('The selected CLI is missing or disabled.');
+        const context = {
+          extensionCtx: this.ctx, mode, chromeOn: false, chromePromptNote: () => '',
+          withTaskXHints: (text: string) => text, onStatusChanged: () => this.chat.refreshStatus(),
+        };
+        await adapter.beforeRun?.(context);
+        const params = adapter.buildParams({ ...context, prompt, taskId: task.id, cliPath, model, images: [] });
+        task.summary = await client.request<AgentSummary>(adapter.rpcMethod, params, { signal });
+        if (adapter.refreshOnFinally) void adapter.refreshUsage(true);
+        else adapter.recordRun(task.summary);
       }
+      service.record(task.summary, engine === 'anvil');
       void this.chat.refreshChanges();
     } catch (e) {
       task.error = describeError(e);
     } finally {
+      release();
       task.abort = undefined;
       this.trim();
       this.render();

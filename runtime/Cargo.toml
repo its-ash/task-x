@@ -1,6 +1,6 @@
 [package]
 name = "task-x-runtime"
-version = "0.1.84"
+version = "0.1.85"
 edition = "2024"
 rust-version = "1.85"
 description = "Model-agnostic coding agent runtime: CLI, JSON-RPC server, and MCP server"
@@ -35,7 +35,9 @@ tracing-subscriber = "0.3"
 tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time", "net", "process", "signal"] }
 tokio-util = { version = "0.7", features = ["codec", "rt"] }
 url = "2"
-tokio-tungstenite = "0.30"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+libc = "0.2"
 
 [dev-dependencies]
 # test-util: a paused clock, so wake-up tests skip their 30-minute waits.

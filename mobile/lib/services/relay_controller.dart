@@ -241,6 +241,12 @@ class RelayController extends ChangeNotifier {
       return;
     }
     _send({'type': 'listSessions'});
+    final seen=<String>{};
+    for(final session in sessions) {
+      if(!session.readOnly && seen.add(session.deviceId)) {
+        _send({'type':'cmd','windowId':session.windowId,'action':'refreshUsage'});
+      }
+    }
   }
 
   void subscribeWindow(String windowId, {String? tabId}) {
@@ -255,7 +261,7 @@ class RelayController extends ChangeNotifier {
     procs = const [];
     ports = const [];
     notifyListeners();
-    _send({'type': 'subscribe', 'windowId': windowId, if (tabId != null) 'tabId': tabId});
+    _send({'type': 'subscribe', 'windowId': windowId, 'tabId': ?tabId});
   }
 
   Future<bool> openCachedWorkspace(String workspaceName) async {
@@ -329,9 +335,26 @@ class RelayController extends ChangeNotifier {
   void requestModels() => _cmd('listModels');
   void requestSkills() => _cmd('listSkills');
   void requestChanges() => _cmd('listChanges');
+  final _documents = <String, Completer<String>>{};
+
+  Future<String> openMarkdown(String path) async {
+    if (!connected || viewingCached || activeWindowId == null || activeTabId == null) {
+      throw Exception('Reconnect to this workspace to open the document.');
+    }
+    final id = '${DateTime.now().microsecondsSinceEpoch}-${_rng.nextInt(1<<30)}';
+    final response = _documents[id] = Completer<String>();
+    try {
+      _cmd('openMarkdown', {'path':path,'requestId':id,'tabId':activeTabId});
+      return await response.future.timeout(const Duration(seconds: 12),
+        onTimeout: () => throw Exception('No reply. Check your connection and update the relay and VS Code extension.'));
+    } finally {
+      _documents.remove(id);
+    }
+  }
+
   void requestDiff(String path) => _cmd('getDiff', {'path': path});
-  void keepChanges({List<String>? paths}) => _cmd('keep', {if (paths != null) 'paths': paths});
-  void revertChanges({List<String>? paths}) => _cmd('revert', {if (paths != null) 'paths': paths});
+  void keepChanges({List<String>? paths}) => _cmd('keep', {'paths': ?paths});
+  void revertChanges({List<String>? paths}) => _cmd('revert', {'paths': ?paths});
   void commitChanges(String message) => _cmd('commit', {'message': message});
   void requestProcs() => _cmd('listProcs');
   void requestProcOutput(String id) => _cmd('procOutput', {'id': id});
@@ -342,12 +365,12 @@ class RelayController extends ChangeNotifier {
   void requestToolOutput(String id) => _cmd('getToolOutput', {'id': id});
   void stopSubagent(String taskId) => _cmd('stopSubagent', {'taskId': taskId});
 
-  void selectModel(String kind, String model) {
+  void selectModel(String kind, String model,{String scope='chat'}) {
     if (model.trim().isEmpty) return;
     activeModelKind = kind;
     activeModel = model.trim();
     notifyListeners();
-    _cmd('selectModel', {'tabId': activeTabId, 'kind': kind, 'model': model.trim()});
+    _cmd('selectModel', {'tabId': activeTabId, 'kind': kind, 'model': model.trim(),'scope':scope});
   }
 
   void selectAgent(String? name) {
@@ -394,7 +417,7 @@ class RelayController extends ChangeNotifier {
   void answerQuestion(String callId, List<List<String>> answers, {List<String>? other}) {
     pendingQuestions = pendingQuestions.where((q) => q.callId != callId).toList();
     notifyListeners();
-    _cmd('answer', {'tabId': activeTabId, 'callId': callId, 'answers': answers, if (other != null) 'other': other});
+    _cmd('answer', {'tabId': activeTabId, 'callId': callId, 'answers': answers, 'other': ?other});
   }
 
   void _onMessage(dynamic raw) {
@@ -469,6 +492,16 @@ class RelayController extends ChangeNotifier {
         final wsName = sessions.where((s) => s.windowId == activeWindowId).firstOrNull?.workspaceName;
         if (wsName != null) unawaited(_saveCache(wsName));
         notifyListeners();
+        break;
+
+      case 'document':
+        if (msg['windowId'] != activeWindowId) return;
+        final reply = _documents.remove(msg['requestId']);
+        if (msg['text'] is String) {
+          reply?.complete(msg['text'] as String);
+        } else {
+          reply?.completeError(Exception(msg['error'] ?? 'Document unavailable'));
+        }
         break;
 
       case 'event':

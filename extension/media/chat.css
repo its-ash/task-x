@@ -1508,3 +1508,5 @@ textarea::placeholder { color: var(--on-surface-variant); opacity: .82; }
   .caps-body > .mp-side { align-self: stretch; }
 }
 @media (forced-colors: active) { .mp-prov[aria-selected="true"] { color: HighlightText; background: Highlight; } }
+.scope-row { display: flex; gap: 6px; padding: 4px 8px; align-items: center; }
+.model-scope { flex: 1; min-width: 0; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border); padding: 4px; font: inherit; }

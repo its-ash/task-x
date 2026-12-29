@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import '../main.dart';
+import 'package:theme/theme.dart';
 import '../services/relay_controller.dart';
 
 class PairScreen extends StatefulWidget {
@@ -57,7 +57,7 @@ class _PairScreenState extends State<PairScreen> {
         return;
       }
     } catch (_) {
-      // Fallback: treat raw text as pairing code
+      // Fallback: treat raw text as pairing code.
     }
     _codeCtrl.text = result.trim();
     await _submit();
@@ -65,110 +65,81 @@ class _PairScreenState extends State<PairScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: TermColors.bg,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: TermColors.borderStrong),
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Image.asset('assets/logo.png', width: 64, height: 64),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  const Text(
-                    'task-x',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 26,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.5,
-                      color: TermColors.fg,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    r'$ pair --vscode',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 13.5,
-                      color: TermColors.green,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Click "Pair Mobile" in the VS Code status bar and scan once. Every open VS Code window connects automatically.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: TermColors.muted, fontSize: 14, height: 1.5),
-                  ),
-                  const SizedBox(height: 28),
-                  FilledButton.icon(
-                    onPressed: _submitting ? null : _scanQr,
-                    icon: const Icon(Icons.qr_code_scanner_rounded),
-                    label: const Text('Scan QR Code'),
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-                  ),
-                  const SizedBox(height: 24),
-                  const Row(
-                    children: [
-                      Expanded(child: Divider()),
-                      Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 12),
-                        child: Text('OR ENTER CODE', style: TextStyle(fontFamily: 'monospace', color: TermColors.muted, fontSize: 11, letterSpacing: 1.2)),
-                      ),
-                      Expanded(child: Divider()),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  TextField(
-                    controller: _codeCtrl,
-                    textCapitalization: TextCapitalization.characters,
-                    maxLength: 6,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 22,
-                      letterSpacing: 8,
-                      fontWeight: FontWeight.w700,
-                      color: TermColors.fg,
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'K7M9P2',
-                      counterText: '',
-                    ),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_error!, style: const TextStyle(color: TermColors.red, fontFamily: 'monospace', fontSize: 13), textAlign: TextAlign.center),
-                  ],
-                  const SizedBox(height: 16),
-                  OutlinedButton(
-                    onPressed: _submitting ? null : () => _submit(),
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                    child: _submitting
-                        ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Text('Connect', style: TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w600)),
-                  ),
-                ],
+    final colors = context.colors;
+    return UiScaffold(
+      scrollable: true,
+      maxWidth: 420,
+      body: Padding(
+        padding: const EdgeInsets.symmetric(vertical: UiSpace.xxl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  borderRadius: UiRadius.all(UiRadius.lg),
+                  border: Border.all(color: colors.borderStrong),
+                ),
+                child: ClipRRect(
+                  borderRadius: UiRadius.all(13),
+                  child: Image.asset('assets/logo.png', width: 64, height: 64),
+                ),
               ),
             ),
-          ),
+            const UiGap(UiSpace.lg),
+            Text(
+              'task-x',
+              textAlign: TextAlign.center,
+              style: context.text.headlineMedium?.copyWith(color: colors.text),
+            ),
+            const UiGap(UiSpace.xs),
+            Text(
+              r'$ pair --vscode',
+              textAlign: TextAlign.center,
+              style: UiTypography.mono(fontSize: 13.5, color: colors.accent),
+            ),
+            const UiGap(UiSpace.md),
+            Text(
+              'Click "Pair Mobile" in the VS Code status bar and scan once. Every open VS Code window connects automatically.',
+              textAlign: TextAlign.center,
+              style: context.text.bodyMedium?.copyWith(color: colors.textMuted),
+            ),
+            const UiGap(UiSpace.xl),
+            UiButton(
+              'Scan QR Code',
+              icon: Icons.qr_code_scanner_rounded,
+              size: UiSize.lg,
+              expand: true,
+              onPressed: _submitting ? null : _scanQr,
+            ),
+            const UiGap(UiSpace.xl),
+            const UiDivider(label: 'or enter code'),
+            const UiGap(UiSpace.lg),
+            UiTextField(
+              controller: _codeCtrl,
+              label: '6-character pairing code',
+              hint: 'K7M9P2',
+              maxLength: 6,
+              size: UiSize.lg,
+              textCapitalization: TextCapitalization.characters,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+            ),
+            if (_error != null) ...[
+              const UiGap(UiSpace.md),
+              UiAlert(_error!, status: UiStatus.danger),
+            ],
+            const UiGap(UiSpace.lg),
+            UiButton(
+              'Connect',
+              variant: UiButtonVariant.outline,
+              size: UiSize.lg,
+              expand: true,
+              loading: _submitting,
+              onPressed: _submitting ? null : () => _submit(),
+            ),
+          ],
         ),
       ),
     );
@@ -197,14 +168,15 @@ class _QrScannerPageState extends State<_QrScannerPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: TermColors.bg,
-      appBar: AppBar(
-        title: const Text('scan_qr', style: TextStyle(fontFamily: 'monospace', fontSize: 16)),
+    return UiScaffold(
+      padding: EdgeInsets.zero,
+      safeArea: false,
+      appBar: UiAppBar(
+        title: 'Scan QR Code',
         actions: [
-          IconButton(
+          UiIconButton(
+            Icons.flash_on_rounded,
             tooltip: 'Toggle flashlight',
-            icon: const Icon(Icons.flash_on_rounded),
             onPressed: () => _scanner.toggleTorch(),
           ),
         ],
@@ -231,26 +203,21 @@ class _QrScannerPageState extends State<_QrScannerPage> {
           };
           return Center(
             child: Padding(
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(UiSpace.xl),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.videocam_off_rounded, size: 48, color: TermColors.red),
-                  const SizedBox(height: 16),
-                  Text(msg, textAlign: TextAlign.center, style: const TextStyle(color: TermColors.muted)),
-                  const SizedBox(height: 20),
-                  Wrap(
-                    spacing: 12,
-                    children: [
-                      FilledButton(
-                        onPressed: () => _scanner.start(),
-                        child: const Text('Retry'),
-                      ),
-                      OutlinedButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('Enter Code'),
-                      ),
-                    ],
+                  UiErrorState(
+                    title: 'Camera unavailable',
+                    message: msg,
+                    icon: Icons.videocam_off_rounded,
+                    onRetry: () => _scanner.start(),
+                  ),
+                  const UiGap(UiSpace.md),
+                  UiButton(
+                    'Enter Code',
+                    variant: UiButtonVariant.outline,
+                    onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),

@@ -1,3 +1,6 @@
+import type { WindowSummary } from './protocol.js';
+import { service } from './sharedRuntime.js';
+import type { JsonRpcClient } from './rpc.js';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import * as vscode from 'vscode';
@@ -15,8 +18,9 @@ interface StoredAuth {
 }
 
 export interface RemoteHost {
-  getRemoteSummary(): Record<string, unknown>;
+  getRemoteSummary(): WindowSummary;
   getRemoteSnapshot(tabId?: string): Record<string, unknown>;
+  previewMarkdown(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   remoteCommand(action: string, payload: Record<string, unknown>): Promise<void>;
   setRemoteHooks(
     onEvent: (msg: Record<string, unknown>) => void,
@@ -41,6 +45,14 @@ export class RemoteBridge implements vscode.Disposable {
   private readonly windowId = `win_${randomBytes(6).toString('hex')}`;
   private readonly statusBar: vscode.StatusBarItem;
   private ws?: WebSocket;
+  private shared?: JsonRpcClient;
+  private joining = false;
+  private standalone = false;
+  private readonly hooks: (()=>void)[] = [];
+  private readonly listener = service.watch(client=>{
+    if(!client && this.shared) this.lost(1006);
+    if(client) this.scheduleSummary();
+  });
   private auth?: StoredAuth;
   private connected = false;
   private mobilesOnline = 0;
@@ -49,6 +61,14 @@ export class RemoteBridge implements vscode.Disposable {
   private reconnectAttempt = 0;
   private reconnectTimer?: NodeJS.Timeout;
   private summaryTimer?: NodeJS.Timeout;
+  private readonly heartbeat = setInterval(() => {
+    if (this.connected && this.enabled) this.pushSummary();
+  }, 30_000);
+  private readonly usageTimer = setInterval(() => {
+    if (this.enabled && this.connected && this.mobilesOnline > 0) {
+      void this.host.remoteCommand('refreshUsage', { force: false });
+    }
+  }, 60_000);
   private disposed = false;
   private panel?: vscode.WebviewPanel;
 
@@ -67,13 +87,37 @@ export class RemoteBridge implements vscode.Disposable {
       (n) => this.sendNotify(n),
     );
 
+    ctx.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e=>{
+      if (e.affectsConfiguration('task-x.runtime.showProjects')) this.scheduleSummary();
+      if(e.affectsConfiguration('task-x.remote.readOnly') || e.affectsConfiguration('task-x.remote.enabled')){
+        const cfg=vscode.workspace.getConfiguration(SECTION);
+        this.enabled=cfg.get('remote.enabled',true);
+        this.readOnly=cfg.get('remote.readOnly',false);
+        if(!this.enabled){this.leave();this.ws?.close();this.connected=false;}
+        else if(!this.connected)this.connect();
+        else this.pushSummary();
+        this.updateStatusBar();
+      }
+    }),ctx.secrets.onDidChange(e=>{
+      if(e.key===SECRET_KEY) void this.loadAuth().then(auth=>{
+        if(auth?.token===this.auth?.token)return;
+        this.leave();this.ws?.close();this.connected=false;
+        this.auth=auth;
+        if(this.enabled && auth)this.connect();
+        this.updateStatusBar();
+      });
+    }));
     void this.init();
   }
 
   dispose(): void {
     this.disposed = true;
+    this.listener.dispose();
+    this.leave();
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.summaryTimer);
+    clearInterval(this.heartbeat);
+    clearInterval(this.usageTimer);
     this.ws?.close();
     this.panel?.dispose();
     this.statusBar.dispose();
@@ -134,7 +178,37 @@ export class RemoteBridge implements vscode.Disposable {
     return auth;
   }
 
+  private leave():void {
+    this.shared?.notify('relay/detach');
+    this.shared=undefined;
+    for(const remove of this.hooks.splice(0)) remove();
+  }
+
+  private lost(code:number) {
+    this.leave();
+    this.connected=false;
+    this.mobilesOnline=0;
+    this.updateStatusBar();
+    if(code===4003 && !this.standalone) this.standalone=true;
+    if(code===4002) this.standalone=true;
+    this.scheduleReconnect();
+  }
+
   private connect(): void {
+    if(this.joining || this.shared || this.ws || this.disposed || !this.enabled || !this.auth) return;
+    this.joining=true;
+    void service.ready().then(async client=>{
+      if(this.disposed || !this.enabled || !this.auth) return;
+      if(!client || this.standalone){this.direct();return;}
+      this.shared=client;
+      this.hooks.push(client.onNotification('relay/message',msg=>this.onServerMessage(msg as Record<string,unknown>)),
+        client.onNotification('relay/closed',msg=>this.lost((msg as {code:number}).code)));
+      await client.request('relay/attach',{url:this.wsUrl(this.auth.serverUrl),token:this.auth.token,
+        summary:{machineName:os.hostname(),readOnly:this.readOnly,...this.host.getRemoteSummary()}},{timeoutMs:4000});
+    }).catch(()=>this.lost(1006)).finally(()=>{this.joining=false;});
+  }
+
+  private direct(): void {
     if (this.disposed || !this.enabled || !this.auth) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
     clearTimeout(this.reconnectTimer);
@@ -162,13 +236,14 @@ export class RemoteBridge implements vscode.Disposable {
       });
 
       ws.addEventListener('message', (ev) => {
+        if (this.ws !== ws || this.auth?.token !== auth.token || !this.enabled || this.disposed) return;
         let msg: Record<string, unknown>;
         try {
           msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
         } catch {
           return;
         }
-        this.onServerMessage(ws, msg);
+        this.onServerMessage(msg);
       });
 
       ws.addEventListener('close', (ev) => {
@@ -176,7 +251,7 @@ export class RemoteBridge implements vscode.Disposable {
         this.connected = false;
         this.mobilesOnline = 0;
         this.updateStatusBar();
-        if (ev.code === 4003) {
+        if (ev.code === 4003 && this.auth?.token === auth.token) {
           this.log('remote: device token was revoked or invalid.');
           void this.saveAuth(undefined);
           return;
@@ -202,16 +277,19 @@ export class RemoteBridge implements vscode.Disposable {
     this.reconnectTimer = setTimeout(() => this.connect(), Math.max(500, delay));
   }
 
-  private onServerMessage(ws: WebSocket, msg: Record<string, unknown>): void {
+  private onServerMessage(msg: Record<string, unknown>): void {
     switch (msg.type) {
       case 'ready':
+        this.reconnectAttempt=0;
         this.connected = true;
         this.mobilesOnline = typeof msg.mobilesOnline === 'number' ? msg.mobilesOnline : 0;
         this.updateStatusBar();
         this.pushSummary();
+        if(this.mobilesOnline>0) void this.host.remoteCommand('refreshUsage',{force:false});
         break;
       case 'mobilesOnline':
         this.mobilesOnline = typeof msg.count === 'number' ? msg.count : 0;
+        if(this.mobilesOnline>0) void this.host.remoteCommand('refreshUsage',{force:false});
         this.updateStatusBar();
         break;
       case 'ping':
@@ -225,34 +303,40 @@ export class RemoteBridge implements vscode.Disposable {
         break;
       }
       case 'cmd': {
-        if (this.readOnly) return;
+        if (!this.enabled || this.disposed) return;
+
         const action = typeof msg.action === 'string' ? msg.action : '';
         const payload = (msg.payload && typeof msg.payload === 'object' ? msg.payload : {}) as Record<string, unknown>;
+        if (action === 'openMarkdown' && typeof msg.mobileId === 'string') {
+          void this.host.previewMarkdown(payload).then(result => this.send({type:'document', mobileId:msg.mobileId, ...result}));
+          return;
+        }
+        if (this.readOnly) return;
         void this.host.remoteCommand(action, payload).catch((e) => {
-          this.log(`remote cmd ${action} failed: ${e instanceof Error ? e.message : String(e)}`);
+          this.log('Remote command failed.');
         });
         break;
       }
     }
-    void ws;
+
   }
 
   private send(msg: Record<string, unknown>): void {
+    if(this.shared){this.shared.notify('relay/send',msg);return;}
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(msg));
     }
   }
 
   private onChatEvent(msg: Record<string, unknown>): void {
-    if (!this.connected) return;
     const t = String(msg.type ?? '');
-    if (['delta', 'item', 'itemUpdate', 'status', 'tabs', 'models', 'skills', 'approval', 'approvalDone', 'questions', 'questionsDone', 'changes', 'remoteData'].includes(t)) {
+    if (this.connected && ['delta', 'laneUpdate', 'usage', 'item', 'itemUpdate', 'status', 'tabs', 'models', 'skills', 'approval', 'approvalDone', 'questions', 'questionsDone', 'changes', 'remoteData'].includes(t)) {
       this.send({ type: 'event', event: msg });
     }
-    if ((t === 'approvalDone' || t === 'questionsDone') && typeof msg.callId === 'string') {
+    if (this.connected && (t === 'approvalDone' || t === 'questionsDone') && typeof msg.callId === 'string') {
       this.send({ type: 'notifyDismiss', callId: msg.callId });
     }
-    if (['status', 'tabs', 'approval', 'approvalDone', 'questions', 'questionsDone'].includes(t)) {
+    if (['activityCount', 'laneUpdate', 'models', 'usage', 'item', 'status', 'tabs', 'approval', 'approvalDone', 'questions', 'questionsDone'].includes(t)) {
       this.scheduleSummary();
     }
   }
@@ -271,13 +355,20 @@ export class RemoteBridge implements vscode.Disposable {
   }
 
   private pushSummary(): void {
+    const summary=this.host.getRemoteSummary();
+    const tabs = summary.tabs;
+    void service.ready().then(c=>c?.notify('window/update',{
+      name:vscode.workspace.getConfiguration(SECTION).get('runtime.showProjects',false)?summary.workspaceName:'',
+      running:tabs.filter(t=>t.status==='running').length,waiting:tabs.filter(t=>t.status==='attention').length,
+      queued:tabs.filter(t=>t.status==='queued').length,subagents:summary.runningSubagents,
+    }));
     if (!this.connected) return;
     this.send({
       type: 'window:update',
       summary: {
         machineName: os.hostname(),
         readOnly: this.readOnly,
-        ...this.host.getRemoteSummary(),
+        ...summary,
       },
     });
   }
@@ -320,6 +411,7 @@ export class RemoteBridge implements vscode.Disposable {
     if (pick.value === 'off') {
       this.enabled = false;
       await cfg.update('remote.enabled', false, vscode.ConfigurationTarget.Global);
+      this.leave();
       this.ws?.close();
       this.connected = false;
     } else {
@@ -331,6 +423,32 @@ export class RemoteBridge implements vscode.Disposable {
       else if (this.auth) this.connect();
     }
     this.updateStatusBar();
+  }
+
+  async joinMachine(): Promise<void> {
+    const serverUrl=this.serverUrl();
+    if(!serverUrl.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(serverUrl)) {
+      void vscode.window.showErrorMessage('Use an HTTPS relay or localhost.');
+      return;
+    }
+    const code=await vscode.window.showInputBox({title:'Join another machine’s pairing group',password:true,
+      prompt:`Enter the code from the other machine on ${serverUrl}. Paired phones will gain this machine’s configured remote access.`,
+      validateInput:v=>/^[a-z0-9]{6}$/i.test(v.trim())?undefined:'Enter the six-character pairing code.'});
+    if(!code)return;
+    if(this.auth && !await vscode.window.showWarningMessage('Replace this machine’s current pairing?',{modal:true},'Replace'))return;
+    try {
+      const res=await fetch(serverUrl+'/api/pair/claim',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:code.trim(),deviceName:os.hostname(),kind:'machine'})});
+      if(!res.ok)throw new Error();
+      const {token,deviceId,groupId}=await res.json() as StoredAuth;
+      if(!token || !deviceId || !groupId)throw new Error();
+      this.leave();
+      this.ws?.close();
+      this.connected=false;
+      await this.saveAuth({token,deviceId,groupId,serverUrl});
+      if(this.enabled)this.connect();
+      this.updateStatusBar();
+      void vscode.window.showInformationMessage('Machine joined the pairing group.');
+    } catch {void vscode.window.showErrorMessage('Could not join. Check the relay and use a fresh pairing code.');}
   }
 
   async showPairPanel(): Promise<void> {

@@ -24,8 +24,7 @@ pub enum Mode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EditMode {
-    /// Ordinary tools run with no prompt. `deny` still refuses. Commands that delete files still
-    /// ask as `run_command:delete`, and Chrome-mode `browser` still asks.
+    /// Every tool runs with no prompt. `deny` and read-only modes still refuse.
     Auto,
     /// Free inside the workspace: edits, deletes (both undoable through the edit log), and
     /// sandboxed commands. Asks before anything that can write or delete beyond it: commands when
@@ -134,6 +133,9 @@ impl Policy {
         if denied("run_command") || denied(COMMAND_DELETE) || self.config.mode == Mode::ReadOnly {
             return Decision::Deny;
         }
+        if self.config.edit_mode == Some(EditMode::Auto) || self.config.allow_all {
+            return Decision::Allow;
+        }
         // Exact entry only: `run_*` or `run_command` must not lift it by accident.
         if self.config.allow.iter().any(|a| a == COMMAND_DELETE) || self.session_grants.contains(COMMAND_DELETE) {
             return Decision::Allow;
@@ -141,12 +143,12 @@ impl Policy {
         Decision::Ask
     }
 
-    /// A tool the user supervises (the browser in Chrome mode): never approved by a mode, `allow`,
-    /// or `allowAll`. It asks every time, unless the user picked "allow for this session" on one of
-    /// its prompts; `deny` and a read-only mode still refuse it.
+    /// A tool the user supervises (the browser in Chrome mode): in Safe/Ask modes it asks every
+    /// time unless the user picked "allow for this session"; Auto mode and `allowAll` run unasked,
+    /// while `deny` and a read-only mode still refuse it.
     pub fn decide_supervised(&self, tool: &str, p: Permission) -> Decision {
         match self.decide(tool, p) {
-            Decision::Allow if !self.session_grants.contains(tool) => Decision::Ask,
+            Decision::Allow if self.config.edit_mode != Some(EditMode::Auto) && !self.config.allow_all && !self.session_grants.contains(tool) => Decision::Ask,
             d => d,
         }
     }
@@ -211,17 +213,23 @@ mod tests {
         let auto = Policy::new(PolicyConfig {
             mode: Mode::Autonomous,
             edit_mode: Some(EditMode::Auto),
-            allow_all: true,
             allow: vec!["browser".into()],
             ..Default::default()
         });
-        assert_eq!(auto.decide("browser", p), Decision::Allow);
-        assert_eq!(auto.decide_supervised("browser", p), Decision::Ask, "no mode or list approves it");
-        let mut granted = auto.clone();
+        assert_eq!(auto.decide_supervised("browser", p), Decision::Allow, "auto mode never asks");
+        let safe = Policy::new(PolicyConfig {
+            mode: Mode::Autonomous,
+            edit_mode: Some(EditMode::Safe),
+            allow: vec!["browser".into()],
+            ..Default::default()
+        });
+        assert_eq!(safe.decide("browser", p), Decision::Allow);
+        assert_eq!(safe.decide_supervised("browser", p), Decision::Ask, "safe mode asks even with allow list");
+        let mut granted = safe.clone();
         granted.grant_session("browser");
         assert_eq!(granted.decide_supervised("browser", p), Decision::Allow, "the user allowed it for the session");
         assert_eq!(pol(Mode::ReadOnly).decide_supervised("browser", p), Decision::Deny);
-        let denied = Policy::new(PolicyConfig { mode: Mode::Autonomous, deny: vec!["browser".into()], ..Default::default() });
+        let denied = Policy::new(PolicyConfig { mode: Mode::Autonomous, edit_mode: Some(EditMode::Auto), deny: vec!["browser".into()], ..Default::default() });
         assert_eq!(denied.decide_supervised("browser", p), Decision::Deny);
     }
 
@@ -321,27 +329,32 @@ mod tests {
 
     #[test]
     fn deleting_commands_ask_in_every_mode() {
-        let with = |edit_mode, allow: &[&str], deny: &[&str]| {
+        let with = |edit_mode, allow_all, allow: &[&str], deny: &[&str]| {
             Policy::new(PolicyConfig {
                 mode: Mode::Autonomous,
                 edit_mode,
-                allow_all: true,
+                allow_all,
                 allow: allow.iter().map(|s| s.to_string()).collect(),
                 deny: deny.iter().map(|s| s.to_string()).collect(),
                 ..Default::default()
             })
         };
         assert_eq!(
-            with(Some(EditMode::Auto), &["run_command", "run_*"], &[]).decide_command_delete(),
-            Decision::Ask,
-            "auto, allowAll, and run_command in allow still ask"
+            with(Some(EditMode::Auto), false, &[], &[]).decide_command_delete(),
+            Decision::Allow,
+            "auto runs deleting commands without prompting"
         );
-        assert_eq!(with(Some(EditMode::Safe), &[COMMAND_DELETE], &[]).decide_command_delete(), Decision::Allow);
-        assert_eq!(with(None, &[COMMAND_DELETE], &["run_command"]).decide_command_delete(), Decision::Deny);
-        let mut p = with(Some(EditMode::Auto), &[], &[]);
+        assert_eq!(
+            with(Some(EditMode::Safe), false, &["run_command", "run_*"], &[]).decide_command_delete(),
+            Decision::Ask,
+            "safe mode and run_command in allow still ask"
+        );
+        assert_eq!(with(Some(EditMode::Safe), false, &[COMMAND_DELETE], &[]).decide_command_delete(), Decision::Allow);
+        assert_eq!(with(Some(EditMode::Auto), true, &[COMMAND_DELETE], &["run_command"]).decide_command_delete(), Decision::Deny);
+        let mut p = with(Some(EditMode::Safe), false, &[], &[]);
         p.grant_session(COMMAND_DELETE);
         assert_eq!(p.decide_command_delete(), Decision::Allow, "allow for this session");
-        assert_eq!(Policy::new(PolicyConfig { mode: Mode::ReadOnly, ..Default::default() }).decide_command_delete(), Decision::Deny);
+        assert_eq!(Policy::new(PolicyConfig { mode: Mode::ReadOnly, edit_mode: Some(EditMode::Auto), ..Default::default() }).decide_command_delete(), Decision::Deny);
     }
 
     #[test]

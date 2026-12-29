@@ -1,3 +1,4 @@
+import { sharedLookup } from './sharedRuntime.js';
 // Tracks and formats Claude Code CLI daily usage and live rate-limit windows (`5h`, `day`, `week`),
 // mirroring AgyCli so Claude limits show in the same status bar slot, model picker note, and `/usage`.
 import { execFile } from 'node:child_process';
@@ -180,24 +181,15 @@ export class ClaudeUsage implements vscode.Disposable {
     if (!cliPath) return Promise.resolve();
     if (this.usageLoad) return this.usageLoad;
     if (!force && Date.now() - this.usageAt < USAGE_TTL_MS) return Promise.resolve();
-    this.usageLoad = new Promise<void>((resolve) => {
-      execFile(
-        cliPath,
-        ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
+    this.usageLoad = sharedLookup('claude/usage',cliPath,USAGE_TTL_MS,force,()=>new Promise<StoredClaudeUsage['limits'] | undefined>((resolve) => {
+      execFile(cliPath, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
         { timeout: USAGE_TIMEOUT_MS, maxBuffer: 4 << 20, env: runtimeEnv() },
-        (_err, stdout) => {
-          const parsed = stdout ? parseClaudeUsageReport(stdout) : undefined;
-          if (parsed) {
-            this.ensureToday();
-            this.data.limits = parsed;
-            this.save();
-          }
-          this.usageAt = Date.now();
-          this.usageLoad = undefined;
-          this.changedEmitter.fire();
-          resolve();
-        },
-      );
+        (_err, stdout) => resolve(stdout ? parseClaudeUsageReport(stdout) : undefined));
+    }),()=>{ this.usageAt=0; void this.refreshUsage(); }).then(parsed=>{
+      if(parsed){ this.ensureToday(); this.data.limits=parsed; this.save(); }
+      this.usageAt=Date.now();
+      this.usageLoad=undefined;
+      this.changedEmitter.fire();
     });
     return this.usageLoad;
   }
@@ -252,8 +244,8 @@ export class ClaudeUsage implements vscode.Disposable {
     };
     const h5Raw = active.find((l) => l.key === 'five_hour');
     const wkRaw = active.find((l) => l.key === 'seven_day' || l.key === 'seven_day_sonnet' || l.key === 'seven_day_opus');
-    const fiveHour = toBar(h5Raw, '5h');
-    const weekly = toBar(wkRaw, 'Week');
+    const fiveHour = h5Raw && (h5Raw.remaining !== undefined || h5Raw.status === 'rejected') ? toBar(h5Raw, '5h') : undefined;
+    const weekly = wkRaw && (wkRaw.remaining !== undefined || wkRaw.status === 'rejected') ? toBar(wkRaw, 'Week') : undefined;
     const d = this.data.daily;
     const budget = vscode.workspace.getConfiguration(SECTION).get<number>('claudeCode.maxBudgetUsd', 0);
     const extra =

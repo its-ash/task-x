@@ -30,6 +30,8 @@ struct InitializeParams {
     client_info: Option<Value>,
     #[serde(default)]
     data_dir: Option<PathBuf>,
+    #[serde(default)]
+    task_scope: Option<String>,
     /// Run project commands in the OS sandbox when available (default true).
     #[serde(default)]
     sandbox: Option<bool>,
@@ -817,7 +819,11 @@ impl Server {
             })
         }));
         if let Some(d) = p.data_dir.filter(|d| d.is_absolute()) {
-            *self.store.write().expect("store lock") = Store::new(Some(&d));
+            let store = match p.task_scope {
+                Some(scope) => Store::scoped(&d,&scope).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS,"invalid task scope"))?,
+                None => Store::new(Some(&d)),
+            };
+            *self.store.write().expect("store lock") = store;
             *self.data_dir.write().expect("data dir lock") = Some(d);
         }
         // Nothing runs yet, so a record left as `running` belongs to a runtime that died mid-task.

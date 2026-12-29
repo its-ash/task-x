@@ -1,3 +1,9 @@
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, mkdir, realpath } from 'node:fs/promises';
+import {reviews} from './reviews.js';
+import {service} from './sharedRuntime.js';
+import {RuntimeView} from './runtimeView.js';
 import path from 'node:path';
 import * as vscode from 'vscode';
 import { AgentsView } from './agentsView.js';
@@ -39,6 +45,28 @@ let runtime: RuntimeProcess | undefined;
 let starting: Promise<RuntimeProcess> | undefined;
 let browserHost: BrowserHost | undefined;
 
+async function taskScope(ctx:vscode.ExtensionContext) {
+  const root=WorkspaceSync.root();
+  if(!root)return undefined;
+  const scope=createHash('sha256').update(await realpath(root)).digest('hex');
+  const marker='task-x.scoped.'+scope;
+  if(!ctx.workspaceState.get(marker)){
+    const folder=ctx.globalStorageUri.fsPath;
+    const dir=path.join(folder,'tasks-'+scope);
+    await mkdir(dir,{recursive:true,mode:0o700});
+    const tabs=ctx.workspaceState.get<{tabs?:{taskId?:string}[]}>('task-x.tabs')?.tabs ?? [];
+    const history=ctx.workspaceState.get<{id?:string}[]>('task-x.chats',[]);
+    const ids=new Set([ctx.workspaceState.get<string>('task-x.taskId'),...tabs.map(t=>t.taskId),...history.map(h=>h.id)]);
+    for(const id of ids){
+      if(!id || !/^[a-zA-Z0-9_-]{1,64}$/.test(id))continue;
+      try {await copyFile(path.join(folder,'tasks',id+'.json'),path.join(dir,id+'.json'),constants.COPYFILE_EXCL);}
+      catch(e){if(!['ENOENT','EEXIST'].includes((e as NodeJS.ErrnoException).code ?? ''))throw e;}
+    }
+    await ctx.workspaceState.update(marker,true);
+  }
+  return scope;
+}
+
 export function activate(ctx: vscode.ExtensionContext): void {
   initChoice(ctx.workspaceState);
   const settingKeys = Object.keys(ctx.extension.packageJSON.contributes?.configuration?.properties ?? {}).map((k) => k.slice(SECTION.length + 1));
@@ -59,6 +87,14 @@ export function activate(ctx: vscode.ExtensionContext): void {
     },
   });
   const version = String(ctx.extension.packageJSON.version ?? '0.0.0');
+  if (vscode.workspace.getConfiguration(SECTION).get<string>('runtime.mode') !== 'standalone') {
+    try {
+      void service.start(findRuntime(ctx.extensionPath, vscode.workspace.getConfiguration(SECTION).get<string>('runtimePath')), ctx.globalStorageUri.toString());
+      ctx.subscriptions.push(service);
+    } catch {
+      out.warn('Shared service unavailable. Using standalone mode.');
+    }
+  }
   const sync = new WorkspaceSync(out);
   // Extensions (hooks, MCP) load after the workspace so `.anvil/*.json` can be read when trusted.
   let lmHost: LmToolsHost | undefined;
@@ -133,8 +169,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   let workspaceReady: Promise<unknown> = Promise.resolve();
   let workspaceOpenedFor: RuntimeProcess | undefined;
   const openWorkspace = (rt: RuntimeProcess) => {
-    const opened = sync
-      .open(rt.client)
+    const opened = service.acquire('index').then(release => sync.open(rt.client).finally(release))
       .then((res) => {
         if (runtime === rt) workspaceOpenedFor = rt;
         return res;
@@ -171,6 +206,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         vscodeBrowser: browserHost && { url: browserHost.url, token: browserHost.token },
         clientVersion: version,
         dataDir: ctx.globalStorageUri.fsPath,
+        taskScope: await taskScope(ctx),
         // Commands run in the OS sandbox unless the user turned it off: writes stay inside the workspace.
         sandbox: sandboxOn(),
         cdpEndpoint: settings().cdpEndpoint || process.env.TASK_X_CDP_ENDPOINT,
@@ -215,9 +251,11 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const originals = new OriginalContent();
   const chat = new ChatViewProvider(ctx, client, () => ProviderDialog.show(ctx, client), originals, (level, msg) => logs.add(level, 'agent', msg), peekClient);
   const remote = new RemoteBridge(ctx, chat, (m) => out.info(m));
+  service.onUsage=()=>chat.refreshStatus();
+  ctx.subscriptions.push(service.watch(c=>{ if(c) void service.setProject(WorkspaceSync.root() ?? service.windowId); }));
   chatRef = chat;
   if (runtime?.running) chat.wireClient(runtime.client);
-  const bg = new BackgroundTasks(ctx.secrets, client, chat, (level, msg) => logs.add(level, 'agent', msg));
+  const bg = new BackgroundTasks(ctx, client, chat, (level, msg) => logs.add(level, 'agent', msg));
   // Ports taken by what task-x started: polled from a runtime that runs, never starting one.
   const portsView = new PortsView(() => (runtime?.running ? runtime.client : undefined), client, (m) => out.info(m));
   // The agent's commands, each one a terminal opened from the Terminals view.
@@ -324,13 +362,13 @@ export function activate(ctx: vscode.ExtensionContext): void {
   };
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   status.command = 'task-x.selectProvider';
-  const refresh = () => {
-    const ref = activeRef();
-    status.text = `$(task-x) ${modelFor(ref) || refLabel(ref)}`;
-    status.tooltip = `task-x: ${refLabel(ref)} — click to change provider or model`;
+  const displayModel = () => {
+    status.text = `$(task-x) ${chat.modelLabel}`;
+    status.tooltip = 'task-x · ' + chat.modelSource + ' · Select provider or model';
     status.show();
-    chat.refreshStatus();
   };
+  ctx.subscriptions.push(chat.modelChanged.event(displayModel));
+  const refresh = () => chat.refreshStatus();
   refresh();
   // Start early when a folder is open so the index is ready before the first request.
   if (WorkspaceSync.root()) ensureRuntime().catch((e) => out.warn(`runtime not started: ${describeError(e)}`));
@@ -377,6 +415,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     });
     if (!model?.trim()) return;
     await setProvider(kind, model.trim());
+    await chat.chooseModel(kind, model.trim());
     if (refNeedsKey(kind) && !(await hasApiKey(ctx.secrets, kind))) {
       const set = await vscode.window.showInformationMessage(`${refLabel(kind)} needs an API key.`, 'Set API Key');
       if (set) await vscode.commands.executeCommand('task-x.setApiKey', kind);
@@ -482,7 +521,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('task-x.inspectContext', inspectContext),
     vscode.commands.registerCommand('task-x.previewContext', previewContext),
     vscode.commands.registerCommand('task-x.reindex', reindex),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => runtime && void openWorkspace(runtime)),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      void service.setProject(WorkspaceSync.root() ?? service.windowId);
+      if(runtime) void restartRuntime();
+    }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => runtime && void configureExtensions(runtime)),
     (() => {
       const w = vscode.workspace.createFileSystemWatcher('**/{.task-x/hooks.json,.task-x/mcp.json,.anvil/hooks.json,.anvil/mcp.json,.mcp.json,.vscode/mcp.json}');
@@ -554,8 +596,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
     chat,
     vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, chat, { webviewOptions: { retainContextWhenHidden: true } }),
     new AgentsView(chat),
+    new RuntimeView(),
     (() => {
       const limitsView = new LimitsView(chat.cliEngines);
+      service.onUsage=()=>{limitsView.post();chat.refreshStatus();};
       const reg = vscode.window.registerWebviewViewProvider(LimitsView.viewId, limitsView, { webviewOptions: { retainContextWhenHidden: true } });
       return vscode.Disposable.from(reg, limitsView);
     })(),
@@ -602,6 +646,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     bg,
     findings,
     remote,
+    vscode.commands.registerCommand('task-x.backgroundReviews', () => reviews(ctx,chat).catch(()=>vscode.window.showErrorMessage('Review unavailable. Check the Runtime view and available job slots.'))),
+    vscode.commands.registerCommand('task-x.joinMachine', () => remote.joinMachine()),
     vscode.commands.registerCommand('task-x.remotePair', () => remote.showPairPanel()),
     vscode.commands.registerCommand('task-x.remoteToggle', () => remote.toggleMode()),
     vscode.commands.registerCommand('task-x.runInBackground', () => bg.start()),

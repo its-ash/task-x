@@ -90,6 +90,22 @@ This file records the state of the work between sessions. Mark an item done only
 | 58 Efficiency, Gemini, LSP bridge, and macOS-only cleanup | ✅ runtime (354 unit + 15 protocol tests pass, clippy clean, 2026-12-13), ✅ extension (67 tests pass, 2026-12-13) | Removed Windows-specific code/env branches; `extensionKind: ["workspace"]`; frozen `tool_specs` prefix for `find_tool` + batched 10-turn block compaction at 80%; 4-pass lenient line-number-free `apply_patch` + Tree-sitter `replace_symbol_body`/`insert_after_symbol`; RTK CLI log compression + TOON tabular encoding + MCP schema sanitization; native Gemini provider (`provider/gemini.rs`), canonical `ContentPart::Reasoning` signatures, Anthropic adaptive thinking, OpenRouter `x-session-id`, Ollama `keep_alive: "60m"`; VS Code LSP bridge (`editor/lsp` + `lsp_query`) and auto post-edit `editor/diagnostics`; BM25 fallback in `semantic_search`; SEP-2640 skill `sha256:` verification |
 | 59 Complete LLM tool coverage (ports, procs, undo, AST, fast-apply, VS Code editor) | ✅ runtime (356 unit + 15 protocol tests pass, clippy clean, 2026-12-13), ✅ extension (67 tests pass, 2026-12-13) | `tools/system.rs` (`list_ports`, `stop_port`, `list_processes`, `read_process_output`, `stop_process`, `undo_last_edit`); `tools/git.rs` (`git_blame`, `git_branch`); `tools/ast.rs` (`ast_search`, `ast_replace`); `agent/mod.rs` (`fast_apply_edit`, `get_editor_diagnostics`, `get_open_editors`, `get_terminal_output`, extended `lsp_query` with `hover`/`rename`/`codeActions`, updated `CORE_TOOLS`); `extension/src/lspBridge.ts` (`editor/openEditors`, `editor/terminalOutput`, workspace-wide `editor/diagnostics`, `hover`/`rename`/`codeActions`); `mcp_server.rs` (`semantic_search` BM25 + `recall`) |
 
+## Shared runtime for VS Code
+
+[Shared runtime setup, mobile rollout and verification](docs/shared-runtime.md)
+
+| Phase | Status | Change |
+|---|---|---|
+| [60 Model selection](docs/shared-runtime.md#60-model-selection) | Tested locally | Profile default with workspace and chat overrides. |
+| [61 Local service](docs/shared-runtime.md#61-local-service) | Tested locally | One local coordinator per profile, private socket and standalone fallback. |
+| [62 Models and usage](docs/shared-runtime.md#62-models-and-usage) | Tested locally | Five clients share a lookup. Daily totals deduplicate reported runs. |
+| [63 Workspace isolation](docs/shared-runtime.md#63-workspace-isolation) | Tested locally | Separate window workers and scoped task stores. |
+| [64 Resource management](docs/shared-runtime.md#64-resource-management) | Partial | Job limits verified. Live indexes and watchers remain separate. |
+| [65 Reconnection](docs/shared-runtime.md#65-reconnection) | Partial | Detached read-only reviews verified. Interactive runs still require the window. |
+| [66 Runtime view](docs/shared-runtime.md#66-runtime-view) | Built | Service status and optional project activity. Extension Host check pending. |
+| [67 Other clients](docs/shared-runtime.md#67-other-clients) | Tested locally | Shared relay socket with targeted mobile requests. CLI and Chrome unchanged. |
+| [68 Machines and mobile documents](docs/shared-runtime.md#68-machines-and-mobile-documents) | Built and tested locally | Grouped dashboard, additional machine pairing and Markdown reader. Production rollout and phone check pending. |
+
 ## What each phase delivers
 
 - **Team**:

@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
-import '../main.dart';
+import 'package:theme/theme.dart';
 import '../models/relay_models.dart';
 import '../services/relay_controller.dart';
+import 'markdown_screen.dart';
 
 class ModelPickerSheet extends StatefulWidget {
   const ModelPickerSheet({super.key, required this.controller});
@@ -12,6 +13,7 @@ class ModelPickerSheet extends StatefulWidget {
 }
 
 class _ModelPickerSheetState extends State<ModelPickerSheet> {
+  String _scope = 'global';
   final _searchCtrl = TextEditingController();
   String _query = '';
 
@@ -46,96 +48,60 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
         .where((g) => g.models.isNotEmpty || (q.isEmpty && g.loading))
         .toList();
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.72,
-      minChildSize: 0.45,
-      maxChildSize: 0.92,
-      builder: (ctx, scrollCtrl) => Column(
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.68,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(r'$ select --model', style: TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w700, color: TermColors.green)),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _searchCtrl,
-                  onChanged: (v) => setState(() => _query = v),
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search_rounded, size: 18, color: TermColors.muted),
-                    hintText: 'filter models or providers…',
-                    isDense: true,
-                  ),
-                ),
-              ],
-            ),
+          UiSegmentedControl<String>(
+            const [
+              UiSegment('global', label: 'All new'),
+              UiSegment('chat', label: 'This chat'),
+              UiSegment('workspace', label: 'Workspace'),
+            ],
+            value: _scope,
+            expand: true,
+            size: UiSize.sm,
+            onChanged: (v) => setState(() => _scope = v),
           ),
-          const Divider(height: 1),
+          const UiGap(UiSpace.sm),
+          UiSearchField(
+            controller: _searchCtrl,
+            hint: 'Filter models or providers…',
+            onChanged: (v) => setState(() => _query = v),
+            onClear: () => setState(() => _query = ''),
+          ),
+          const UiGap(UiSpace.sm),
+          const UiDivider(),
           Expanded(
             child: groups.isEmpty
-                ? Center(
-                    child: Text(
-                      c.modelGroups.isEmpty ? 'loading models from VS Code…' : 'no matching models',
-                      style: const TextStyle(fontFamily: 'monospace', color: TermColors.muted, fontSize: 13),
-                    ),
+                ? UiEmptyState(
+                    title: c.modelGroups.isEmpty ? 'Loading models…' : 'No matching models',
+                    icon: Icons.smart_toy_outlined,
+                    compact: true,
                   )
                 : ListView.builder(
-                    controller: scrollCtrl,
-                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+                    padding: const EdgeInsets.only(top: UiSpace.sm, bottom: UiSpace.lg),
                     itemCount: groups.length,
-                    itemBuilder: (_, gi) {
+                    itemBuilder: (ctx, gi) {
                       final g = groups[gi];
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10, bottom: 6),
-                            child: Text(
-                              g.label.toUpperCase(),
-                              style: const TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: TermColors.muted),
-                            ),
-                          ),
-                          for (final m in g.models)
-                            Builder(builder: (_) {
-                              final selected = m.id == c.activeModel && (c.activeModelKind.isEmpty || g.kind == c.activeModelKind);
-                              return Container(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                decoration: BoxDecoration(
-                                  color: selected ? const Color(0xFF102818) : TermColors.card,
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: selected ? TermColors.green : TermColors.border),
-                                ),
-                                child: ListTile(
-                                  dense: true,
-                                  title: Text(
-                                    m.id,
-                                    style: TextStyle(
-                                      fontFamily: 'monospace',
-                                      fontSize: 13.5,
-                                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                                      color: selected ? TermColors.green : TermColors.fg,
-                                    ),
-                                  ),
-                                  subtitle: (m.details.isNotEmpty || m.ctx.isNotEmpty)
-                                      ? Text(
-                                          [m.details, m.ctx].where((s) => s.isNotEmpty).join(' · '),
-                                          style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: TermColors.muted),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        )
-                                      : null,
-                                  trailing: selected ? const Icon(Icons.check_rounded, size: 18, color: TermColors.green) : null,
-                                  onTap: () {
-                                    c.selectModel(g.kind, m.id);
-                                    Navigator.of(ctx).pop();
-                                  },
-                                ),
-                              );
-                            }),
-                        ],
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: UiSpace.md),
+                        child: UiListGroup(
+                          header: g.label,
+                          children: [
+                            for (final m in g.models)
+                              UiListTile(
+                                m.id,
+                                subtitle: [m.details, m.ctx].where((s) => s.isNotEmpty).join(' · '),
+                                selected: m.id == c.activeModel && (c.activeModelKind.isEmpty || g.kind == c.activeModelKind),
+                                onTap: () {
+                                  c.selectModel(g.kind, m.id, scope: _scope);
+                                  Navigator.of(context).pop();
+                                },
+                              ),
+                          ],
+                        ),
                       );
                     },
                   ),
@@ -177,119 +143,97 @@ class _ControlsSheetState extends State<ControlsSheet> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    const efforts = [null, 'low', 'medium', 'high', 'xhigh'];
-    const modes = ['auto', 'safe', 'ask'];
-
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.72,
-      minChildSize: 0.45,
-      maxChildSize: 0.92,
-      builder: (ctx, scrollCtrl) => ListView(
-        controller: scrollCtrl,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.68,
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: UiSpace.lg),
         children: [
-          const Text(r'$ config --session', style: TextStyle(fontFamily: 'monospace', fontSize: 15, fontWeight: FontWeight.w700, color: TermColors.green)),
-          const SizedBox(height: 16),
-
           if (c.usageLimits.isNotEmpty) ...[
-            const Text('USAGE & QUOTA', style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: TermColors.muted)),
-            const SizedBox(height: 8),
+            const UiSectionHeader('Usage & Quota'),
+            const UiGap(UiSpace.sm),
             for (final entry in c.usageLimits.entries)
               if (entry.value != null)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(color: TermColors.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: TermColors.border)),
-                  child: Text(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: UiSpace.xs),
+                  child: UiAlert(
                     '${entry.key}: ${entry.value is Map ? (entry.value['label'] ?? entry.value['text'] ?? entry.value.toString()) : entry.value}',
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: TermColors.cyan),
+                    status: UiStatus.info,
                   ),
                 ),
-            const SizedBox(height: 10),
+            const UiGap(UiSpace.md),
           ],
-
-          const Text('EDIT MODE', style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: TermColors.muted)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final m in modes)
-                ChoiceChip(
-                  label: Text(m.toUpperCase()),
-                  selected: c.activeEditMode == m,
-                  onSelected: (_) => c.selectEditMode(m),
-                ),
+          const UiSectionHeader('Edit mode'),
+          const UiGap(UiSpace.sm),
+          UiSegmentedControl<String>(
+            const [
+              UiSegment('auto', label: 'Auto'),
+              UiSegment('safe', label: 'Safe'),
+              UiSegment('ask', label: 'Ask'),
             ],
+            value: c.activeEditMode,
+            expand: true,
+            onChanged: c.selectEditMode,
           ),
-          const SizedBox(height: 16),
-
-          const Text('EFFORT', style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: TermColors.muted)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final e in efforts)
-                ChoiceChip(
-                  label: Text(e ?? 'default'),
-                  selected: c.activeEffort == e,
-                  onSelected: (_) => c.selectEffort(e),
-                ),
+          const UiGap(UiSpace.lg),
+          const UiSectionHeader('Reasoning effort'),
+          const UiGap(UiSpace.sm),
+          UiChoiceChips<String>(
+            options: const [
+              UiChoice('default', 'Default'),
+              UiChoice('low', 'Low'),
+              UiChoice('medium', 'Medium'),
+              UiChoice('high', 'High'),
+              UiChoice('xhigh', 'XHigh'),
             ],
+            value: c.activeEffort ?? 'default',
+            onChanged: (v) => c.selectEffort(v == 'default' ? null : v),
           ),
-          const SizedBox(height: 12),
-
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Chrome Mode', style: TextStyle(fontFamily: 'monospace', fontSize: 13.5)),
-            subtitle: const Text('Route browser tool calls to your Chrome', style: TextStyle(fontSize: 12, color: TermColors.muted)),
-            value: c.activeChrome,
-            activeTrackColor: TermColors.green,
-            onChanged: (_) => c.toggleChrome(),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Loop Mode', style: TextStyle(fontFamily: 'monospace', fontSize: 13.5)),
-            subtitle: const Text('Continue unfinished runs automatically', style: TextStyle(fontSize: 12, color: TermColors.muted)),
-            value: c.activeNight,
-            activeTrackColor: TermColors.green,
-            onChanged: (_) => c.toggleNight(),
-          ),
-          const SizedBox(height: 14),
-
-          const Text('CUSTOM AGENT (AUTO-RESETS AFTER TASK)', style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: TermColors.muted)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
+          const UiGap(UiSpace.lg),
+          UiListGroup(
+            header: 'Automation',
             children: [
-              ChoiceChip(
-                label: const Text('Default'),
-                selected: c.activeAgent == null,
-                onSelected: (_) => c.selectAgent(null),
+              UiSwitchTile(
+                'Chrome Mode',
+                subtitle: 'Route browser tool calls to your Chrome',
+                icon: Icons.public_rounded,
+                value: c.activeChrome,
+                onChanged: (_) => c.toggleChrome(),
               ),
-              for (final a in c.agents)
-                ChoiceChip(
-                  label: Text('@${a.name}'),
-                  selected: c.activeAgent == a.name,
-                  onSelected: (_) => c.selectAgent(a.name),
-                ),
+              UiSwitchTile(
+                'Loop Mode',
+                subtitle: 'Continue unfinished runs automatically',
+                icon: Icons.all_inclusive_rounded,
+                value: c.activeNight,
+                onChanged: (_) => c.toggleNight(),
+              ),
             ],
           ),
-
+          const UiGap(UiSpace.lg),
+          const UiSectionHeader('Custom agent'),
+          const UiGap(UiSpace.sm),
+          UiChoiceChips<String>(
+            options: [
+              const UiChoice('', 'Default'),
+              for (final a in c.agents) UiChoice(a.name, '@${a.name}'),
+            ],
+            value: c.activeAgent ?? '',
+            onChanged: (v) => c.selectAgent(v.isEmpty ? null : v),
+          ),
           if (c.skills.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            const Text('INSERT SLASH SKILL', style: TextStyle(fontFamily: 'monospace', fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.1, color: TermColors.muted)),
-            const SizedBox(height: 8),
+            const UiGap(UiSpace.lg),
+            const UiSectionHeader('Insert slash skill'),
+            const UiGap(UiSpace.sm),
             Wrap(
-              spacing: 8,
-              runSpacing: 6,
+              spacing: UiSpace.sm,
+              runSpacing: UiSpace.xs,
               children: [
                 for (final s in c.skills.take(30))
-                  ActionChip(
-                    label: Text('/${s.name}'),
+                  UiButton(
+                    '/${s.name}',
+                    size: UiSize.sm,
+                    variant: UiButtonVariant.secondary,
                     onPressed: () {
-                      Navigator.of(ctx).pop();
+                      Navigator.of(context).pop();
                       widget.onInsertSkill('/${s.name} ');
                     },
                   ),
@@ -331,135 +275,126 @@ class _ChangesSheetState extends State<ChangesSheet> {
   }
 
   Future<void> _promptCommit(BuildContext ctx) async {
-    final ctrl = TextEditingController();
-    final msg = await showDialog<String>(
-      context: ctx,
-      builder: (dctx) => AlertDialog(
-        title: const Text('Git Commit', style: TextStyle(fontFamily: 'monospace', fontSize: 15)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
-          decoration: const InputDecoration(hintText: 'feat: ...'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(dctx, ctrl.text.trim()), child: const Text('Commit')),
-        ],
-      ),
+    final msg = await UiDialog.prompt(
+      ctx,
+      title: 'Git Commit',
+      hint: 'feat: ...',
+      confirmLabel: 'Commit',
     );
-    if (msg != null && msg.isNotEmpty) {
-      widget.controller.commitChanges(msg);
+    if (msg != null && msg.trim().isNotEmpty) {
+      widget.controller.commitChanges(msg.trim());
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.colors;
     final c = widget.controller;
     final files = c.changedFiles;
     final diffText = _selectedPath != null ? c.diffsByPath[_selectedPath!] : null;
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.78,
-      minChildSize: 0.45,
-      maxChildSize: 0.94,
-      builder: (ctx, scrollCtrl) => Column(
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.7,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
-              children: [
-                Text(
-                  _selectedPath == null ? 'changes (${files.length})' : _selectedPath!,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 14, fontWeight: FontWeight.w700, color: TermColors.green),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _selectedPath == null ? '${files.length} changed file${files.length == 1 ? '' : 's'}' : _selectedPath!,
+                  style: UiTypography.mono(fontSize: 13, fontWeight: FontWeight.w600, color: colors.accent),
                   overflow: TextOverflow.ellipsis,
                 ),
-                const Spacer(),
-                if (_selectedPath != null)
-                  TextButton(onPressed: () => setState(() => _selectedPath = null), child: const Text('Back'))
-                else if (files.isNotEmpty) ...[
-                  TextButton(onPressed: () => c.keepChanges(), child: const Text('Keep All')),
-                  TextButton(
-                    onPressed: () => c.revertChanges(),
-                    child: const Text('Undo All', style: TextStyle(color: TermColors.red)),
-                  ),
-                  FilledButton.tonal(
-                    onPressed: () => _promptCommit(ctx),
-                    child: const Text('Commit'),
-                  ),
-                ],
+              ),
+              if (_selectedPath != null)
+                UiButton('Back', size: UiSize.sm, variant: UiButtonVariant.ghost, onPressed: () => setState(() => _selectedPath = null))
+              else if (files.isNotEmpty) ...[
+                UiButton('Keep All', size: UiSize.sm, variant: UiButtonVariant.ghost, onPressed: () => c.keepChanges()),
+                const UiGap(UiSpace.xxs),
+                UiButton('Undo All', size: UiSize.sm, variant: UiButtonVariant.ghost, status: UiStatus.danger, onPressed: () => c.revertChanges()),
+                const UiGap(UiSpace.xs),
+                UiButton('Commit', size: UiSize.sm, onPressed: () => _promptCommit(context)),
               ],
-            ),
+            ],
           ),
-          if (c.lastNotice != null && c.lastNotice!.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(c.lastNotice!, style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: TermColors.cyan)),
-            ),
-          const Divider(height: 1),
+          if (c.lastNotice != null && c.lastNotice!.isNotEmpty) ...[
+            const UiGap(UiSpace.xs),
+            UiAlert(c.lastNotice!, status: UiStatus.info),
+          ],
+          const UiGap(UiSpace.sm),
+          const UiDivider(),
           Expanded(
             child: _selectedPath != null
                 ? SingleChildScrollView(
-                    controller: scrollCtrl,
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.symmetric(vertical: UiSpace.sm),
                     child: diffText == null
-                        ? const Text('loading diff…', style: TextStyle(fontFamily: 'monospace', color: TermColors.muted))
+                        ? const Padding(padding: EdgeInsets.all(UiSpace.xl), child: Center(child: UiSpinner()))
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               for (final line in diffText.split('\n'))
                                 Text(
                                   line,
-                                  style: TextStyle(
-                                    fontFamily: 'monospace',
+                                  style: UiTypography.mono(
                                     fontSize: 12,
                                     color: line.startsWith('+')
-                                        ? TermColors.green
+                                        ? colors.success
                                         : line.startsWith('-')
-                                            ? TermColors.red
-                                            : TermColors.muted,
+                                            ? colors.danger
+                                            : colors.textMuted,
                                   ),
                                 ),
                             ],
                           ),
                   )
                 : files.isEmpty
-                    ? const Center(
-                        child: Text('no pending file changes', style: TextStyle(fontFamily: 'monospace', color: TermColors.muted)),
+                    ? const UiEmptyState(
+                        title: 'No pending file changes',
+                        icon: Icons.check_circle_outline_rounded,
+                        compact: true,
                       )
                     : ListView.separated(
-                        controller: scrollCtrl,
-                        padding: const EdgeInsets.all(14),
+                        padding: const EdgeInsets.symmetric(vertical: UiSpace.sm),
                         itemCount: files.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        separatorBuilder: (_, _) => const UiGap(UiSpace.xs),
                         itemBuilder: (_, i) {
                           final f = files[i];
-                          return Container(
-                            decoration: BoxDecoration(color: TermColors.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: TermColors.border)),
-                            child: ListTile(
-                              dense: true,
-                              title: Text(f.path, style: const TextStyle(fontFamily: 'monospace', fontSize: 13), overflow: TextOverflow.ellipsis),
-                              subtitle: Text('+${f.added}  -${f.removed}  (${f.status})', style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: TermColors.muted)),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    tooltip: 'Keep file',
-                                    icon: const Icon(Icons.check_rounded, size: 18, color: TermColors.green),
-                                    onPressed: () => c.keepChanges(paths: [f.path]),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Undo file',
-                                    icon: const Icon(Icons.undo_rounded, size: 18, color: TermColors.red),
-                                    onPressed: () => c.revertChanges(paths: [f.path]),
-                                  ),
-                                ],
-                              ),
+                          return UiCard(
+                            padding: EdgeInsets.zero,
+                            child: UiListTile(
+                              f.path,
+                              subtitle: '+${f.added}  -${f.removed}  (${f.status})',
                               onTap: () {
                                 setState(() => _selectedPath = f.path);
                                 c.requestDiff(f.path);
                               },
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (isMarkdown(f.path))
+                                    UiIconButton(
+                                      Icons.article_outlined,
+                                      tooltip: 'Open Markdown',
+                                      size: UiSize.sm,
+                                      onPressed: () => openMarkdown(context, c, f.path),
+                                    ),
+                                  UiIconButton(
+                                    Icons.check_rounded,
+                                    tooltip: 'Keep file',
+                                    size: UiSize.sm,
+                                    status: UiStatus.success,
+                                    onPressed: () => c.keepChanges(paths: [f.path]),
+                                  ),
+                                  UiIconButton(
+                                    Icons.undo_rounded,
+                                    tooltip: 'Undo file',
+                                    size: UiSize.sm,
+                                    status: UiStatus.danger,
+                                    onPressed: () => c.revertChanges(paths: [f.path]),
+                                  ),
+                                ],
+                              ),
                             ),
                           );
                         },
@@ -503,112 +438,115 @@ class _TerminalsPortsSheetState extends State<TerminalsPortsSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.colors;
     final c = widget.controller;
     final runningProcs = c.procs.where((p) => p.status == 'running').length;
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.78,
-      minChildSize: 0.45,
-      maxChildSize: 0.94,
-      builder: (ctx, scrollCtrl) => Column(
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height * 0.7,
+      child: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
-              children: [
-                ChoiceChip(label: Text('Terminals (${c.procs.length})'), selected: _tab == 0, onSelected: (_) => setState(() => _tab = 0)),
-                const SizedBox(width: 8),
-                ChoiceChip(label: Text('Ports (${c.ports.length})'), selected: _tab == 1, onSelected: (_) => setState(() => _tab = 1)),
-                const Spacer(),
-                if (_tab == 0 && runningProcs > 0)
-                  TextButton(
-                    onPressed: c.stopAllProcs,
-                    child: const Text('Stop All', style: TextStyle(color: TermColors.red)),
-                  ),
-                IconButton(
-                  tooltip: 'Refresh',
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  onPressed: () {
-                    c.requestProcs();
-                    c.requestPorts();
-                  },
+          Row(
+            children: [
+              Expanded(
+                child: UiSegmentedControl<int>(
+                  [
+                    UiSegment(0, label: 'Terminals (${c.procs.length})'),
+                    UiSegment(1, label: 'Ports (${c.ports.length})'),
+                  ],
+                  value: _tab,
+                  size: UiSize.sm,
+                  onChanged: (v) => setState(() => _tab = v),
                 ),
+              ),
+              if (_tab == 0 && runningProcs > 0) ...[
+                const UiGap(UiSpace.xs),
+                UiButton('Stop All', size: UiSize.sm, variant: UiButtonVariant.danger, onPressed: c.stopAllProcs),
               ],
-            ),
+              const UiGap(UiSpace.xs),
+              UiIconButton(
+                Icons.refresh_rounded,
+                tooltip: 'Refresh',
+                size: UiSize.sm,
+                onPressed: () {
+                  c.requestProcs();
+                  c.requestPorts();
+                },
+              ),
+            ],
           ),
-          const Divider(height: 1),
+          const UiGap(UiSpace.sm),
+          const UiDivider(),
           Expanded(
             child: _tab == 0
                 ? (_selectedProcId != null
                     ? Column(
                         children: [
-                          ListTile(
-                            dense: true,
-                            title: Text('output: $_selectedProcId', style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: TermColors.green)),
-                            trailing: TextButton(onPressed: () => setState(() => _selectedProcId = null), child: const Text('Back')),
+                          UiListTile(
+                            'output: $_selectedProcId',
+                            trailing: UiButton('Back', size: UiSize.sm, variant: UiButtonVariant.ghost, onPressed: () => setState(() => _selectedProcId = null)),
                           ),
                           Expanded(
                             child: SingleChildScrollView(
-                              controller: scrollCtrl,
-                              padding: const EdgeInsets.all(14),
+                              padding: const EdgeInsets.all(UiSpace.sm),
                               child: SelectableText(
-                                c.procOutputs[_selectedProcId!] ?? 'loading output…',
-                                style: const TextStyle(fontFamily: 'monospace', fontSize: 12, color: TermColors.fg),
+                                c.procOutputs[_selectedProcId!] ?? 'Loading output…',
+                                style: UiTypography.mono(fontSize: 12, color: colors.text),
                               ),
                             ),
                           ),
                         ],
                       )
                     : c.procs.isEmpty
-                        ? const Center(child: Text('no terminal commands yet', style: TextStyle(fontFamily: 'monospace', color: TermColors.muted)))
+                        ? const UiEmptyState(title: 'No terminal commands yet', icon: Icons.terminal_rounded, compact: true)
                         : ListView.separated(
-                            controller: scrollCtrl,
-                            padding: const EdgeInsets.all(14),
+                            padding: const EdgeInsets.symmetric(vertical: UiSpace.sm),
                             itemCount: c.procs.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 8),
+                            separatorBuilder: (_, _) => const UiGap(UiSpace.xs),
                             itemBuilder: (_, i) {
                               final p = c.procs[c.procs.length - 1 - i];
                               final running = p.status == 'running';
-                              return Container(
-                                decoration: BoxDecoration(color: TermColors.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: running ? TermColors.cyan : TermColors.border)),
-                                child: ListTile(
-                                  dense: true,
-                                  title: Text(p.command, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
-                                  subtitle: Text('${p.status}${p.exitCode != null ? ' · exit ${p.exitCode}' : ''}', style: TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: running ? TermColors.cyan : TermColors.muted)),
-                                  trailing: running
-                                      ? IconButton(
-                                          tooltip: 'Stop command',
-                                          icon: const Icon(Icons.stop_circle_outlined, color: TermColors.red),
-                                          onPressed: () => c.stopProc(p.id),
-                                        )
-                                      : null,
+                              return UiCard(
+                                selected: running,
+                                padding: EdgeInsets.zero,
+                                child: UiListTile(
+                                  p.command,
+                                  subtitle: '${p.status}${p.exitCode != null ? ' · exit ${p.exitCode}' : ''}',
                                   onTap: () {
                                     setState(() => _selectedProcId = p.id);
                                     c.requestProcOutput(p.id);
                                   },
+                                  trailing: running
+                                      ? UiIconButton(
+                                          Icons.stop_circle_outlined,
+                                          tooltip: 'Stop command',
+                                          size: UiSize.sm,
+                                          status: UiStatus.danger,
+                                          onPressed: () => c.stopProc(p.id),
+                                        )
+                                      : null,
                                 ),
                               );
                             },
                           ))
                 : (c.ports.isEmpty
-                    ? const Center(child: Text('no open dev ports', style: TextStyle(fontFamily: 'monospace', color: TermColors.muted)))
+                    ? const UiEmptyState(title: 'No open dev ports', icon: Icons.lan_outlined, compact: true)
                     : ListView.separated(
-                        controller: scrollCtrl,
-                        padding: const EdgeInsets.all(14),
+                        padding: const EdgeInsets.symmetric(vertical: UiSpace.sm),
                         itemCount: c.ports.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        separatorBuilder: (_, _) => const UiGap(UiSpace.xs),
                         itemBuilder: (_, i) {
                           final p = c.ports[i];
-                          return Container(
-                            decoration: BoxDecoration(color: TermColors.card, borderRadius: BorderRadius.circular(10), border: Border.all(color: TermColors.border)),
-                            child: ListTile(
-                              dense: true,
-                              title: Text(':${p.port}  ${p.process}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5, color: TermColors.green)),
-                              subtitle: Text('pid ${p.pid}  ${p.address}', style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: TermColors.muted)),
-                              trailing: IconButton(
+                          return UiCard(
+                            padding: EdgeInsets.zero,
+                            child: UiListTile(
+                              ':${p.port}  ${p.process}',
+                              subtitle: 'pid ${p.pid}  ${p.address}',
+                              trailing: UiIconButton(
+                                Icons.stop_circle_outlined,
                                 tooltip: 'Stop port process',
-                                icon: const Icon(Icons.stop_circle_outlined, color: TermColors.red),
+                                size: UiSize.sm,
+                                status: UiStatus.danger,
                                 onPressed: () => c.stopPort(p.pid),
                               ),
                             ),

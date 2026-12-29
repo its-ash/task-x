@@ -59,6 +59,7 @@ class WindowSession {
     required this.tabs,
     required this.updatedAt,
     required this.readOnly,
+    this.daily, this.subagents, this.processes = 0, this.tokens = 0, this.limits = const [],
     this.workspacePath,
     this.engine,
     this.model,
@@ -77,6 +78,10 @@ class WindowSession {
   final List<ChatTabSummary> tabs;
   final int updatedAt;
   final bool readOnly;
+  final Map<String,dynamic>? daily;
+  final int? subagents;
+  final int processes, tokens;
+  final List<Map<String, dynamic>> limits;
 
   factory WindowSession.fromJson(Map<String, dynamic> j) => WindowSession(
         windowId: (j['windowId'] ?? '').toString(),
@@ -95,6 +100,11 @@ class WindowSession {
             .toList(),
         updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
         readOnly: j['readOnly'] == true,
+        daily: j['daily'] is Map<String,dynamic> ? j['daily'] as Map<String,dynamic> : null,
+        subagents: (j['runningSubagents'] as num?)?.toInt(),
+        processes: (j['runningProcs'] as num?)?.toInt() ?? 0,
+        tokens: (j['tokens'] as num?)?.toInt() ?? 0,
+        limits: (j['usageLimits'] as List? ?? []).whereType<Map<String, dynamic>>().toList(),
       );
 }
 
@@ -163,7 +173,7 @@ class ChatItem {
         text: (j['text'] ?? j['message'] ?? j['body'] ?? '').toString(),
         title: j['title']?.toString(),
         tool: j['tool']?.toString() ?? j['name']?.toString(),
-        detail: j['detail']?.toString() ?? j['summary']?.toString(),
+        detail: j['path']?.toString() ?? j['detail']?.toString() ?? j['summary']?.toString(),
         status: j['status']?.toString(),
         ok: j['ok'] is bool ? j['ok'] as bool : null,
         taskId: j['taskId']?.toString(),

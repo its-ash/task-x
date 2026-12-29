@@ -2,7 +2,7 @@
   "name": "task-x",
   "displayName": "task-x",
   "description": "Model-agnostic AI coding agent with a Rust runtime. Works with Claude, OpenAI, Ollama, and OpenAI-compatible endpoints.",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "publisher": "its-ash",
   "license": "MIT",
   "private": true,
@@ -78,7 +78,8 @@
           "id": "task-x.agents",
           "name": "Agents",
           "icon": "$(organization)"
-        }
+        },
+        { "type": "tree", "id": "task-x.runtime", "name": "Runtime", "visibility": "collapsed" }
       ],
       "task-x-terminals": [
         {
@@ -621,6 +622,8 @@
         "category": "task-x",
         "icon": "$(task-x)"
       },
+      { "command": "task-x.joinMachine", "title": "Join Another Machine’s Pairing Group", "category": "task-x" },
+      { "command": "task-x.backgroundReviews", "title": "Background Reviews", "category": "task-x" },
       {
         "command": "task-x.remotePair",
         "title": "Pair Mobile App / Manage Remote Devices",
@@ -1368,6 +1371,25 @@
             ]
           },
           "markdownDescription": "Providers to switch to, in order, when the active one keeps failing (rate limits, outages, network errors). Only the providers listed here are used, and the chat reports every switch. Leave it empty to never send your code to a different provider."
+        },
+        "task-x.defaultModel": {
+          "type": "object",
+          "scope": "machine",
+          "default": {},
+          "description": "Default for new conversations, saved by the model picker across windows."
+        },
+        "task-x.runtime.showProjects": {
+          "type":"boolean",
+          "default":false,
+          "scope":"machine",
+          "description":"Show project names and activity in the local Runtime view."
+        },
+        "task-x.runtime.mode": {
+          "type": "string",
+          "scope": "machine",
+          "enum": ["automatic", "standalone"],
+          "default": "automatic",
+          "description": "Share account updates and remote connections across windows. Reload the window after changing modes."
         },
         "task-x.engine": {
           "type": "string",

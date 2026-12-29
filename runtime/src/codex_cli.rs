@@ -36,6 +36,9 @@ pub struct Params {
     /// `--dangerously-bypass-approvals-and-sandbox`: skips confirmations and sandboxing.
     #[serde(default)]
     pub skip_permissions: bool,
+    /// Auto mode with sandbox on: passes `-c approval_policy="never"` so Codex never prompts.
+    #[serde(default)]
+    pub auto_approve: bool,
     #[serde(default)]
     pub effort: Option<crate::provider::types::Effort>,
     /// Images attached to the prompt; saved to a temp folder and passed via `-i <FILE>`.
@@ -88,16 +91,22 @@ fn args(p: &Params, image_paths: &[PathBuf]) -> Vec<String> {
     }
     if p.skip_permissions && p.deny_tools.is_empty() {
         a.push("--dangerously-bypass-approvals-and-sandbox".into());
-    } else if resuming.is_none() {
-        let mode = if p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
-            "read-only"
-        } else if SANDBOX_MODES.contains(&p.sandbox_mode.as_str()) {
-            p.sandbox_mode.as_str()
-        } else {
-            "workspace-write"
-        };
-        a.push("-s".into());
-        a.push(mode.to_owned());
+    } else {
+        if p.auto_approve && p.deny_tools.is_empty() && p.chat_mode.as_deref() == Some("agent") {
+            a.push("-c".into());
+            a.push("approval_policy=\"never\"".into());
+        }
+        if resuming.is_none() {
+            let mode = if p.chat_mode.as_deref().is_some_and(|m| m != "agent") {
+                "read-only"
+            } else if SANDBOX_MODES.contains(&p.sandbox_mode.as_str()) {
+                p.sandbox_mode.as_str()
+            } else {
+                "workspace-write"
+            };
+            a.push("-s".into());
+            a.push(mode.to_owned());
+        }
     }
     for path in image_paths {
         a.push("-i".into());
@@ -496,6 +505,7 @@ mod tests {
             chat_mode: Some("agent".into()),
             sandbox_mode: "workspace-write".into(),
             skip_permissions: false,
+            auto_approve: false,
             effort: Some(crate::provider::types::Effort::High),
             images: Vec::new(),
             deny_tools: Vec::new(),

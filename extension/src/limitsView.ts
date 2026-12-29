@@ -1,3 +1,4 @@
+import { service } from './sharedRuntime.js';
 import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 import type { CliEngineRegistry, CliLimitGroup } from './cliEngines.js';
@@ -22,10 +23,12 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
+    const polling = setInterval(()=>{ if(view.visible) void this.refresh(false); },60_000);
+    view.onDidDispose(()=>clearInterval(polling));
     view.webview.options = { enableScripts: true };
     view.webview.html = this.html(view.webview);
     view.webview.onDidReceiveMessage((m: { type?: string }) => {
-      if (m.type === 'ready') this.post();
+      if (m.type === 'ready') {this.post(); void this.refresh(false);}
       else if (m.type === 'refresh') void this.refresh();
     }, undefined, this.subs);
     view.onDidChangeVisibility(() => {
@@ -51,10 +54,18 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
     for (const engine of this.cliEngines.available()) {
       groups.push(...engine.limitGroups(now));
     }
+    const usage=service.totals;
+    if(usage) {
+      for(const [title,v] of [['This project',usage.project],['All projects',usage.total]] as const){
+        groups.unshift({title:'Today in task-x · '+title,subtitle:'UTC · '+v.runs+' runs',rows:[],
+          empty:`${v.input} input · ${v.output} output · ${v.cached} cached · ${v.subagents} subagent tokens`,
+          extra:`Estimated $${v.cost.toFixed(4)} · ${v.unpriced} unpriced tokens`});
+      }
+    }
     return { loading: this.loading, groups };
   }
 
-  private post(): void {
+  post(): void {
     if (!this.view) return;
     void this.view.webview.postMessage({ type: 'limits', ...this.snapshot() });
   }

@@ -261,7 +261,7 @@
     const current = targetModel(target);
     const pick = (kind, model) => {
       rememberModel(kind, model);
-      vscode.postMessage(target === 'main' ? { type: 'selectModel', kind, model } : { type: 'selectNightModel', role: target, kind, model });
+      vscode.postMessage(target === 'main' ? { type: 'selectModel', kind, model, scope: modelMenu?.scope?.value ?? 'global' } : { type: 'selectNightModel', role: target, kind, model });
     };
     const all = modelMenu.tab === 'all';
     const groups = all ? menuGroups() : menuGroups().filter((g) => g.kind === modelMenu.tab);
@@ -357,8 +357,17 @@
       body.append(side, list);
       menu.classList.add('searchable', 'model-picker');
       menu.addEventListener('toggle', (e) => { if (e.newState === 'closed' && modelMenu?.menu === menu) modelMenu = null; });
-      menu.append(box, body);
-      modelMenu = { menu, list, side, input: q, target, tab: targetModel(target)?.kind ?? 'all' };
+      const scope = el('select', 'model-scope');
+      scope.setAttribute('aria-label', 'Apply model selection to');
+      menu.append(box);
+      if (target === 'main') {
+        for (const [value, label] of [['global', 'This chat and new chats'], ['chat', 'This chat only'], ['workspace', 'This workspace']]) scope.add(new Option(label, value));
+        const row = el('div','scope-row');
+        row.append(scope, button('action', icon('discard'), () => { menu.hidePopover(); vscode.postMessage({type:'resetModel'}); }, 'Use global default for this workspace'));
+        menu.append(row);
+      }
+      menu.append(body);
+      modelMenu = { menu, list, side, scope, input: q, target, tab: targetModel(target)?.kind ?? 'all' };
       fillModels();
     });
   }

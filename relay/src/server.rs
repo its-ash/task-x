@@ -336,9 +336,34 @@ async fn handle_socket(socket: WebSocket, st: Arc<AppState>, header_device: Opti
             }
             let seq = st.hub.register_window(device, wid.clone(), &hello, tx);
             while let Some(msg) = next_json(&mut stream).await {
-                st.hub.handle_window_message(&group_id, &wid, msg);
+                st.hub.handle_window_message(&group_id, &wid, seq, msg);
             }
             st.hub.unregister_window(&group_id, &wid, seq);
+        }
+        (Some("runtime"), DeviceKind::Machine) => {
+            let mut windows = HashMap::new();
+            let _ = tx.try_send(Outbound::Text(json!({"type":"runtimeReady"}).to_string()));
+            while let Some(msg) = next_json(&mut stream).await {
+                let Some(id) = msg["windowId"].as_str().filter(|id| !id.is_empty() && id.len() <= 128) else {continue};
+                match msg["type"].as_str() {
+                    Some("window:open") if windows.len() < 128 && !windows.contains_key(id) => {
+                        if !matches!(st.db.auth_token(hello["token"].as_str().unwrap_or("")),Ok(Some(ref d)) if d.id == device.id) {
+                            let _ = tx.try_send(Outbound::Close(4003, "Device revoked"));
+                            break;
+                        }
+                        let seq = st.hub.register_window(device.clone(), id.to_owned(), &msg["summary"], tx.clone());
+                        windows.insert(id.to_owned(),seq);
+                    }
+                    Some("window:close") => {
+                        if let Some(seq) = windows.remove(id) { st.hub.unregister_window(&group_id,id,seq); }
+                    }
+                    _ => if let Some(&seq) = windows.get(id) {
+                        let id = id.to_owned();
+                        st.hub.handle_window_message(&group_id, &id, seq, msg);
+                    }
+                }
+            }
+            for (id,seq) in windows {st.hub.unregister_window(&group_id,&id,seq);}
         }
         (Some("mobile"), DeviceKind::Mobile) => {
             let mob_id = st.hub.register_mobile(device, tx);

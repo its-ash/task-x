@@ -113,6 +113,11 @@ impl Store {
         Self { dir: data_dir.map(|d| d.join("tasks")) }
     }
 
+    pub fn scoped(data_dir: &Path, scope: &str) -> Option<Self> {
+        (scope.len() == 64 && scope.bytes().all(|c| c.is_ascii_hexdigit()))
+            .then(|| Self { dir: Some(data_dir.join(format!("tasks-{scope}"))) })
+    }
+
     /// The runtime's data folder (the parent of `tasks`), for the semantic and docs indexes.
     pub fn data_dir(&self) -> Option<PathBuf> {
         self.dir.as_ref().and_then(|d| d.parent()).map(Path::to_path_buf)
@@ -257,6 +262,19 @@ pub mod tests {
             checkpoints: Vec::new(),
             forked_from: None,
         }
+    }
+
+    #[test]
+    fn scoped_stores_separate_identical_task_ids() {
+        let dir = std::env::temp_dir().join(format!("task-x-scoped-{}", std::process::id()));
+        let a = Store::scoped(&dir, &"a".repeat(64)).unwrap();
+        let b = Store::scoped(&dir, &"b".repeat(64)).unwrap();
+        assert!(Store::scoped(&dir, "../outside").is_none());
+        a.save(&record("same", Status::Running)).unwrap();
+        assert_eq!(b.interrupt_stale(), 0);
+        assert!(b.load("same").is_none());
+        assert_eq!(a.data_dir().as_deref(), Some(dir.as_path()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

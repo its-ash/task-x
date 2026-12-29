@@ -179,6 +179,14 @@ export interface ContextWindowResult {
   tokens: number;
 }
 
+export interface InitializeParams {
+  protocolVersion: number;
+  clientInfo?: { name: string; version: string };
+  dataDir?: string;
+  taskScope?: string;
+  sandbox?: boolean;
+}
+
 export interface InitializeResult {
   protocolVersion: number;
   serverInfo: { name: string; version: string };
@@ -442,6 +450,7 @@ export interface CodexRunParams {
   chatMode?: ChatMode;
   sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access';
   skipPermissions?: boolean;
+  autoApprove?: boolean;
   effort?: Effort;
   images?: ImageInput[];
   denyTools?: string[];
@@ -910,4 +919,92 @@ export interface ResolvedSkill {
 export interface AgentEventParams {
   taskId: string;
   event: AgentEvent;
+}
+
+export interface RuntimeStatus {
+  pid: number;
+  windows: number;
+  jobs: number;
+  relays: number;
+  workspaces: { name?: string; running?: number; waiting?: number; subagents?: number; queued?: number }[];
+}
+
+export interface CacheClaim<T> {
+  lease?: number;
+  value?: T;
+  age?: number;
+  wait?: boolean;
+}
+
+export interface MarkdownRequest {
+  requestId: string;
+  path: string;
+  tabId: string;
+}
+
+export interface MarkdownReply {
+  type: 'document';
+  mobileId: string;
+  windowId: string;
+  requestId: string;
+  path?: string;
+  text?: string;
+  error?: string;
+}
+
+export interface ReviewResult {
+  status: string;
+  text?: string;
+  usage?: Usage;
+}
+
+export interface UsageCounts {
+  input: number;
+  output: number;
+  cached: number;
+  subagents: number;
+  unpriced: number;
+  runs: number;
+  cost: number;
+}
+
+export interface UsageTotals {
+  total: UsageCounts;
+  project: UsageCounts;
+}
+
+export interface WindowSummary extends Record<string, unknown> {
+  workspaceName: string;
+  workspacePath?: string;
+  engine: string;
+  model: string;
+  busy: boolean;
+  pendingApprovals: number;
+  pendingQuestions: number;
+  runningProcs: number;
+  runningSubagents: number;
+  tokens: number;
+  daily?: UsageCounts;
+  usageLimits: { label: string; limit?: import('./agyUsageFormat.js').LimitSummary }[];
+  tabs: { id: string; title: string; status: string; active: boolean }[];
+}
+
+export interface ServiceRequests {
+  'client/attach': { protocolVersion: number; windowId: string };
+  'runtime/status': Record<string, never>;
+  'window/update': RuntimeStatus['workspaces'][number];
+  'jobs/acquire': { kind: 'agent' | 'index'; key: string };
+  'jobs/release': { key: string };
+  'cache/acquire': { key: string; ttl: number; force: boolean };
+  'cache/publish': { key: string; lease: number; value?: unknown };
+  'usage/summary': { project: string };
+  'usage/record': { project: string; run: string; task?: string; counts: Partial<UsageCounts> };
+  'relay/attach': { url: string; token: string; summary: WindowSummary & { machineName: string; readOnly: boolean } };
+  'relay/send': { type: string } & Record<string, unknown>;
+  'relay/detach': undefined;
+  'review/start': { key: string; name: string; machine: string; root: string; exclude: string[];
+    params: { prompt: string; provider: ProviderConfig; limits: unknown; policy: { deny?: string[] } } };
+  'review/status': { key: string };
+  'review/cancel': { key: string };
+  'review/forget': { key: string };
 }

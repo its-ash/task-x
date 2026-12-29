@@ -1,3 +1,4 @@
+import { sharedLookup } from './sharedRuntime.js';
 // Grok CLI (`grok --output-format stream-json`) as a chat engine: discovery, dynamic model list,
 // permission mapping, and live plan usage limits (`grok usage --json`).
 // The runtime side lives in runtime/src/grok_cli.rs.
@@ -77,8 +78,7 @@ export function grokPermissions(
 ): Pick<GrokRunParams, 'permissionMode' | 'alwaysApprove' | 'sandbox'> {
   if (mode !== 'agent') return { permissionMode: 'plan', alwaysApprove: false, sandbox };
   if (em === 'ask') return { permissionMode: 'default', alwaysApprove: false, sandbox };
-  if (em === 'auto' && !sandbox) return { permissionMode: 'bypassPermissions', alwaysApprove: true, sandbox: false };
-  if (em === 'auto') return { permissionMode: 'auto', alwaysApprove: false, sandbox: true };
+  if (em === 'auto') return { permissionMode: 'bypassPermissions', alwaysApprove: true, sandbox };
   return { permissionMode: 'acceptEdits', alwaysApprove: false, sandbox };
 }
 
@@ -141,21 +141,13 @@ export class GrokCli implements vscode.Disposable {
     if (!cliPath) return;
     if (this.modelsLoad) return;
     if (!force && this.models.length && Date.now() - this.modelsAt < MODELS_TTL_MS) return;
-    this.modelsLoad = new Promise<void>((resolve) => {
-      execFile(cliPath, ['models'], { timeout: CLI_TIMEOUT_MS, maxBuffer: 2 << 20, env: runtimeEnv() }, (_err, stdout) => {
-        const parsed = stdout ? parseGrokModels(stdout) : [];
-        if (parsed.length) {
-          this.models = parsed.map((m) => ({
-            id: m.id,
-            capabilities: ['reasoning'],
-            details: m.isDefault ? 'Default model' : undefined,
-          }));
-        }
-        this.modelsAt = Date.now();
-        this.modelsLoad = undefined;
-        this.changedEmitter.fire();
-        resolve();
-      });
+    this.modelsLoad = sharedLookup('grok/models',cliPath,MODELS_TTL_MS,force,()=>new Promise<ReturnType<typeof parseGrokModels>>((resolve)=>{
+      execFile(cliPath,['models'],{timeout:CLI_TIMEOUT_MS,maxBuffer:2<<20,env:runtimeEnv()},(_err,stdout)=>resolve(stdout ? parseGrokModels(stdout):[]));
+    }),()=>{this.modelsAt=0; this.loadModels();}).then(parsed=>{
+      if(parsed.length) this.models=parsed.map(m=>({id:m.id,capabilities:['reasoning'],details:m.isDefault?'Default model':undefined}));
+      this.modelsAt=Date.now();
+      this.modelsLoad=undefined;
+      this.changedEmitter.fire();
     });
   }
 
@@ -165,22 +157,18 @@ export class GrokCli implements vscode.Disposable {
     if (!cliPath) return Promise.resolve();
     if (this.usageLoad) return this.usageLoad;
     if (!force && Date.now() - this.usageAt < USAGE_TTL_MS) return Promise.resolve();
-    this.usageLoad = new Promise<void>((resolve) => {
-      execFile(cliPath, ['usage', '--json'], { timeout: CLI_TIMEOUT_MS, maxBuffer: 1 << 20, env: runtimeEnv() }, (err, stdout, stderr) => {
-        const parsed = stdout ? parseGrokUsage(stdout) : undefined;
-        if (parsed && parsed.usedPercent !== undefined) {
-          this.ensureToday();
-          this.data.usage = parsed;
-          this.usageError = undefined;
-          this.save();
-        } else {
-          this.usageError = (stderr?.trim() || err?.message || 'No usage data returned by Grok CLI.').split('\n')[0];
-        }
-        this.usageAt = Date.now();
-        this.usageLoad = undefined;
-        this.changedEmitter.fire();
-        resolve();
-      });
+    this.usageLoad = sharedLookup('grok/usage',cliPath,USAGE_TTL_MS,force,()=>new Promise<GrokUsageSnapshot|undefined>((resolve)=>{
+      execFile(cliPath,['usage','--json'],{timeout:CLI_TIMEOUT_MS,maxBuffer:1<<20,env:runtimeEnv()},(_err,stdout)=>resolve(stdout ? parseGrokUsage(stdout):undefined));
+    }),()=>{this.usageAt=0; void this.refreshUsage();}).then(parsed=>{
+      if(parsed?.usedPercent!==undefined){
+        this.ensureToday();
+        this.data.usage=parsed;
+        this.usageError=undefined;
+        this.save();
+      } else this.usageError='No usage data returned by Grok CLI.';
+      this.usageAt=Date.now();
+      this.usageLoad=undefined;
+      this.changedEmitter.fire();
     });
     return this.usageLoad;
   }

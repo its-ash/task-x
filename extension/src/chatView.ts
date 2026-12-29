@@ -1,3 +1,6 @@
+import {service} from './sharedRuntime.js';
+import { resolveChoice, type Choice } from './modelChoice.js';
+import { mentionsMarkdown, markdownPath, readMarkdown } from './markdownPreview.js';
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -25,6 +28,7 @@ import {
   type ChromeStatus,
   type ImageInput,
   imagesFrom,
+  type WindowSummary,
   type ModelInfo,
   type ProviderConfig,
   type ProviderErrorData,
@@ -241,7 +245,8 @@ type Inbound =
   | { type: 'closeTab'; id: string }
   | { type: 'openSubagent'; taskId: string }
   | { type: 'pinTab'; id: string }
-  | { type: 'selectModel'; kind: string; model: string }
+  | { type: 'selectModel'; kind: string; model: string; scope?: string }
+  | { type: 'resetModel' }
   | { type: 'loadModels'; force?: boolean }
   | { type: 'addProvider' }
   | { type: 'signIn' }
@@ -371,8 +376,7 @@ interface ChatTab {
   lastUsed?: number;
   /** Chrome mode: this chat's web work goes to the user's Chrome through the task-x extension. */
   chrome?: boolean;
-  /** Per-tab engine/provider/model override so changing models in one tab never affects other tabs or windows. */
-  modelChoice?: { engine: 'anvil' | 'claudeCode' | 'antigravity' | 'codex' | 'grok'; provider?: ProviderRef; model: string };
+  modelChoice?: Choice;
 }
 
 /** One chat tab's running task: each tab runs its own, at the same time as the others. */
@@ -669,6 +673,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   onOpenActivity?: () => void;
   /** Opens the live terminal for a command run by an agent. */
   onOpenTerminal?: (taskId: string | undefined, command?: string) => boolean;
+  private waitingJobs = new Set<string>();
   private activityCount = { agents: 0, terminals: 0 };
   private includeEditor: boolean;
   private autoCommit: boolean;
@@ -700,6 +705,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.codexUsage = new CodexUsage(ctx.globalState);
     this.grok = new GrokCli(ctx.globalState);
     this.cliEngines = new CliEngineRegistry(this.agy, this.claudeUsage, this.codexUsage, this.grok);
+    for (const tab of this.tabs) {
+      if (!tab.modelChoice && (tab.items.length || tab.taskId)) {
+        const eng = engine();
+        const cli = this.cliEngines.byId(eng);
+        const model = cli ? cli.selectedModel() : modelFor(activeRef());
+        if (model) tab.modelChoice = { engine:eng, provider:cli ? undefined : activeRef(), model };
+      }
+    }
     // Any CLI engine model, usage, or global on/off setting change refreshes the picker & settings.
     ctx.subscriptions.push(
       this.agy,
@@ -1085,20 +1098,56 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.post({ type: 'copySelection' });
   }
 
-  private tabEngine(tab: ChatTab = this.chat): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' | 'grok' {
-    return tab.modelChoice?.engine ?? engine();
+  private selection(tab: ChatTab): Choice | undefined {
+    return resolveChoice(tab.modelChoice, this.ctx.workspaceState.get<Choice>('task-x.workspaceModel'), vscode.workspace.getConfiguration(SECTION).get('defaultModel'));
+  }
+
+  async chooseModel(kind: string, model: string, scope: unknown = 'global', tab = this.reviewTab() ?? this.chat): Promise<void> {
+    if (!['workspace','chat','global'].includes(String(scope)) || this.runs.has(tab.id) || !model.trim() || model.length > 256) return;
+    const choice: Choice | undefined = isCliEngineId(kind) ? { engine:kind, model } :
+      isProviderRef(kind) ? { engine:'anvil', provider:kind, model } : undefined;
+    if (!choice) return;
+    if (scope === 'workspace') await this.ctx.workspaceState.update('task-x.workspaceModel',choice);
+    else if (scope === 'global') {
+      await vscode.workspace.getConfiguration(SECTION).update('defaultModel',choice,vscode.ConfigurationTarget.Global);
+      await this.ctx.workspaceState.update('task-x.workspaceModel',undefined);
+    }
+    tab.modelChoice = scope === 'chat' || tab.taskId || tab.items.length ? choice : undefined;
+    await this.saveTabs();
+    this.refreshStatus();
+  }
+
+  private tabEngine(tab: ChatTab = this.chat): Choice['engine'] {
+    return this.selection(tab)?.engine ?? engine();
   }
 
   private tabProviderRef(tab: ChatTab = this.chat): ProviderRef {
-    return tab.modelChoice?.provider && isProviderRef(tab.modelChoice.provider) ? tab.modelChoice.provider : activeRef();
+    return this.selection(tab)?.provider ?? activeRef();
   }
 
   private tabModel(tab: ChatTab = this.chat): string {
-    const eng = this.tabEngine(tab);
-    if (tab.modelChoice) return tab.modelChoice.model;
-    const cli = this.cliEngines.byId(eng);
-    return cli ? cli.selectedModel() : modelFor(this.tabProviderRef(tab));
+    return this.selection(tab)?.model ?? this.cliEngines.byId(this.tabEngine(tab))?.selectedModel() ?? modelFor(this.tabProviderRef(tab));
   }
+
+  get currentSelection(): Choice {
+    const tab = this.reviewTab() ?? this.chat;
+    const engine = this.tabEngine(tab);
+    return {engine, provider:engine==='anvil'?this.tabProviderRef(tab):undefined, model:this.tabModel(tab)};
+  }
+
+  get modelSource(): string {
+    if ((this.reviewTab() ?? this.chat).modelChoice) return 'Pinned to this chat';
+    if (this.ctx.workspaceState.get('task-x.workspaceModel')) return 'Workspace default';
+    return resolveChoice(undefined, undefined, vscode.workspace.getConfiguration(SECTION).get('defaultModel')) ? 'Global default' : 'Configured provider';
+  }
+
+  get modelLabel(): string {
+    const tab = this.reviewTab() ?? this.chat;
+    const label = this.cliEngines.byId(this.tabEngine(tab))?.label ?? refLabel(this.tabProviderRef(tab));
+    return [label, this.tabModel(tab)].filter(Boolean).join(' · ');
+  }
+
+  readonly modelChanged = new vscode.EventEmitter<void>();
 
   get activeEngine(): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' | 'grok' {
     return this.tabEngine(this.reviewTab() ?? this.chat);
@@ -1144,6 +1193,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   refreshStatus(): void {
+    this.modelChanged.fire();
     const tab = this.reviewTab() ?? this.chat;
     const ref = this.tabProviderRef(tab);
     const eng = this.tabEngine(tab);
@@ -1162,6 +1212,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     clearTimeout(this.deltaTimer);
     this.deltaBuf.clear();
     this.cancelAll();
+    this.modelChanged.dispose();
     this.lanesChanged.dispose();
   }
 
@@ -1552,7 +1603,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.remoteNotify = onNotify;
   }
 
-  getRemoteSummary(): Record<string, unknown> {
+  getRemoteSummary(): WindowSummary {
     const folders = vscode.workspace.workspaceFolders;
     const workspaceName = folders?.length ? folders.map((f) => f.name).join(' + ') : 'VS Code';
     const workspacePath = folders?.[0]?.uri.fsPath;
@@ -1566,7 +1617,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       .filter((t) => t.kind === 'chat')
       .map((t) => {
         const run = this.runs.get(t.id);
-        const status = run ? (run.approvals.size || run.questions.size ? 'attention' : run.sleepingUntil ? 'sleeping' : 'running') : 'idle';
+        const status = this.waitingJobs.has(t.id) ? 'queued' : run ? (run.approvals.size || run.questions.size ? 'attention' : run.sleepingUntil ? 'sleeping' : 'running') : 'idle';
         return { id: t.id, title: tabTitle(t), status, active: t.id === this.activeTab };
       });
     return {
@@ -1577,7 +1628,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       busy: this.runs.size > 0,
       pendingApprovals,
       pendingQuestions,
-      runningProcs: 0,
+      runningProcs: this.activityCount.terminals,
+      daily: service.totals?.project,
+      runningSubagents: this.agentChats().filter(c => c.running).flatMap(c => c.lanes).filter(l => l.status === 'running').length,
+      usageLimits: this.cliEngines.available().map(cli => ({ label: cli.label, limit: cli.limitSummary() })).filter(c => c.limit),
+      tokens: this.tabs.filter(t => t.kind === 'chat').reduce((sum,t) => sum + (t.tokens?.input ?? 0) + (t.tokens?.output ?? 0), 0),
       tabs,
     };
   }
@@ -1610,6 +1665,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       pendingApprovals: cards.filter((c) => (c as { type?: string }).type === 'approval'),
       pendingQuestions: cards.filter((c) => (c as { type?: string }).type === 'questions'),
     };
+  }
+
+  async previewMarkdown(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const requestId = typeof payload.requestId === 'string' ? payload.requestId.slice(0, 80) : '';
+    const tab = this.tabs.find(t => t.kind === 'chat' && t.id === payload.tabId);
+    const root = WorkspaceSync.root();
+    try {
+      if (!root || !vscode.workspace.isTrusted || !tab || typeof payload.path !== 'string') throw new Error();
+      const rel = markdownPath(root, payload.path);
+      const mentioned = mentionsMarkdown(root, rel, tab.items);
+      if (!mentioned && !(this.reviewTab()?.id === tab.id && this.changes.has(rel))) throw new Error();
+      return { requestId, path: rel, text: await readMarkdown(root, rel) };
+    } catch {
+      return { requestId, error: 'Cannot open this document. Use a Markdown file from this chat in a trusted workspace, up to 256 KiB.' };
+    }
   }
 
   async remoteCommand(action: string, payload: Record<string, unknown>): Promise<void> {
@@ -1652,7 +1722,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'switchTab':
         if (tabId) this.showTab(tabId);
         break;
+      case 'refreshUsage':
+        await Promise.allSettled(this.cliEngines.available().map(cli=>cli.refreshUsage(payload.force!==false)));
+        this.refreshStatus();
+        break;
       case 'listModels':
+        await this.loadModels(payload.force === true);
         await this.postModels();
         break;
       case 'listSkills':
@@ -1667,14 +1742,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           this.refreshStatus();
           break;
         }
-        if (isCliEngineId(kind)) {
-          tab.modelChoice = { engine: kind, model };
-          await this.saveTabs();
-        } else if (isProviderRef(kind)) {
-          tab.modelChoice = { engine: 'anvil', provider: kind, model };
-          await this.saveTabs();
-        }
-        this.refreshStatus();
+        await this.chooseModel(kind, model, payload.scope ?? 'chat', tab);
         break;
       }
       case 'selectAgent': {
@@ -2093,8 +2161,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.windows.set(key, 0);
     try {
       const provider = await providerConfig(this.ctx.secrets, kind);
-      const client = await this.getClient();
-      const { tokens } = await client.request<ContextWindowResult>('provider/contextWindow', { provider }, { timeoutMs: settings().timeoutMs });
+      const { tokens } = await service.cached(
+        ['contextWindow', kind, provider.kind, provider.baseUrl, provider.model],
+        MODEL_LIST_TTL_MS,
+        false,
+        async () => (await this.getClient()).request<ContextWindowResult>('provider/contextWindow', { provider }, { timeoutMs: settings().timeoutMs }),
+      );
       if (!Number.isFinite(tokens) || tokens <= 0) return;
       this.windows.set(key, tokens);
     } catch {
@@ -2123,9 +2195,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     await Promise.all(
       refs.map(async (ref) => {
         try {
-          const client = await this.getClient();
           const provider = await providerConfigWith(this.ctx.secrets, ref, modelFor(ref) || 'probe');
-          const r = await listModels(async (p) => (await client.request<{ models: ModelInfo[] }>('provider/models', { provider: p }, { timeoutMs })).models, provider);
+          const r = await listModels(
+            (p) =>
+              service.cached(
+                ['models', ref, p.kind, p.baseUrl, p.apiKey],
+                MODEL_LIST_TTL_MS,
+                force,
+                async () => (await this.getClient()).request<{ models: ModelInfo[] }>('provider/models', { provider: p }, { timeoutMs }).then((x) => x.models),
+                () => {
+                  this.listed.delete(ref);
+                  if (this.view?.visible) void this.loadModels();
+                },
+              ),
+            provider,
+          );
           this.listed.set(ref, { ...r, at: Date.now() });
         } catch (e) {
           this.listed.set(ref, { models: [], error: describeError(e), at: Date.now() });
@@ -2143,6 +2227,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.postTabs();
         this.renderTab();
         this.refreshStatus();
+        void service.ready().then(() => this.loadModels(false));
         this.postEditor();
         this.post({ type: 'index', index: this.indexState });
         this.post({ type: 'activityCount', ...this.activityCount });
@@ -2310,24 +2395,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'signOut':
         await claudeSignOut(() => this.refreshStatus());
         break;
-      case 'selectModel': {
-        // Model selection is scoped to the active chat tab only, never mutating other tabs or windows.
-        const tab = this.tabs.find((t) => t.id === this.chatTabId && t.kind === 'chat');
-        if (!tab || this.runs.has(tab.id) || typeof m.model !== 'string' || !m.model.trim() || m.model.length > 256) {
-          this.refreshStatus();
-          break;
-        }
-        const chosen = m.model.trim();
-        if (isCliEngineId(m.kind)) {
-          tab.modelChoice = { engine: m.kind, model: chosen };
-          await this.saveTabs();
-        } else if (isProviderRef(m.kind)) {
-          tab.modelChoice = { engine: 'anvil', provider: m.kind, model: chosen };
-          await this.saveTabs();
-        }
+      case 'resetModel':
+        await this.ctx.workspaceState.update('task-x.workspaceModel',undefined);
+        if (!this.chat.items.length && !this.chat.taskId && !this.runs.has(this.chat.id)) this.chat.modelChoice = undefined;
+        await this.saveTabs();
         this.refreshStatus();
         break;
-      }
+      case 'selectModel':
+        if (typeof m.model === 'string') await this.chooseModel(m.kind,m.model.trim(),m.scope);
+        break;
       case 'approve': {
         const d = (['allow', 'allowSession', 'always', 'deny'] as const).find((x) => x === m.decision) ?? 'deny';
         const id = m.callId as string;
@@ -3647,6 +3723,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     // `/clear` (or `/new`): a fresh conversation in this chat, for either engine.
     if (!images.length && /^\/(clear|new)\s*$/i.test(text)) return this.clear();
     const tabEng = this.tabEngine();
+    const chosen = this.selection(this.chat);
+    if (chosen?.engine === 'anvil' && !isProviderRef(chosen.provider)) {
+      void vscode.window.showErrorMessage('The saved provider is unavailable. Choose a model in this workspace.');
+      return;
+    }
+    const model = this.tabModel();
+    if (model) this.chat.modelChoice = chosen ?? { engine: tabEng, provider: tabEng === 'anvil' ? this.tabProviderRef() : undefined, model };
     // `/usage` (or `/limits`) with the Antigravity or Claude Code engine: show limits and daily usage.
     const activeCli = this.cliEngines.byId(tabEng);
     if (!images.length && activeCli && /^\/(usage|limits)\s*$/i.test(text)) return void activeCli.showUsage();
@@ -3702,7 +3785,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const cliAdapter = !worker ? this.cliEngines.byId(tabEng) : undefined;
     const pickedAgent = !text.trimStart().startsWith('@') ? windowChoice().agent : undefined;
     let agentCompleted = false;
+    let releaseJob = () => {};
     const cleanupRun = async () => {
+      releaseJob();
       off();
       for (const it of this.items) if (it.kind === 'lane' && it.status === 'running') this.updateLane(it, { status: 'cancelled', endedMs: Date.now() });
       for (const t of this.tabs) {
@@ -3729,6 +3814,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     };
     // The run is registered, so nothing may throw before the `try` below: a throw here would leave
     // the tab marked as running and every later message waiting behind it.
+    try {
+      releaseJob = await service.acquire('agent',abort.signal,waiting=>{
+        if(waiting) this.waitingJobs.add(tab);
+        else this.waitingJobs.delete(tab);
+        this.refreshStatus();
+      });
+    } catch {
+      await cleanupRun();
+      return;
+    }
     let full = text;
     try {
       full = await withHashContext(withDocs(withChatMode(withAgent(text, Boolean(cliAdapter)))));
@@ -3994,6 +4089,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   /** Hooks for a finished task, and a notification when the chat is not on screen. */
   private finished(summary: AgentSummary, prompt: string): void {
+    service.record(summary,this.tabEngine() === 'anvil');
     this.onSummary?.(summary);
     const tabId = this.chat.id;
     const title = prompt.length > 60 ? `${prompt.slice(0, 57)}…` : prompt;

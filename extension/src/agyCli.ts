@@ -1,3 +1,4 @@
+import { sharedLookup } from './sharedRuntime.js';
 // The Antigravity CLI (`agy`) as a chat engine: finding it, its models, its permissions, and its limits.
 // Claude Code lives in claudeCode.ts; the runtime side is runtime/src/agy_cli.rs.
 import { accessSync, constants, statSync } from 'node:fs';
@@ -52,7 +53,7 @@ export async function useAgy(model: string): Promise<void> {
  */
 export function agyPermissions(mode: ChatMode, em: EditMode = editMode(), sandbox = sandboxOn()): Pick<AgyRunParams, 'permissionMode' | 'sandbox' | 'skipPermissions'> {
   if (mode !== 'agent' || em === 'ask') return { permissionMode: 'default', sandbox, skipPermissions: false };
-  return { permissionMode: em === 'auto' ? 'auto' : 'accept-edits', sandbox, skipPermissions: em === 'auto' && !sandbox };
+  return { permissionMode: em === 'auto' ? 'auto' : 'accept-edits', sandbox, skipPermissions: em === 'auto' };
 }
 
 /**
@@ -87,19 +88,28 @@ export class AgyCli implements vscode.Disposable {
   /** Loads the model list once (and again after an hour, or when `force` is true); retries after 15s on failure. */
   loadModels(force = false): void {
     const cliPath = findAgy();
-    if (!cliPath || this.modelsLoad || (!force && Date.now() - this.modelsAt < 3_600_000)) return;
+    if (!cliPath || this.modelsLoad || (!force && Date.now() - this.modelsAt < 300_000)) return;
     let ok = false;
     this.modelsLoad = (async () => {
       try {
-        const client = await this.getClient();
-        const r = await client.request<AgyModels>('agy/models', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS });
+        const r = await sharedLookup(
+          'agy/models',
+          cliPath,
+          300_000,
+          force,
+          async () => (await this.getClient()).request<AgyModels>('agy/models', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS }),
+          () => {
+            this.modelsAt = 0;
+            void this.loadModels();
+          },
+        );
         this.models = Array.isArray(r.models) ? r.models : [];
         ok = true;
         this.changedEmitter.fire();
       } catch {
         // The picker keeps agy's default model and retries after 15s.
       } finally {
-        this.modelsAt = ok ? Date.now() : Date.now() - 3_600_000 + 15_000;
+        this.modelsAt = ok ? Date.now() : Date.now() - 300_000 + 15_000;
         this.modelsLoad = undefined;
       }
     })();
@@ -113,8 +123,17 @@ export class AgyCli implements vscode.Disposable {
     if (!force && Date.now() - this.usageAt < USAGE_TTL_MS) return Promise.resolve();
     this.usageLoad = (async () => {
       try {
-        const client = await this.getClient();
-        this.usage = await client.request<AgyUsage>('agy/usage', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS });
+        this.usage = await sharedLookup(
+          'agy/usage',
+          cliPath,
+          300_000,
+          force,
+          async () => (await this.getClient()).request<AgyUsage>('agy/usage', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS }),
+          () => {
+            this.usageAt = 0;
+            void this.refreshUsage();
+          },
+        );
         this.usageError = undefined;
       } catch (e) {
         this.usageError = e instanceof Error ? e.message : String(e);

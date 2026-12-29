@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import path from 'node:path';
-import { type InitializeResult, PROTOCOL_VERSION } from './protocol.js';
+import { type InitializeParams, type InitializeResult, PROTOCOL_VERSION } from './protocol.js';
 import { JsonRpcClient } from './rpc.js';
 
 const BINARY = 'task-x-runtime';
@@ -111,6 +111,7 @@ export class RuntimeProcess {
     opts: {
       clientVersion: string;
       dataDir?: string;
+      taskScope?: string;
       sandbox?: boolean;
       cdpEndpoint?: string;
       vscodeBrowser?: { url: string; token: string };
@@ -143,7 +144,7 @@ export class RuntimeProcess {
     try {
       const info = await runtime.client.request<InitializeResult>(
         'initialize',
-        { protocolVersion: PROTOCOL_VERSION, clientInfo: { name: 'task-x-vscode', version: opts.clientVersion }, dataDir: opts.dataDir, sandbox: opts.sandbox },
+        { protocolVersion: PROTOCOL_VERSION, clientInfo: { name: 'task-x-vscode', version: opts.clientVersion }, dataDir: opts.dataDir, taskScope: opts.taskScope, sandbox: opts.sandbox } satisfies InitializeParams,
         { timeoutMs: INIT_TIMEOUT_MS },
       );
       return { runtime, info };

@@ -57,8 +57,8 @@ export function codexPermissions(
   mode: ChatMode,
   em: EditMode = editMode(),
   sandbox = sandboxOn(),
-): Pick<CodexRunParams, 'sandboxMode' | 'skipPermissions'> {
-  if (mode !== 'agent' || em === 'ask') return { sandboxMode: 'read-only', skipPermissions: false };
-  if (em === 'auto' && !sandbox) return { sandboxMode: 'danger-full-access', skipPermissions: true };
-  return { sandboxMode: 'workspace-write', skipPermissions: false };
+): Pick<CodexRunParams, 'sandboxMode' | 'skipPermissions' | 'autoApprove'> {
+  if (mode !== 'agent' || em === 'ask') return { sandboxMode: 'read-only', skipPermissions: false, autoApprove: false };
+  if (em === 'auto' && !sandbox) return { sandboxMode: 'danger-full-access', skipPermissions: true, autoApprove: true };
+  return { sandboxMode: 'workspace-write', skipPermissions: false, autoApprove: em === 'auto' };
 }

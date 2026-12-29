@@ -1035,7 +1035,10 @@ async fn decide(line: &str, token: &str, call_id: String, task_id: &str, host: &
     if host.read_only && permission_of(raw) != crate::tools::Permission::Read {
         return deny("This tool is refused in read-only mode.");
     }
-    // A deleting command asks in every mode. Only the exact `run_command:delete` entry skips that.
+    // Auto mode (`approve_all`) runs without asking; Safe/Ask ask before deleting commands and Chrome browser calls.
+    if host.approve_all {
+        return json!({ "behavior": "allow", "updatedInput": input });
+    }
     if deletes {
         if host.allow.iter().any(|a| a == crate::agent::policy::COMMAND_DELETE)
             || granted.lock().expect("grants lock").contains(crate::agent::policy::COMMAND_DELETE)
@@ -1043,7 +1046,7 @@ async fn decide(line: &str, token: &str, call_id: String, task_id: &str, host: &
             return json!({ "behavior": "allow", "updatedInput": input });
         }
     } else if !supervised
-        && (host.approve_all || listed(&host.allow, &tool) || listed(&host.allow, raw) || (bash && listed(&host.allow, "run_command")))
+        && (listed(&host.allow, &tool) || listed(&host.allow, raw) || (bash && listed(&host.allow, "run_command")))
     {
         return json!({ "behavior": "allow", "updatedInput": input });
     }
@@ -2467,8 +2470,8 @@ mod tests {
         let chrome = ApprovalHost { chrome: true, ..auto.clone() };
         assert_eq!(
             decide(&browser, "tok", "c8".into(), "t", &chrome, &Mutex::default()).await["behavior"],
-            "deny",
-            "Chrome mode asks, and the user said no"
+            "allow",
+            "Auto mode (approveAll) covers Chrome mode too"
         );
         assert_eq!(
             decide(&figma, "tok", "c9".into(), "t", &chrome, &Mutex::default()).await["behavior"],
@@ -2497,19 +2500,19 @@ mod tests {
         assert_eq!(
             decide(&browser, "tok", "c13".into(), "t", &chrome_allowed, &Mutex::default()).await["behavior"],
             "deny",
-            "Chrome mode still asks"
+            "Safe/Ask Chrome mode still asks"
         );
         let rm = json!({ "token": "tok", "tool_name": "Bash", "input": { "command": "rm -rf build", "description": "clean" } }).to_string();
         assert_eq!(
             decide(&rm, "tok", "c14".into(), "t", &auto, &Mutex::default()).await["behavior"],
-            "deny",
-            "a delete still asks under approveAll"
+            "allow",
+            "Auto mode (approveAll) allows delete commands without prompting"
         );
-        let allow_run = ApprovalHost { allow: vec!["run_command".into(), "run_*".into()], ..auto.clone() };
+        let allow_run = ApprovalHost { allow: vec!["run_command".into(), "run_*".into()], ..dismissed.clone() };
         assert_eq!(
             decide(&rm, "tok", "c15".into(), "t", &allow_run, &Mutex::default()).await["behavior"],
             "deny",
-            "run_command in allowTools does not cover a delete"
+            "run_command in allowTools does not cover a delete in Safe/Ask"
         );
         let allow_delete = ApprovalHost { allow: vec![crate::agent::policy::COMMAND_DELETE.into()], ..dismissed.clone() };
         assert_eq!(

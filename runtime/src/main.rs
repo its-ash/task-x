@@ -6,6 +6,7 @@ mod cli;
 mod cli_common;
 mod codex_cli;
 mod context;
+mod daemon;
 mod docs;
 mod errors;
 mod grok_cli;
@@ -47,6 +48,10 @@ async fn main() -> ExitCode {
     }
     // The terminal front end: `exec` (one task, for scripts and CI) and `chat` (interactive).
     let first = std::env::args().nth(1);
+    if first.as_deref() == Some("daemon") {
+        let Some(path) = std::env::args_os().nth(2) else { return ExitCode::FAILURE };
+        return if daemon::serve(path.into()).await.is_ok() {ExitCode::SUCCESS} else {ExitCode::FAILURE};
+    }
     // Chrome starts the binary as the task-x extension's native messaging host.
     if chrome::is_host_launch(first.as_deref()) {
         return chrome::host_main().await;
