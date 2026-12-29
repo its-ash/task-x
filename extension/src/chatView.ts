@@ -4457,7 +4457,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     let out = prompt;
     if (opts.useTaskTools) {
       out +=
-        '\n\n(The `task-x` MCP server is connected for this workspace. Prefer its Rust tools for indexed search, symbol/dependency graph (`find_symbol`, `find_definition`, `find_references`, `get_dependencies`, `search_regex`, `get_file_tree`), project memory (`remember`, `recall`), and safe edits (`read_range`, `replace_text`).)';
+        '\n\n(The `task-x` MCP server is connected for this workspace. Prefer its Rust tools for indexed search, symbol/dependency graph (`find_symbol`, `find_definition`, `find_references`, `get_dependencies`, `search_regex`, `get_file_tree`), project memory (`remember`, `recall`), and safe edits (`read_range`, `replace_text`, `edit_files`, `replace_symbol_body`, `apply_patch` — prefer these over built-in `edit_file` because they tolerate whitespace/indentation differences and return closest-match hints on mismatch).)';
     }
     if (opts.chrome) {
       out += this.chromePromptNote() || '\n\n(Chrome mode is enabled: use the `task-x` MCP `browser` tool to inspect, click, type, screenshot, and navigate in the user\'s Chrome browser.)';

@@ -398,7 +398,7 @@ fn insert_after_symbol(c: &ToolCtx, input: Value) -> ToolResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReplaceIn {
-    #[serde(alias = "file_path", alias = "filePath", alias = "file")]
+    #[serde(alias = "Path", alias = "file_path", alias = "filePath", alias = "file")]
     path: String,
     #[serde(
         alias = "old_text",
@@ -407,10 +407,20 @@ struct ReplaceIn {
         alias = "search",
         alias = "old",
         alias = "find",
-        alias = "original"
+        alias = "original",
+        alias = "target",
+        alias = "Target"
     )]
     old_text: String,
-    #[serde(alias = "new_text", alias = "new_string", alias = "newString", alias = "replace", alias = "new", alias = "replacement")]
+    #[serde(
+        alias = "new_text",
+        alias = "new_string",
+        alias = "newString",
+        alias = "replace",
+        alias = "new",
+        alias = "replacement",
+        alias = "Replacement"
+    )]
     new_text: String,
     #[serde(default, alias = "expected_count")]
     expected_count: Option<usize>,
@@ -419,6 +429,7 @@ struct ReplaceIn {
 /// Fields a model may add to an edit; anything else is reported back as ignored.
 const EDIT_FIELDS: &[&str] = &[
     "path",
+    "Path",
     "file_path",
     "filePath",
     "file",
@@ -430,6 +441,8 @@ const EDIT_FIELDS: &[&str] = &[
     "old",
     "find",
     "original",
+    "target",
+    "Target",
     "newText",
     "new_text",
     "new_string",
@@ -437,14 +450,15 @@ const EDIT_FIELDS: &[&str] = &[
     "replace",
     "new",
     "replacement",
+    "Replacement",
     "expectedCount",
     "expected_count",
     "all",
 ];
 /// The names a model uses for an edit's file.
-const PATH_FIELDS: &[&str] = &["path", "file_path", "filePath", "file"];
+const PATH_FIELDS: &[&str] = &["path", "Path", "file_path", "filePath", "file"];
 /// The names a model uses for the text an edit replaces.
-const OLD_FIELDS: &[&str] = &["oldText", "old_text", "old_string", "oldString", "search", "old", "find", "original"];
+const OLD_FIELDS: &[&str] = &["oldText", "old_text", "old_string", "oldString", "search", "old", "find", "original", "target", "Target"];
 
 fn looks_like_edit(v: &Value) -> bool {
     v.as_object().is_some_and(|o| PATH_FIELDS.iter().chain(OLD_FIELDS).any(|k| o.contains_key(*k)))
@@ -1253,7 +1267,8 @@ mod tests {
         run(&c3, "edit_files", json!({ "changes": [{ "file": "u.txt", "find": "u", "replacement": "U" }] })).unwrap();
         run(&c3, "edit_files", json!({ "edits": r#"[{"path": "u.txt", "oldText": "v", "newText": "V"}]"# })).unwrap();
         run(&c3, "edit_files", json!(r#"{"input": {"edits": [{"path": "u.txt", "oldText": "w", "newText": "W"}]}}"#)).unwrap();
-        assert_eq!(std::fs::read_to_string(c3.root.join("u.txt")).unwrap(), "U V W\n");
+        run(&c3, "edit_files", json!({ "Path": "u.txt", "Edits": [{ "Target": "U", "Replacement": "u2" }] })).unwrap();
+        assert_eq!(std::fs::read_to_string(c3.root.join("u.txt")).unwrap(), "u2 V W\n");
 
         // No edits at all: the message says what to send, instead of naming a serde field.
         let bad = run(&c, "edit_files", json!({ "5": "nope" })).unwrap_err();
