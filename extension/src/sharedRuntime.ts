@@ -7,7 +7,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { JsonRpcClient } from './rpc.js';
 import { runtimeEnv } from './runtime.js';
-import { PROTOCOL_VERSION, type CacheClaim, type RuntimeStatus, type AgentSummary, type UsageTotals } from './protocol.js';
+import { PROTOCOL_VERSION, type CacheClaim, type CliLimitsSnapshot, type RuntimeStatus, type AgentSummary, type UsageTotals } from './protocol.js';
 
 function fingerprint(data: unknown): string {
   return createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -107,6 +107,12 @@ export class SharedRuntime {
       if (this.options) this.retry = setTimeout(() => void this.ready(), 1000);
     });
     rpc.onNotification('usage/changed', () => void this.updateUsage());
+    rpc.onNotification('limits/changed', (p) => {
+      if (p && typeof p === 'object') {
+        this.cliLimits = p as CliLimitsSnapshot;
+        this.onLimits?.(this.cliLimits);
+      }
+    });
     rpc.onNotification('cache/changed', (p) => this.watches.get((p as { key: string }).key)?.());
     for (const fn of this.listeners) fn(rpc);
     return rpc;
@@ -122,10 +128,34 @@ export class SharedRuntime {
 
   private project = '';
   totals?: UsageTotals;
+  cliLimits?: CliLimitsSnapshot;
   onUsage?: () => void;
+  onLimits?: (snapshot: CliLimitsSnapshot) => void;
 
   get projectId(): string {
     return this.project;
+  }
+
+  async request<T>(method: string, params?: unknown, timeoutMs = 25_000): Promise<T | undefined> {
+    const client = await this.ready();
+    if (!client) return undefined;
+    return client.request<T>(method, params, { timeoutMs });
+  }
+
+  async configureLimits(engines: Record<string, string>): Promise<void> {
+    const client = await this.ready();
+    if (!client) return;
+    const snap = await client.request<CliLimitsSnapshot>('limits/configure', { engines }, { timeoutMs: 3000 }).catch(() => undefined);
+    if (snap) {
+      this.cliLimits = snap;
+      this.onLimits?.(snap);
+    }
+  }
+
+  pollLimits(engine?: string, force = true): void {
+    void this.ready().then((client) => {
+      client?.notify('limits/poll', { ...(engine ? { engine } : {}), force });
+    });
   }
 
   async setProject(root: string) {
@@ -199,7 +229,15 @@ export class SharedRuntime {
         .request<CacheClaim<T>>('cache/acquire', { key, ttl, force: force && !i }, { timeoutMs: 2000 })
         .catch(() => undefined);
       if (!claim) break;
-      if (claim.value !== undefined) return claim.value;
+      if (claim.value !== undefined) {
+        if (claim.lease) {
+          const lease = claim.lease;
+          void load()
+            .then((fresh) => client.notify('cache/publish', { key, lease, value: fresh }))
+            .catch(() => client.notify('cache/publish', { key, lease, value: null }));
+        }
+        return claim.value;
+      }
       if (claim.lease) {
         let value: T | undefined;
         try {

@@ -1,8 +1,13 @@
+mod limits;
 mod relay;
 mod review;
 mod usage;
-use crate::rpc;
+use crate::{
+    provider::{self, ProviderConfig, Providers},
+    rpc,
+};
 use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -17,45 +22,95 @@ use tokio::{
     net::{UnixListener, UnixStream},
     sync::mpsc,
 };
-use tokio_util::codec::{FramedRead, LinesCodec};
+use tokio_util::{
+    codec::{FramedRead, LinesCodec},
+    sync::CancellationToken,
+};
 
 type Sender = mpsc::Sender<String>;
 type Shared = Arc<Mutex<State>>;
+
 struct Client {
     tx: Sender,
     summary: Value,
     relay: Option<String>,
 }
+
 struct Cache {
     owner: String,
-    at: Instant,
+    at_ms: u64,
+    lease_ms: u64,
     data: Option<Value>,
     revision: u64,
 }
+
+#[derive(Serialize, Deserialize)]
+struct DiskCacheEntry {
+    at_ms: u64,
+    data: Value,
+}
+
 #[derive(Default)]
 struct State {
     clients: HashMap<String, Client>,
     links: HashMap<String, mpsc::Sender<Value>>,
     cache: HashMap<String, Cache>,
+    cache_path: PathBuf,
     jobs: HashMap<(String, String), String>,
     reviews: HashMap<String, review::Review>,
     ledger: usage::Ledger,
     usage_path: PathBuf,
+    cli_limits: limits::CliLimits,
     next: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProviderReq {
+    provider: ProviderConfig,
 }
 
 fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+fn load_disk_cache(path: &PathBuf) -> HashMap<String, Cache> {
+    let now = limits::now_ms();
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<HashMap<String, DiskCacheEntry>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(k, e)| k.len() == 64 && now.saturating_sub(e.at_ms) < 86_400_000)
+        .take(256)
+        .map(|(k, e)| (k, Cache { owner: String::new(), at_ms: e.at_ms, lease_ms: 0, data: Some(e.data), revision: 0 }))
+        .collect()
+}
+
+fn save_disk_cache(path: &PathBuf, cache: &HashMap<String, Cache>) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    let map: HashMap<&String, DiskCacheEntry> = cache
+        .iter()
+        .filter_map(|(k, c)| c.data.as_ref().map(|d| (k, DiskCacheEntry { at_ms: c.at_ms, data: d.clone() })))
+        .collect();
+    let Ok(bytes) = serde_json::to_vec(&map) else { return };
+    let tmp = path.with_extension("cache.tmp");
+    if let Ok(mut f) = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)
+        && io::Write::write_all(&mut f, &bytes).is_ok()
+    {
+        let _ = fs::rename(&tmp, path);
+    }
+}
+
 pub async fn serve(path: PathBuf) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    if !dir.exists() {
-        if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir) {
-            if e.kind() != io::ErrorKind::AlreadyExists {
-                return Err(e);
-            }
-        }
+    if !dir.exists()
+        && let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
     }
     let meta = fs::symlink_metadata(dir)?;
     if !meta.is_dir() || meta.uid() != uid() || meta.mode() & 0o077 != 0 {
@@ -78,25 +133,49 @@ pub async fn serve(path: PathBuf) -> io::Result<()> {
         fs::remove_file(&path)?;
     }
     let listener = UnixListener::bind(&path)?;
+    let providers = Providers::new().map_err(io::Error::other)?;
     let usage_path = path.with_extension("usage.json");
-    let state = Arc::new(Mutex::new(State { ledger: usage::Ledger::load(&usage_path), usage_path, ..Default::default() }));
+    let cache_path = dir.join("shared-cache.json");
+    let limits_path = dir.join("cli-limits.json");
+    let state = Arc::new(Mutex::new(State {
+        cache: load_disk_cache(&cache_path),
+        cache_path,
+        ledger: usage::Ledger::load(&usage_path),
+        usage_path,
+        cli_limits: limits::CliLimits::load(limits_path),
+        ..Default::default()
+    }));
     let mut tick = tokio::time::interval(Duration::from_secs(15));
+    let mut limits_tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(300),
+        Duration::from_secs(300),
+    );
     let mut last = Instant::now();
     loop {
         tokio::select! {
-            res=listener.accept()=>{
-                let (stream,_)=res?;
-                if stream.peer_cred()?.uid()==uid() {
-                    last=Instant::now();
-                    tokio::spawn(handle(stream,state.clone()));
+            res = listener.accept() => {
+                let (stream, _) = res?;
+                if stream.peer_cred()?.uid() == uid() {
+                    last = Instant::now();
+                    tokio::spawn(handle(stream, state.clone(), providers.clone()));
                 }
             }
-            _=tick.tick()=>{
-                let mut st=state.lock().unwrap();
-                st.reviews.retain(|_,review|review.finished.is_none_or(|t|t.elapsed().as_secs()<86400));
-                st.cache.retain(|_,c| c.at.elapsed().as_secs()<3600);
-                if !st.clients.is_empty() || !st.reviews.is_empty(){last=Instant::now()}
-                else if last.elapsed().as_secs()>=1800 {break}
+            _ = limits_tick.tick() => {
+                let has_clients = !state.lock().unwrap().clients.is_empty();
+                if has_clients {
+                    limits::poll_due(&state, true, None);
+                }
+            }
+            _ = tick.tick() => {
+                let mut st = state.lock().unwrap();
+                let now = limits::now_ms();
+                st.reviews.retain(|_, review| review.finished.is_none_or(|t| t.elapsed().as_secs() < 86400));
+                st.cache.retain(|_, c| now.saturating_sub(c.at_ms) < 86_400_000);
+                if !st.clients.is_empty() || !st.reviews.is_empty() {
+                    last = Instant::now();
+                } else if last.elapsed().as_secs() >= 1800 {
+                    break;
+                }
             }
         }
     }
@@ -128,6 +207,7 @@ impl State {
                 }
                 Some(json!(changed))
             }
+            "limits/get" => Some(self.cli_limits.snapshot()),
             "review/start" => review::start(self, shared, id, key, p),
             "review/status" => Some(self.reviews.get(key).map_or(json!({"status":"unavailable"}), |r| r.result.clone())),
             "review/cancel" => {
@@ -183,38 +263,65 @@ impl State {
                 Some(json!(true))
             }
             "cache/acquire" if key.len() == 64 => {
-                let ttl = p["ttl"].as_u64()?.clamp(1, 3600000);
-                if let Some(c) = self.cache.get(key) {
-                    let age = c.at.elapsed().as_millis() as u64;
-                    if let Some(value) = &c.data {
-                        if age < ttl && (!p["force"].as_bool().unwrap_or(false) || age < 1000) {
-                            return Some(json!({"value":value,"age":age}));
+                let ttl = p["ttl"].as_u64()?.clamp(1, 3_600_000);
+                let force = p["force"].as_bool().unwrap_or(false);
+                let now = limits::now_ms();
+                if let Some(c) = self.cache.get_mut(key) {
+                    let age = now.saturating_sub(c.at_ms);
+                    if let Some(value) = c.data.clone() {
+                        if age < ttl && (!force || age < 1_000) {
+                            return Some(json!({"value": value, "age": age}));
                         }
-                    } else if age < 100000 {
-                        return Some(json!({"wait":true}));
+                        if !force {
+                            // Stale-while-revalidate: serve the cached value in <1 ms while one client refreshes.
+                            let lease_busy = !c.owner.is_empty() && now.saturating_sub(c.lease_ms) < 100_000;
+                            if !lease_busy {
+                                self.next += 1;
+                                c.owner = id.to_owned();
+                                c.revision = self.next;
+                                c.lease_ms = now;
+                                return Some(json!({"value": value, "age": age, "stale": true, "lease": c.revision}));
+                            }
+                            return Some(json!({"value": value, "age": age, "stale": true}));
+                        }
+                    } else if now.saturating_sub(c.lease_ms) < 100_000 {
+                        return Some(json!({"wait": true}));
                     }
                 }
                 if self.cache.len() >= 256 && !self.cache.contains_key(key) {
-                    let old = self.cache.iter().filter(|(_, c)| c.data.is_some()).min_by_key(|(_, c)| c.at).map(|(k, _)| k.clone())?;
+                    let old = self.cache.iter().filter(|(_, c)| c.data.is_some()).min_by_key(|(_, c)| c.at_ms).map(|(k, _)| k.clone())?;
                     self.cache.remove(&old);
                 }
                 self.next += 1;
-                self.cache.insert(key.to_owned(), Cache { owner: id.to_owned(), at: Instant::now(), data: None, revision: self.next });
-                Some(json!({"lease":self.next}))
+                self.cache.insert(
+                    key.to_owned(),
+                    Cache { owner: id.to_owned(), at_ms: now, lease_ms: now, data: None, revision: self.next },
+                );
+                Some(json!({"lease": self.next}))
             }
             "cache/publish" => {
                 let c = self.cache.get_mut(key)?;
-                if c.owner != id || c.revision != p["lease"].as_u64()? || c.data.is_some() {
+                if c.owner != id || c.revision != p["lease"].as_u64()? {
                     return None;
                 }
+                let was_revalidation = c.data.is_some();
                 if p["value"].is_null() || p["value"].to_string().len() > 512 * 1024 {
-                    self.cache.remove(key);
+                    if !was_revalidation {
+                        self.cache.remove(key);
+                    } else {
+                        c.owner.clear();
+                    }
                 } else {
-                    c.at = Instant::now();
+                    let changed = c.data.as_ref() != Some(&p["value"]);
+                    c.at_ms = limits::now_ms();
+                    c.owner.clear();
                     c.data = Some(p["value"].clone());
-                    for (other, client) in &self.clients {
-                        if other != id {
-                            let _ = client.tx.try_send(rpc::notification("cache/changed", json!({"key":key})));
+                    save_disk_cache(&self.cache_path, &self.cache);
+                    if changed {
+                        for (other, client) in &self.clients {
+                            if was_revalidation || other != id {
+                                let _ = client.tx.try_send(rpc::notification("cache/changed", json!({"key": key})));
+                            }
                         }
                     }
                 }
@@ -243,7 +350,45 @@ impl State {
     }
 }
 
-async fn handle(stream: UnixStream, shared: Shared) {
+async fn async_rpc(providers: Providers, method: String, params: Value) -> Result<Value, rpc::RpcError> {
+    let token = CancellationToken::new();
+    match method.as_str() {
+        "provider/models" => {
+            let req: ProviderReq =
+                serde_json::from_value(params).map_err(|e| rpc::RpcError::new(rpc::INVALID_PARAMS, format!("invalid params: {e}")))?;
+            let models = tokio::time::timeout(Duration::from_secs(25), providers.model_infos(&req.provider, &token))
+                .await
+                .map_err(|_| rpc::RpcError::new(rpc::PROVIDER_ERROR, "Timed out listing provider models."))?
+                .map_err(|e| rpc::RpcError::new(rpc::PROVIDER_ERROR, e.message.clone()).with_data(json!(e)))?;
+            Ok(json!({ "models": models }))
+        }
+        "provider/contextWindow" => {
+            let req: ProviderReq =
+                serde_json::from_value(params).map_err(|e| rpc::RpcError::new(rpc::INVALID_PARAMS, format!("invalid params: {e}")))?;
+            let tokens = tokio::time::timeout(Duration::from_secs(15), provider::context_window_dynamic(&providers, &req.provider, &token))
+                .await
+                .map_err(|_| rpc::RpcError::new(rpc::PROVIDER_ERROR, "Timed out reading context window."))?
+                .map_err(|e| rpc::RpcError::new(rpc::PROVIDER_ERROR, e.message.clone()).with_data(json!(e)))?;
+            Ok(json!({ "tokens": tokens }))
+        }
+        "agy/models" => {
+            let q: crate::agy_cli::QueryParams =
+                serde_json::from_value(params).map_err(|e| rpc::RpcError::new(rpc::INVALID_PARAMS, format!("invalid params: {e}")))?;
+            crate::agy_cli::models(q).await.map_err(|e| rpc::RpcError::new(rpc::INTERNAL_ERROR, e))
+        }
+        "grok/models" => {
+            let path = params
+                .get("cliPath")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .ok_or_else(|| rpc::RpcError::new(rpc::INVALID_PARAMS, "missing cliPath"))?;
+            limits::fetch_grok_models(&path).await.map_err(|e| rpc::RpcError::new(rpc::INTERNAL_ERROR, e))
+        }
+        _ => Err(rpc::RpcError::new(rpc::INVALID_PARAMS, "invalid service request")),
+    }
+}
+
+async fn handle(stream: UnixStream, shared: Shared, providers: Providers) {
     let (reader, mut writer) = stream.into_split();
     let mut lines = FramedRead::new(reader, LinesCodec::new_with_max_length(crate::MAX_MESSAGE_BYTES));
     let (tx, mut rx) = mpsc::channel::<String>(256);
@@ -257,15 +402,52 @@ async fn handle(stream: UnixStream, shared: Shared) {
     let mut id = String::new();
     loop {
         let line = tokio::select! {
-            row=lines.next()=>row,
-            _=&mut sink=>break,
-            _=tokio::time::sleep(Duration::from_secs(5)),if id.is_empty()=>break
+            row = lines.next() => row,
+            _ = &mut sink => break,
+            _ = tokio::time::sleep(Duration::from_secs(5)), if id.is_empty() => break
         };
         let Some(Ok(line)) = line else { break };
         let Ok(msg) = serde_json::from_str::<rpc::Incoming>(&line) else { break };
         let Some(method) = msg.method else { break };
         if msg.jsonrpc != "2.0" {
             break;
+        }
+        if !id.is_empty() && matches!(method.as_str(), "provider/models" | "provider/contextWindow" | "agy/models" | "grok/models") {
+            if let Some(rid) = msg.id {
+                let (providers, tx, params) = (providers.clone(), tx.clone(), msg.params);
+                tokio::spawn(async move {
+                    let out = match async_rpc(providers, method, params).await {
+                        Ok(v) => rpc::response(&rid, v),
+                        Err(e) => rpc::error(&rid, &e),
+                    };
+                    let _ = tx.send(out).await;
+                });
+            }
+            continue;
+        }
+        if !id.is_empty() && method == "limits/configure" {
+            let result = limits::configure(&shared, &msg.params);
+            if let Some(rid) = msg.id {
+                let out = match result {
+                    Some(v) => rpc::response(&rid, v),
+                    None => rpc::error(&rid, &rpc::RpcError::new(rpc::INVALID_PARAMS, "invalid service request")),
+                };
+                if tx.try_send(out).is_err() {
+                    break;
+                }
+            }
+            continue;
+        }
+        if !id.is_empty() && method == "limits/poll" {
+            let force = msg.params["force"].as_bool().unwrap_or(true);
+            let eng = msg.params["engine"].as_str();
+            limits::poll_due(&shared, force, eng);
+            if let Some(rid) = msg.id
+                && tx.try_send(rpc::response(&rid, json!(true))).is_err()
+            {
+                break;
+            }
+            continue;
         }
         let mut state = shared.lock().unwrap();
         let result = if id.is_empty() {
@@ -301,5 +483,10 @@ async fn handle(stream: UnixStream, shared: Shared) {
     state.detach(&id);
     state.clients.remove(&id);
     state.cache.retain(|_, c| c.owner != id || c.data.is_some());
+    for c in state.cache.values_mut() {
+        if c.owner == id {
+            c.owner.clear();
+        }
+    }
     state.jobs.retain(|(owner, _), _| owner != &id);
 }

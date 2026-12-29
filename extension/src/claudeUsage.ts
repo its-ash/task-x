@@ -1,4 +1,4 @@
-import { sharedLookup } from './sharedRuntime.js';
+import { service } from './sharedRuntime.js';
 // Tracks and formats Claude Code CLI daily usage and live rate-limit windows (`5h`, `day`, `week`),
 // mirroring AgyCli so Claude limits show in the same status bar slot, model picker note, and `/usage`.
 import { execFile } from 'node:child_process';
@@ -6,11 +6,11 @@ import * as vscode from 'vscode';
 import { type LimitBarWindow, type LimitSummary, resetAt, resetIn } from './agyUsageFormat.js';
 import { CLAUDE_LABEL, findClaude } from './claudeCode.js';
 import { SECTION } from './config.js';
-import type { AgentSummary, ClaudeRateLimitInfo } from './protocol.js';
+import type { AgentSummary, ClaudeRateLimitInfo, CliLimitEntry } from './protocol.js';
 import { runtimeEnv } from './runtime.js';
 
 const STORAGE_KEY = 'task-x.claudeDailyUsage';
-const USAGE_TTL_MS = 60_000;
+const USAGE_TTL_MS = 5 * 60_000;
 const USAGE_TIMEOUT_MS = 30_000;
 
 interface DailyBucket {
@@ -176,21 +176,44 @@ export class ClaudeUsage implements vscode.Disposable {
     this.changedEmitter.fire();
   }
 
+  applyDaemonLimit(entry: CliLimitEntry | undefined): void {
+    if (!entry?.data || typeof entry.data !== 'object') return;
+    this.ensureToday();
+    this.data.limits = entry.data as StoredClaudeUsage['limits'];
+    this.usageAt = entry.updatedMs || Date.now();
+    this.save();
+    this.changedEmitter.fire();
+  }
+
   refreshUsage(force = false): Promise<void> {
     const cliPath = findClaude();
     if (!cliPath) return Promise.resolve();
     if (this.usageLoad) return this.usageLoad;
     if (!force && Date.now() - this.usageAt < USAGE_TTL_MS) return Promise.resolve();
-    this.usageLoad = sharedLookup('claude/usage',cliPath,USAGE_TTL_MS,force,()=>new Promise<StoredClaudeUsage['limits'] | undefined>((resolve) => {
-      execFile(cliPath, ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
-        { timeout: USAGE_TIMEOUT_MS, maxBuffer: 4 << 20, env: runtimeEnv() },
-        (_err, stdout) => resolve(stdout ? parseClaudeUsageReport(stdout) : undefined));
-    }),()=>{ this.usageAt=0; void this.refreshUsage(); }).then(parsed=>{
-      if(parsed){ this.ensureToday(); this.data.limits=parsed; this.save(); }
-      this.usageAt=Date.now();
-      this.usageLoad=undefined;
+    this.usageLoad = (async () => {
+      if (await service.ready()) {
+        if (force || !Object.keys(this.data.limits).length) service.pollLimits('claudeCode', force);
+        this.usageAt = Date.now();
+        this.usageLoad = undefined;
+        return;
+      }
+      const parsed = await new Promise<StoredClaudeUsage['limits'] | undefined>((resolve) => {
+        execFile(
+          cliPath,
+          ['-p', '/usage', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
+          { timeout: USAGE_TIMEOUT_MS, maxBuffer: 4 << 20, env: runtimeEnv() },
+          (_err, stdout) => resolve(stdout ? parseClaudeUsageReport(stdout) : undefined),
+        );
+      });
+      if (parsed) {
+        this.ensureToday();
+        this.data.limits = parsed;
+        this.save();
+      }
+      this.usageAt = Date.now();
+      this.usageLoad = undefined;
       this.changedEmitter.fire();
-    });
+    })();
     return this.usageLoad;
   }
 

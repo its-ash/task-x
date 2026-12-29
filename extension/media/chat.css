@@ -426,12 +426,12 @@ body[data-view="history"] #log, body[data-view="history"] #changes, body[data-vi
 .img-bar .spacer { flex: 1; }
 .img-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--on-surface-variant); }
 /* CLI model limit progress bars: 5h usage bar visible, weekly usage bar revealed on hover/focus. */
-.limit-box { margin: 2px 10px 6px; padding: 6px 8px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--border) 80%, transparent); background: var(--surface); display: flex; flex-direction: column; gap: 6px; cursor: default; }
+.limit-box { margin: 2px 10px 6px; padding: 6px 8px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--brand, var(--border)) 34%, var(--border)); background: color-mix(in srgb, var(--brand, transparent) 8%, var(--surface)); display: flex; flex-direction: column; gap: 6px; cursor: default; }
 .limit-row { display: flex; align-items: center; gap: 8px; font-size: 11px; }
 .limit-lbl { flex: none; width: 32px; font-weight: 600; color: var(--on-surface-variant); }
 .limit-track { flex: 1; height: 6px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--fg) 12%, transparent); }
-.limit-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width var(--md-duration-medium2) ease; }
-.limit-fill.ok { background: var(--ok); }
+.limit-fill { height: 100%; border-radius: 999px; background: var(--brand, var(--accent)); transition: width var(--md-duration-medium2) ease; }
+.limit-fill.ok { background: var(--brand, var(--ok)); }
 .limit-fill.warn { background: var(--warn); }
 .limit-fill.bad { background: var(--bad); }
 .limit-pct { flex: none; min-width: 28px; text-align: right; font-family: var(--mono); font-weight: 600; color: var(--on-surface); }
@@ -980,7 +980,7 @@ textarea::placeholder { color: var(--on-surface-variant); opacity: .82; }
 [data-brand=qwen] { --brand: #8b5cf6; }
 [data-brand=mistral] { --brand: #fa520f; }
 [data-brand=deepseek] { --brand: #4d6bfe; }
-[data-brand=grok] { --brand: #9ca3af; }
+[data-brand=grok] { --brand: #f59e0b; }
 [data-brand=kimi] { --brand: #16b6c8; }
 [data-brand=glm] { --brand: #3b82f6; }
 [data-brand=ollama] { --brand: #2da44e; }

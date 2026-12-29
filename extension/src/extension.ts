@@ -251,8 +251,17 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const originals = new OriginalContent();
   const chat = new ChatViewProvider(ctx, client, () => ProviderDialog.show(ctx, client), originals, (level, msg) => logs.add(level, 'agent', msg), peekClient);
   const remote = new RemoteBridge(ctx, chat, (m) => out.info(m));
-  service.onUsage=()=>chat.refreshStatus();
-  ctx.subscriptions.push(service.watch(c=>{ if(c) void service.setProject(WorkspaceSync.root() ?? service.windowId); }));
+  service.onUsage = () => chat.refreshStatus();
+  service.onLimits = (snap) => chat.cliEngines.applyDaemonLimits(snap);
+  ctx.subscriptions.push(
+    service.watch((c) => {
+      if (c) {
+        void service.setProject(WorkspaceSync.root() ?? service.windowId);
+        void service.configureLimits(chat.cliEngines.enabledPaths());
+        chat.prefetch();
+      }
+    }),
+  );
   chatRef = chat;
   if (runtime?.running) chat.wireClient(runtime.client);
   const bg = new BackgroundTasks(ctx, client, chat, (level, msg) => logs.add(level, 'agent', msg));
@@ -599,7 +608,14 @@ export function activate(ctx: vscode.ExtensionContext): void {
     new RuntimeView(),
     (() => {
       const limitsView = new LimitsView(chat.cliEngines);
-      service.onUsage=()=>{limitsView.post();chat.refreshStatus();};
+      service.onUsage = () => {
+        limitsView.post();
+        chat.refreshStatus();
+      };
+      service.onLimits = (snap) => {
+        chat.cliEngines.applyDaemonLimits(snap);
+        limitsView.post();
+      };
       const reg = vscode.window.registerWebviewViewProvider(LimitsView.viewId, limitsView, { webviewOptions: { retainContextWhenHidden: true } });
       return vscode.Disposable.from(reg, limitsView);
     })(),

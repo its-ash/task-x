@@ -2,7 +2,7 @@
   "name": "task-x",
   "displayName": "task-x",
   "description": "Model-agnostic AI coding agent with a Rust runtime. Works with Claude, OpenAI, Ollama, and OpenAI-compatible endpoints.",
-  "version": "0.1.30",
+  "version": "0.1.32",
   "publisher": "its-ash",
   "license": "MIT",
   "private": true,
@@ -583,12 +583,6 @@
         "icon": "$(pulse)"
       },
       {
-        "command": "task-x.limits.refresh",
-        "title": "Refresh",
-        "category": "task-x Limits",
-        "icon": "$(refresh)"
-      },
-      {
         "command": "task-x.bestOf",
         "title": "Best of N: Compare Models on a Task…",
         "category": "task-x",
@@ -743,11 +737,6 @@
           "command": "task-x.terminals.refresh",
           "when": "view == task-x.terminals",
           "group": "navigation@3"
-        },
-        {
-          "command": "task-x.limits.refresh",
-          "when": "view == task-x.limits",
-          "group": "navigation@1"
         }
       ],
       "view/item/context": [

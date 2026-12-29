@@ -1,4 +1,4 @@
-import { sharedLookup } from './sharedRuntime.js';
+import { service, sharedLookup } from './sharedRuntime.js';
 // The Antigravity CLI (`agy`) as a chat engine: finding it, its models, its permissions, and its limits.
 // Claude Code lives in claudeCode.ts; the runtime side is runtime/src/agy_cli.rs.
 import { accessSync, constants, statSync } from 'node:fs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { type LimitSummary, usageBars, usageLines } from './agyUsageFormat.js';
 import { type EditMode, SECTION, chosenAgyModel, editMode, sandboxOn, setWindowChoice } from './config.js';
-import type { AgyModels, AgyRunParams, AgyUsage, ChatMode } from './protocol.js';
+import type { AgyModels, AgyRunParams, AgyUsage, ChatMode, CliLimitEntry } from './protocol.js';
 import type { JsonRpcClient } from './rpc.js';
 
 export const AGY_KIND = 'antigravity';
@@ -60,6 +60,8 @@ export function agyPermissions(mode: ChatMode, em: EditMode = editMode(), sandbo
  * The models from `agy models` and the limits from `/usage` + `/credits`, both through the runtime,
  * and a status bar item with the limits while Antigravity is the chat engine.
  */
+const MODELS_CACHE_KEY = 'task-x.agyCachedModels';
+const USAGE_CACHE_KEY = 'task-x.agyCachedUsage';
 export class AgyCli implements vscode.Disposable {
   private readonly changedEmitter = new vscode.EventEmitter<void>();
   /** Fires when the models or the limits change (the model picker and Limits view show both). */
@@ -72,7 +74,15 @@ export class AgyCli implements vscode.Disposable {
   private usageLoad?: Promise<void>;
   private modelsLoad?: Promise<void>;
 
-  constructor(private readonly getClient: () => Promise<JsonRpcClient>) {}
+  constructor(
+    private readonly getClient: () => Promise<JsonRpcClient>,
+    private readonly state?: vscode.Memento,
+  ) {
+    const savedModels = state?.get<{ id: string; label: string }[]>(MODELS_CACHE_KEY);
+    if (Array.isArray(savedModels) && savedModels.length) this.models = savedModels;
+    const savedUsage = state?.get<AgyUsage>(USAGE_CACHE_KEY);
+    if (savedUsage && Array.isArray(savedUsage.groups)) this.usage = savedUsage;
+  }
 
   /** The picker note: only shown when limits failed to load; normal limits render as progress bars. */
   get note(): string | undefined {
@@ -97,13 +107,16 @@ export class AgyCli implements vscode.Disposable {
           cliPath,
           300_000,
           force,
-          async () => (await this.getClient()).request<AgyModels>('agy/models', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS }),
+          async () =>
+            (await service.request<AgyModels>('agy/models', { cliPath }, QUERY_TIMEOUT_MS)) ??
+            (await this.getClient()).request<AgyModels>('agy/models', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS }),
           () => {
             this.modelsAt = 0;
             void this.loadModels();
           },
         );
         this.models = Array.isArray(r.models) ? r.models : [];
+        if (this.models.length) void this.state?.update(MODELS_CACHE_KEY, this.models);
         ok = true;
         this.changedEmitter.fire();
       } catch {
@@ -115,6 +128,21 @@ export class AgyCli implements vscode.Disposable {
     })();
   }
 
+  applyDaemonLimit(entry: CliLimitEntry | undefined): void {
+    if (!entry) return;
+    const data = entry.data as AgyUsage | undefined;
+    if (data && Array.isArray(data.groups)) {
+      this.usage = data;
+      this.usageError = undefined;
+      this.usageAt = entry.updatedMs || Date.now();
+      void this.state?.update(USAGE_CACHE_KEY, data);
+      this.changedEmitter.fire();
+    } else if (entry.error && !this.usage) {
+      this.usageError = entry.error;
+      this.changedEmitter.fire();
+    }
+  }
+
   /** Asks agy for its limits unless they are fresh; `force` after a run or from the command. */
   refreshUsage(force = false): Promise<void> {
     const cliPath = findAgy();
@@ -123,18 +151,13 @@ export class AgyCli implements vscode.Disposable {
     if (!force && Date.now() - this.usageAt < USAGE_TTL_MS) return Promise.resolve();
     this.usageLoad = (async () => {
       try {
-        this.usage = await sharedLookup(
-          'agy/usage',
-          cliPath,
-          300_000,
-          force,
-          async () => (await this.getClient()).request<AgyUsage>('agy/usage', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS }),
-          () => {
-            this.usageAt = 0;
-            void this.refreshUsage();
-          },
-        );
+        if (await service.ready()) {
+          if (force || !this.usage) service.pollLimits('antigravity', force);
+          return;
+        }
+        this.usage = await (await this.getClient()).request<AgyUsage>('agy/usage', { cliPath }, { timeoutMs: QUERY_TIMEOUT_MS });
         this.usageError = undefined;
+        void this.state?.update(USAGE_CACHE_KEY, this.usage);
       } catch (e) {
         this.usageError = e instanceof Error ? e.message : String(e);
       } finally {

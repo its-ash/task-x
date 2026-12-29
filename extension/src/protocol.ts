@@ -934,6 +934,17 @@ export interface CacheClaim<T> {
   value?: T;
   age?: number;
   wait?: boolean;
+  stale?: boolean;
+}
+
+export interface CliLimitEntry {
+  data?: unknown;
+  error?: string;
+  updatedMs: number;
+}
+
+export interface CliLimitsSnapshot {
+  entries: Record<string, CliLimitEntry | undefined>;
 }
 
 export interface MarkdownRequest {
@@ -999,6 +1010,13 @@ export interface ServiceRequests {
   'cache/publish': { key: string; lease: number; value?: unknown };
   'usage/summary': { project: string };
   'usage/record': { project: string; run: string; task?: string; counts: Partial<UsageCounts> };
+  'limits/configure': { engines: Record<string, string> };
+  'limits/get': Record<string, never>;
+  'limits/poll': { engine?: string; force?: boolean };
+  'provider/models': { provider: ProviderConfig };
+  'provider/contextWindow': { provider: ProviderConfig };
+  'agy/models': { cliPath: string };
+  'grok/models': { cliPath: string };
   'relay/attach': { url: string; token: string; summary: WindowSummary & { machineName: string; readOnly: boolean } };
   'relay/send': { type: string } & Record<string, unknown>;
   'relay/detach': undefined;

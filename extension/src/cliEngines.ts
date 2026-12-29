@@ -13,7 +13,8 @@ import { policy } from './runParams.js';
 import { GROK_FALLBACK_MODELS, GROK_KIND, GROK_LABEL, GROK_SESSIONS_KEY, type GrokCli, findGrok, grokModel, grokPermissions } from './grokCli.js';
 import { agyDisabledMcp, claudeDisabledMcp, claudeMcpServers } from './mcpSources.js';
 import { CLAUDE_MODEL_INFO } from './models.js';
-import type { AgentSummary, ChatMode, ImageInput, ModelInfo } from './protocol.js';
+import type { AgentSummary, ChatMode, CliLimitsSnapshot, ImageInput, ModelInfo } from './protocol.js';
+import { service } from './sharedRuntime.js';
 
 export type CliEngineId = 'claudeCode' | 'antigravity' | 'codex' | 'grok';
 
@@ -34,10 +35,20 @@ export interface CliLimitRow {
   resetIn?: string;
 }
 
+export type LimitBrand = 'claude' | 'gemini' | 'codex' | 'grok' | 'taskx';
+
+export interface CliLimitStat {
+  label: string;
+  value: string;
+}
+
 export interface CliLimitGroup {
+  brand: LimitBrand;
+  vendor: string;
   title: string;
   subtitle?: string;
   rows: CliLimitRow[];
+  stats?: CliLimitStat[];
   extra?: string;
   empty?: string;
 }
@@ -148,10 +159,13 @@ export class CliEngineRegistry implements vscode.Disposable {
           ...(l.reset ? { resetIn: l.reset } : {}),
         }));
         return [{
+          brand: 'claude',
+          vendor: 'Claude',
           title: CLAUDE_LABEL,
+          subtitle: 'Anthropic Claude Code',
           rows,
           extra: claude.dailySummary(),
-          empty: rows.length ? undefined : 'Loading limits…',
+          empty: rows.length ? undefined : 'Waiting for usage snapshot…',
         }];
       },
       recordRun: (summary) => {
@@ -206,10 +220,7 @@ export class CliEngineRegistry implements vscode.Disposable {
       isEnabled: () => isCliEnabled(AGY_KIND),
       findPath: () => (isCliEnabled(AGY_KIND) ? findAgy() : undefined),
       selectedModel: () => agyModel(),
-      models: () => {
-        if (isCliEnabled(AGY_KIND)) agy.loadModels();
-        return [{ id: 'default', capabilities: [], details: "agy's default model" }, ...agy.models.map((m) => ({ id: m.id, capabilities: [], details: m.label }))];
-      },
+      models: () => [{ id: 'default', capabilities: [], details: "agy's default model" }, ...agy.models.map((m) => ({ id: m.id, capabilities: [], details: m.label }))],
       limitSummary: () => (isCliEnabled(AGY_KIND) ? agy.limitSummary : undefined),
       note: () => agy.note,
       refreshModels: (force = false) => {
@@ -220,9 +231,12 @@ export class CliEngineRegistry implements vscode.Disposable {
         const u = agy.usage;
         if (!u || !u.groups.length) {
           return [{
+            brand: 'gemini',
+            vendor: 'Gemini',
             title: 'Gemini / Antigravity CLI',
+            subtitle: 'Google Gemini',
             rows: [],
-            empty: agy.usageError ? `Unavailable: ${agy.usageError}` : 'Loading limits…',
+            empty: agy.usageError ? `Unavailable: ${agy.usageError}` : 'Waiting for usage snapshot…',
           }];
         }
         const groups: CliLimitGroup[] = u.groups.map((g) => {
@@ -241,7 +255,14 @@ export class CliEngineRegistry implements vscode.Disposable {
               ...(rIn ? { resetIn: rIn } : {}),
             };
           });
-          return { title: g.name, subtitle: 'Antigravity / Gemini CLI', rows };
+          const isClaudeGroup = /claude|opus|sonnet|haiku/i.test(g.name);
+          return {
+            brand: isClaudeGroup ? 'claude' : 'gemini',
+            vendor: isClaudeGroup ? 'Claude · Antigravity' : 'Gemini',
+            title: g.name,
+            subtitle: isClaudeGroup ? 'Anthropic via Antigravity CLI' : 'Google Gemini · Antigravity CLI',
+            rows,
+          };
         });
         if (u.credits && groups.length) {
           groups[groups.length - 1].extra = `AI credits: ${formatCredits(u.credits.remaining)}`;
@@ -306,15 +327,20 @@ export class CliEngineRegistry implements vscode.Disposable {
         const list = codex.groups(now);
         if (!list.length) {
           return [{
+            brand: 'codex',
+            vendor: 'Codex · ChatGPT',
             title: CODEX_LABEL,
+            subtitle: 'OpenAI Codex',
             rows: [],
             extra: codex.dailySummary(),
-            empty: codex.usageError ? `Unavailable: ${codex.usageError}` : 'Loading limits…',
+            empty: codex.usageError ? `Unavailable: ${codex.usageError}` : 'Waiting for usage snapshot…',
           }];
         }
         return list.map((g) => ({
+          brand: 'codex',
+          vendor: 'Codex · ChatGPT',
           title: g.title,
-          ...(g.subtitle ? { subtitle: g.subtitle } : {}),
+          subtitle: g.subtitle ?? 'OpenAI Codex',
           rows: g.rows.map((r) => ({
             label: r.label,
             usedPct: r.usedPct,
@@ -359,12 +385,10 @@ export class CliEngineRegistry implements vscode.Disposable {
       isEnabled: () => isCliEnabled(GROK_KIND),
       findPath: () => (isCliEnabled(GROK_KIND) ? findGrok() : undefined),
       selectedModel: () => grokModel(),
-      models: () => {
-        if (isCliEnabled(GROK_KIND)) grok.loadModels();
-        return grok.models.length
+      models: () =>
+        grok.models.length
           ? [{ id: 'default', capabilities: [], details: "Grok CLI's configured default model" }, ...grok.models]
-          : GROK_FALLBACK_MODELS;
-      },
+          : GROK_FALLBACK_MODELS,
       limitSummary: () => (isCliEnabled(GROK_KIND) ? grok.limitSummary : undefined),
       note: () => grok.note,
       refreshModels: (force = false) => {
@@ -375,15 +399,20 @@ export class CliEngineRegistry implements vscode.Disposable {
         const g = grok.group(now);
         if (!g || !g.rows.length) {
           return [{
+            brand: 'grok',
+            vendor: 'Grok',
             title: GROK_LABEL,
+            subtitle: 'xAI Grok',
             rows: [],
             extra: grok.dailySummary(),
-            empty: grok.usageError ? `Unavailable: ${grok.usageError}` : 'Loading limits…',
+            empty: grok.usageError ? `Unavailable: ${grok.usageError}` : 'Waiting for usage snapshot…',
           }];
         }
         return [{
+          brand: 'grok',
+          vendor: 'Grok',
           title: g.title,
-          ...(g.subtitle ? { subtitle: g.subtitle } : {}),
+          subtitle: g.subtitle ?? 'xAI Grok',
           rows: g.rows.map((r) => ({
             label: r.label,
             usedPct: r.usedPct,
@@ -420,11 +449,33 @@ export class CliEngineRegistry implements vscode.Disposable {
     }
     this.subs.push(
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (Object.values(CLI_ENABLED_KEYS).some((k) => e.affectsConfiguration(`${SECTION}.${k}`))) {
+        const pathKeys = ['claudeCode.path', 'agy.path', 'codex.path', 'grok.path'];
+        if ([...Object.values(CLI_ENABLED_KEYS), ...pathKeys].some((k) => e.affectsConfiguration(`${SECTION}.${k}`))) {
+          void service.configureLimits(this.enabledPaths());
           this.changedEmitter.fire();
         }
       }),
     );
+  }
+
+  /** Map of currently ON and installed CLI engines (`engineId -> absolutePath`), sent to the central daemon. */
+  enabledPaths(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const a of this.adapters) {
+      const p = a.findPath();
+      if (p) out[a.id] = p;
+    }
+    return out;
+  }
+
+  /** Applies a centralized 5-minute usage snapshot bubbled from the daemon. */
+  applyDaemonLimits(snap: CliLimitsSnapshot): void {
+    const entries = snap?.entries;
+    if (!entries || typeof entries !== 'object') return;
+    if (isCliEnabled(CLAUDE_KIND)) this.claude.applyDaemonLimit(entries[CLAUDE_KIND]);
+    if (isCliEnabled(AGY_KIND)) this.agy.applyDaemonLimit(entries[AGY_KIND]);
+    if (isCliEnabled(CODEX_KIND)) this.codex.applyDaemonLimit(entries[CODEX_KIND]);
+    if (isCliEnabled(GROK_KIND)) this.grok.applyDaemonLimit(entries[GROK_KIND]);
   }
 
   all(): readonly CliEngineAdapter[] {
@@ -454,11 +505,11 @@ export class CliEngineRegistry implements vscode.Disposable {
 
   async setEnabled(id: CliEngineId, enabled: boolean): Promise<void> {
     await setCliEnabled(id, enabled);
+    void service.configureLimits(this.enabledPaths());
     if (enabled) {
       const adapter = this.byId(id);
       if (adapter?.findPath()) {
         adapter.refreshModels(false);
-        void adapter.refreshUsage(false);
       }
     }
     this.changedEmitter.fire();

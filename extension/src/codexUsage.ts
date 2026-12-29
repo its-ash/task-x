@@ -1,4 +1,4 @@
-import { sharedLookup } from './sharedRuntime.js';
+import { service } from './sharedRuntime.js';
 // Tracks and fetches OpenAI Codex CLI daily usage and live rate-limit windows (5-hour/hourly + 7-day weekly)
 // via `codex app-server` JSON-RPC (`account/rateLimits/read`), mirroring ClaudeUsage and AgyCli.
 import { spawn } from 'node:child_process';
@@ -12,11 +12,11 @@ import {
   formatCodexGroups,
   parseCodexRateLimits,
 } from './codexUsageFormat.js';
-import type { AgentSummary } from './protocol.js';
+import type { AgentSummary, CliLimitEntry } from './protocol.js';
 import { runtimeEnv } from './runtime.js';
 
 const STORAGE_KEY = 'task-x.codexDailyUsage';
-const USAGE_TTL_MS = 60_000;
+const USAGE_TTL_MS = 5 * 60_000;
 const USAGE_TIMEOUT_MS = 15_000;
 
 interface DailyBucket {
@@ -136,14 +136,35 @@ export class CodexUsage implements vscode.Disposable {
     this.changedEmitter.fire();
   }
 
+  applyDaemonLimit(entry: CliLimitEntry | undefined): void {
+    if (!entry) return;
+    const buckets = entry.data ? parseCodexRateLimits(entry.data) : [];
+    if (buckets.length) {
+      this.ensureToday();
+      this.data.buckets = buckets;
+      this.usageError = undefined;
+      this.usageAt = entry.updatedMs || Date.now();
+      this.save();
+      this.changedEmitter.fire();
+    } else if (entry.error && !this.data.buckets.length) {
+      this.usageError = entry.error;
+      this.changedEmitter.fire();
+    }
+  }
+
   refreshUsage(force = false): Promise<void> {
     const cliPath = findCodex();
     if (!cliPath) return Promise.resolve();
     if (this.usageLoad) return this.usageLoad;
     if (!force && Date.now() - this.usageAt < USAGE_TTL_MS) return Promise.resolve();
-    this.usageLoad = sharedLookup('codex/usage',cliPath,USAGE_TTL_MS,force,async ()=>(await fetchCodexRateLimits(cliPath)).buckets,
-      ()=>{ this.usageAt=0; void this.refreshUsage(); }).then((buckets) => {
-      const res = {buckets, error: 'No limits returned by Codex.'};
+    this.usageLoad = (async () => {
+      if (await service.ready()) {
+        if (force || !this.data.buckets.length) service.pollLimits('codex', force);
+        this.usageAt = Date.now();
+        this.usageLoad = undefined;
+        return;
+      }
+      const res = await fetchCodexRateLimits(cliPath);
       if (res.buckets?.length) {
         this.ensureToday();
         this.data.buckets = res.buckets;
@@ -155,7 +176,7 @@ export class CodexUsage implements vscode.Disposable {
       this.usageAt = Date.now();
       this.usageLoad = undefined;
       this.changedEmitter.fire();
-    });
+    })();
     return this.usageLoad;
   }
 

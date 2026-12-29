@@ -545,8 +545,11 @@ Send `client/attach` within five seconds with `{protocolVersion:1, windowId}`. U
 |---|---|---|
 | `runtime/status` | {} | `{pid,windows,jobs,relays,workspaces}` with window activity summaries |
 | `window/update` | `{name,running,waiting,subagents,queued}` | Replaces the local summary. The name is empty unless enabled. |
-| `cache/acquire` | `{key,ttl,force}` with a SHA-256 resource digest and milliseconds | `{value,age}`, `{wait:true}` or `{lease}`. Leases expire after 100 seconds. Forced refreshes reuse the first second of results. |
-| `cache/publish` | `{key,lease,value?}` | Only the owner can publish. Omit the value on failure. Results up to 512 KiB cause `cache/changed {key}` in other windows. |
+| `cache/acquire` | `{key,ttl,force}` with a SHA-256 resource digest and milliseconds | `{value,age}`, `{value,age,stale:true,lease?}` (stale-while-revalidate), `{wait:true}` or `{lease}`. Leases expire after 100 seconds. Forced refreshes reuse the first second of results. |
+| `cache/publish` | `{key,lease,value?}` | Only the owner can publish. Omit the value on failure. Results up to 512 KiB persist to `shared-cache.json` and broadcast `cache/changed {key}`. |
+| `provider/models`, `provider/contextWindow`, `agy/models`, `grok/models` | Same request shapes as stdio runtime | Direct daemon model/window discovery so newly opened windows never wait on per-window workspace indexing or MCP startup. |
+| `limits/configure` | `{engines:{claudeCode?,antigravity?,codex?,grok?}}` mapping enabled CLI engine IDs to absolute executable paths | Updates the daemon's active CLI roster (disabled engines are omitted and never polled), returns `{entries}`, and starts initial background polls for stale/missing engines. |
+| `limits/get`, `limits/poll` | `{}` / `{engine?,force?}` | Reads cached CLI usage limits or triggers a deduplicated poll. While clients are attached, the daemon automatically polls all enabled CLI engines every 5 minutes, persists `cli-limits.json`, and broadcasts `limits/changed {entries}` to every connected window. |
 | `jobs/acquire` | `{kind,key}` with kind `agent` or `index` | Boolean. Retry when false. A window can reacquire its own slot with the same key. |
 | `jobs/release` | `{key}` | Releases the caller's slot. |
 | `usage/record` | `{run,project,task?,counts}` with 64-digit hex digests | Returns false for a duplicate run that day. With a task digest, counts are cumulative and only increases are added. Sends `usage/changed` on success. |

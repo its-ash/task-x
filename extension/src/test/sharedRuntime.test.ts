@@ -161,3 +161,89 @@ test('read-only review survives the submitting window and reports to the reconne
   }
   assert.fail('review did not finish');
 });
+
+test('daemon serves provider/models directly, revalidates stale cache without blocking, and bubbles CLI limits', async (t) => {
+  let bin: string;
+  try {
+    bin = findRuntime(path.resolve(__dirname, '../..'));
+  } catch {
+    t.skip('runtime unavailable');
+    return;
+  }
+  const dir = await mkdtemp('/tmp/task-x-central-');
+  const mockCli = path.join(dir, 'mock-grok');
+  await writeFile(
+    mockCli,
+    '#!/bin/sh\nif [ "$1" = "usage" ]; then echo \'{"plan":"Pro","period":"weekly","usedPercent":35,"resetsAt":"2026-12-31T00:00:00Z"}\'; else echo "* grok-4.7 (default)"; fi\n',
+    { mode: 0o755 },
+  );
+  const { createServer } = await import('node:http');
+  let listCalls = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    if (req.url?.endsWith('/models')) {
+      listCalls++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: `model-v${listCalls}` }] }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+
+  const a = new SharedRuntime(),
+    b = new SharedRuntime();
+  await a.start(bin, 'test-central', dir);
+  await b.start(bin, 'test-central', dir);
+  const status = await a.status();
+  t.after(async () => {
+    server.closeAllConnections();
+    server.close();
+    a.dispose();
+    b.dispose();
+    if (status?.pid) process.kill(status.pid, 'SIGTERM');
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // 1. Direct provider/models on the central daemon (no workspace worker spawned).
+  const direct = await a.request<{ models: { id: string }[] }>('provider/models', {
+    provider: { kind: 'openaiCompatible', baseUrl: `http://127.0.0.1:${addr.port}/v1`, apiKey: 'mock', model: 'probe' },
+  });
+  assert.deepEqual(direct?.models.map((m) => m.id), ['model-v1']);
+
+  // 2. Stale-while-revalidate returns the previous list immediately without waiting for slow loader.
+  const firstVal = await a.cached('swr-key', 5, false, async () => ['v1']);
+  assert.deepEqual(firstVal, ['v1']);
+  await delay(15);
+  let refreshed = false;
+  const t0 = Date.now();
+  const staleVal = await b.cached(
+    'swr-key',
+    5,
+    false,
+    async () => {
+      await delay(120);
+      return ['v2'];
+    },
+    () => {
+      refreshed = true;
+    },
+  );
+  assert.deepEqual(staleVal, ['v1'], 'stale value returned immediately');
+  assert.ok(Date.now() - t0 < 80, 'stale read did not wait on slow refresh');
+  for (let i = 0; i < 20 && !refreshed; i++) await delay(25);
+  assert.ok(refreshed, 'cache/changed fired once background refresh finished');
+  assert.deepEqual(await a.cached('swr-key', 60_000, false, async () => ['v3']), ['v2']);
+
+  // 3. Centralized limits/configure polls enabled CLI engines and bubbles limits/changed to all clients.
+  let bubbledToB: unknown;
+  b.onLimits = (snap) => {
+    bubbledToB = snap.entries.grok?.data;
+  };
+  await a.configureLimits({ grok: mockCli });
+  for (let i = 0; i < 40 && !bubbledToB; i++) await delay(50);
+  assert.ok(bubbledToB && typeof bubbledToB === 'object');
+  assert.equal((bubbledToB as { usedPercent?: number }).usedPercent, 35);
+});

@@ -64,11 +64,6 @@ export class RemoteBridge implements vscode.Disposable {
   private readonly heartbeat = setInterval(() => {
     if (this.connected && this.enabled) this.pushSummary();
   }, 30_000);
-  private readonly usageTimer = setInterval(() => {
-    if (this.enabled && this.connected && this.mobilesOnline > 0) {
-      void this.host.remoteCommand('refreshUsage', { force: false });
-    }
-  }, 60_000);
   private disposed = false;
   private panel?: vscode.WebviewPanel;
 
@@ -117,7 +112,6 @@ export class RemoteBridge implements vscode.Disposable {
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.summaryTimer);
     clearInterval(this.heartbeat);
-    clearInterval(this.usageTimer);
     this.ws?.close();
     this.panel?.dispose();
     this.statusBar.dispose();

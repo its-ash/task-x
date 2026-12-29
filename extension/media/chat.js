@@ -289,8 +289,8 @@
       if (g.loading) head.append(icon('loading', 'codicon-modifier-spin'));
       list.append(head);
       if (g.error) list.append(el('div', 'menu-note error', g.error));
-      if (g.limit?.fiveHour) {
-        const box = el('div', 'limit-box');
+      if (g.limit?.fiveHour || g.limit?.weekly) {
+        const box = tintBrand(el('div', 'limit-box'), g, g.models[0]?.id);
         box.tabIndex = 0;
         const makeRow = (w, cls) => {
           const pct = Math.max(0, Math.min(100, Number(w.usedPct) || 0));
@@ -305,10 +305,12 @@
           if (w.reset) rowEl.append(el('span', 'limit-reset', w.reset));
           return rowEl;
         };
-        box.append(makeRow(g.limit.fiveHour, 'limit-5h'));
-        if (g.limit.weekly || g.limit.extra) {
+        const primary = g.limit.fiveHour ?? g.limit.weekly;
+        const secondary = g.limit.fiveHour ? g.limit.weekly : null;
+        box.append(makeRow(primary, g.limit.fiveHour ? 'limit-5h' : 'limit-week'));
+        if (secondary || g.limit.extra) {
           const hover = el('div', 'limit-hover');
-          if (g.limit.weekly) hover.append(makeRow(g.limit.weekly, 'limit-week'));
+          if (secondary) hover.append(makeRow(secondary, 'limit-week'));
           if (g.limit.extra) hover.append(el('div', 'limit-extra', g.limit.extra));
           box.append(hover);
         }

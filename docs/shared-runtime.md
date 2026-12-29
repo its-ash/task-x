@@ -28,7 +28,7 @@ Automatic mode uses a private Unix socket under `~/.task-x/service`. A lock prot
 
 ## 62 Models and usage
 
-Open **Limits** to view reported provider quotas, daily task-x totals and project totals. Visible Limits views and windows with a connected phone check for usage updates every minute. Providers can use longer cache periods. Refresh requests from different windows share a lookup when the provider configuration matches. API keys remain in VS Code SecretStorage and never enter cached values.
+Open **Limits** to view reported provider quotas, daily task-x totals and project totals. The centralized Rust service automatically polls usage limits every 5 minutes for all enabled CLI engines (`claudeCode`, `antigravity`, `codex`, `grok`), skips any engine turned off in settings, persists snapshots across restarts, and bubbles `limits/changed` updates to every connected VS Code window automatically (no manual Refresh button needed). Model lists and context windows are queried directly on the centralized service with stale-while-revalidate and `globalState` hydration so newly opened VS Code windows populate instantly without waiting on workspace indexing. API keys remain in VS Code SecretStorage and never enter cached values.
 
 Daily counters use UTC. They cover reported chat and background task summaries received by the service. Native conversations use changes since the last recorded cumulative total. The first record for an older conversation can include prior turns. Detached reviews report their own usage. Costs depend on configured prices. Provider quotas can include work outside task-x. Missing quota values remain unknown.
 

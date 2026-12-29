@@ -1,4 +1,4 @@
-import { sharedLookup } from './sharedRuntime.js';
+import { service, sharedLookup } from './sharedRuntime.js';
 // Grok CLI (`grok --output-format stream-json`) as a chat engine: discovery, dynamic model list,
 // permission mapping, and live plan usage limits (`grok usage --json`).
 // The runtime side lives in runtime/src/grok_cli.rs.
@@ -17,7 +17,7 @@ import {
   parseGrokModels,
   parseGrokUsage,
 } from './grokUsageFormat.js';
-import type { AgentSummary, ChatMode, GrokRunParams, ModelInfo } from './protocol.js';
+import type { AgentSummary, ChatMode, CliLimitEntry, GrokRunParams, ModelInfo } from './protocol.js';
 import { runtimeEnv } from './runtime.js';
 
 export const GROK_KIND = 'grok';
@@ -27,7 +27,7 @@ export const GROK_SESSIONS_KEY = 'task-x.grokSessions';
 
 const STORAGE_KEY = 'task-x.grokDailyUsage';
 const MODELS_TTL_MS = 5 * 60_000;
-const USAGE_TTL_MS = 60_000;
+const USAGE_TTL_MS = 5 * 60_000;
 const CLI_TIMEOUT_MS = 15_000;
 
 export const GROK_FALLBACK_MODELS: ModelInfo[] = [
@@ -93,6 +93,7 @@ interface DailyBucket {
 interface StoredGrokUsage {
   daily: DailyBucket;
   usage?: GrokUsageSnapshot;
+  models?: ModelInfo[];
 }
 
 const todayKey = () => new Date().toISOString().slice(0, 10);
@@ -112,6 +113,9 @@ export class GrokCli implements vscode.Disposable {
 
   constructor(private readonly state: vscode.Memento) {
     this.data = this.load();
+    if (Array.isArray(this.data.models) && this.data.models.length) {
+      this.models = this.data.models;
+    }
   }
 
   private load(): StoredGrokUsage {
@@ -121,7 +125,7 @@ export class GrokCli implements vscode.Disposable {
       saved?.daily && saved.daily.day === day
         ? saved.daily
         : { day, runs: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
-    return { daily, usage: saved?.usage };
+    return { daily, usage: saved?.usage, models: saved?.models };
   }
 
   private ensureToday(): void {
@@ -141,14 +145,50 @@ export class GrokCli implements vscode.Disposable {
     if (!cliPath) return;
     if (this.modelsLoad) return;
     if (!force && this.models.length && Date.now() - this.modelsAt < MODELS_TTL_MS) return;
-    this.modelsLoad = sharedLookup('grok/models',cliPath,MODELS_TTL_MS,force,()=>new Promise<ReturnType<typeof parseGrokModels>>((resolve)=>{
-      execFile(cliPath,['models'],{timeout:CLI_TIMEOUT_MS,maxBuffer:2<<20,env:runtimeEnv()},(_err,stdout)=>resolve(stdout ? parseGrokModels(stdout):[]));
-    }),()=>{this.modelsAt=0; this.loadModels();}).then(parsed=>{
-      if(parsed.length) this.models=parsed.map(m=>({id:m.id,capabilities:['reasoning'],details:m.isDefault?'Default model':undefined}));
-      this.modelsAt=Date.now();
-      this.modelsLoad=undefined;
+    this.modelsLoad = sharedLookup(
+      'grok/models',
+      cliPath,
+      MODELS_TTL_MS,
+      force,
+      async () => {
+        const remote = await service.request<{ stdout?: string }>('grok/models', { cliPath }, CLI_TIMEOUT_MS).catch(() => undefined);
+        if (remote && typeof remote.stdout === 'string') return parseGrokModels(remote.stdout);
+        return new Promise<ReturnType<typeof parseGrokModels>>((resolve) => {
+          execFile(cliPath, ['models'], { timeout: CLI_TIMEOUT_MS, maxBuffer: 2 << 20, env: runtimeEnv() }, (_err, stdout) =>
+            resolve(stdout ? parseGrokModels(stdout) : []),
+          );
+        });
+      },
+      () => {
+        this.modelsAt = 0;
+        this.loadModels();
+      },
+    ).then((parsed) => {
+      if (parsed.length) {
+        this.models = parsed.map((m) => ({ id: m.id, capabilities: ['reasoning'], details: m.isDefault ? 'Default model' : undefined }));
+        this.data.models = this.models;
+        this.save();
+      }
+      this.modelsAt = Date.now();
+      this.modelsLoad = undefined;
       this.changedEmitter.fire();
     });
+  }
+
+  applyDaemonLimit(entry: CliLimitEntry | undefined): void {
+    if (!entry) return;
+    const parsed = entry.data ? parseGrokUsage(JSON.stringify(entry.data)) : undefined;
+    if (parsed?.usedPercent !== undefined) {
+      this.ensureToday();
+      this.data.usage = parsed;
+      this.usageError = undefined;
+      this.usageAt = entry.updatedMs || Date.now();
+      this.save();
+      this.changedEmitter.fire();
+    } else if (entry.error && !this.data.usage) {
+      this.usageError = entry.error;
+      this.changedEmitter.fire();
+    }
   }
 
   /** Fetches live plan usage limit via `grok usage --json`. */
@@ -157,19 +197,30 @@ export class GrokCli implements vscode.Disposable {
     if (!cliPath) return Promise.resolve();
     if (this.usageLoad) return this.usageLoad;
     if (!force && Date.now() - this.usageAt < USAGE_TTL_MS) return Promise.resolve();
-    this.usageLoad = sharedLookup('grok/usage',cliPath,USAGE_TTL_MS,force,()=>new Promise<GrokUsageSnapshot|undefined>((resolve)=>{
-      execFile(cliPath,['usage','--json'],{timeout:CLI_TIMEOUT_MS,maxBuffer:1<<20,env:runtimeEnv()},(_err,stdout)=>resolve(stdout ? parseGrokUsage(stdout):undefined));
-    }),()=>{this.usageAt=0; void this.refreshUsage();}).then(parsed=>{
-      if(parsed?.usedPercent!==undefined){
+    this.usageLoad = (async () => {
+      if (await service.ready()) {
+        if (force || !this.data.usage) service.pollLimits('grok', force);
+        this.usageAt = Date.now();
+        this.usageLoad = undefined;
+        return;
+      }
+      const parsed = await new Promise<GrokUsageSnapshot | undefined>((resolve) => {
+        execFile(cliPath, ['usage', '--json'], { timeout: CLI_TIMEOUT_MS, maxBuffer: 1 << 20, env: runtimeEnv() }, (_err, stdout) =>
+          resolve(stdout ? parseGrokUsage(stdout) : undefined),
+        );
+      });
+      if (parsed?.usedPercent !== undefined) {
         this.ensureToday();
-        this.data.usage=parsed;
-        this.usageError=undefined;
+        this.data.usage = parsed;
+        this.usageError = undefined;
         this.save();
-      } else this.usageError='No usage data returned by Grok CLI.';
-      this.usageAt=Date.now();
-      this.usageLoad=undefined;
+      } else {
+        this.usageError = 'No usage data returned by Grok CLI.';
+      }
+      this.usageAt = Date.now();
+      this.usageLoad = undefined;
       this.changedEmitter.fire();
-    });
+    })();
     return this.usageLoad;
   }
 

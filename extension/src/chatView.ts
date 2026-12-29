@@ -625,6 +625,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private readonly listed = new Map<string, Listed & { at: number }>();
   /** Providers whose models are being listed now. */
   private readonly listing = new Set<string>();
+  /** Cached SecretStorage key-presence booleans (`ref -> hasApiKey`) so picker refreshes do not hit Keychain sequentially. */
+  private readonly keyPresence = new Map<string, boolean>();
   // Context window per `kind:model`; 0 means unknown.
   private readonly windows = new Map<string, number>();
   /** Messages sent to a tab while its task runs (or while every run slot is taken); each runs after the one before it. */
@@ -700,7 +702,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.nightItem = ctx.workspaceState.get<string>(NIGHT_ITEM_KEY);
     this.watchNight();
     this.watchChrome();
-    this.agy = new AgyCli(getClient);
+    const cachedProviders = ctx.globalState.get<Record<string, Listed & { at: number }>>('task-x.cachedProviderModels');
+    if (cachedProviders && typeof cachedProviders === 'object') {
+      for (const [ref, entry] of Object.entries(cachedProviders)) {
+        if (entry && Array.isArray(entry.models)) this.listed.set(ref, entry);
+      }
+    }
+    this.agy = new AgyCli(getClient, ctx.globalState);
     this.claudeUsage = new ClaudeUsage(ctx.globalState);
     this.codexUsage = new CodexUsage(ctx.globalState);
     this.grok = new GrokCli(ctx.globalState);
@@ -721,6 +729,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       this.grok,
       this.cliEngines,
       this.cliEngines.onDidChange(() => this.refreshStatus()),
+      ctx.secrets.onDidChange(() => {
+        this.keyPresence.clear();
+        void this.postModels();
+      }),
     );
   }
 
@@ -2096,12 +2108,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    */
   private async pickerRefs(): Promise<string[]> {
     const active = activeRef();
-    const out: string[] = [];
-    for (const ref of providerRefs()) {
-      const keyed = await hasApiKey(this.ctx.secrets, ref);
-      if (ref === 'anthropic' ? keyed : ref === active || !isProviderKind(ref) || keyed || !refNeedsKey(ref)) out.push(ref);
-    }
-    return out;
+    const refs = providerRefs();
+    const keyedList = await Promise.all(
+      refs.map(async (ref) => {
+        const hit = this.keyPresence.get(ref);
+        if (hit !== undefined) return hit;
+        const k = await hasApiKey(this.ctx.secrets, ref);
+        this.keyPresence.set(ref, k);
+        return k;
+      }),
+    );
+    return refs.filter((ref, i) => {
+      const keyed = keyedList[i];
+      return ref === 'anthropic' ? keyed : ref === active || !isProviderKind(ref) || keyed || !refNeedsKey(ref);
+    });
   }
 
   /** Every provider's models with their context size and capabilities, plus Claude Code when its CLI is installed. */
@@ -2165,7 +2185,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         ['contextWindow', kind, provider.kind, provider.baseUrl, provider.model],
         MODEL_LIST_TTL_MS,
         false,
-        async () => (await this.getClient()).request<ContextWindowResult>('provider/contextWindow', { provider }, { timeoutMs: settings().timeoutMs }),
+        async () =>
+          (await service.request<ContextWindowResult>('provider/contextWindow', { provider }, settings().timeoutMs)) ??
+          (await this.getClient()).request<ContextWindowResult>('provider/contextWindow', { provider }, { timeoutMs: settings().timeoutMs }),
       );
       if (!Number.isFinite(tokens) || tokens <= 0) return;
       this.windows.set(key, tokens);
@@ -2176,41 +2198,59 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     await this.postModels();
   }
 
+  /** Prefetches models and CLI listings in the background as soon as the extension activates. */
+  prefetch(): void {
+    void this.loadModels(false);
+  }
+
+  private persistListed(): void {
+    const snap: Record<string, Listed & { at: number }> = {};
+    for (const [k, v] of this.listed) snap[k] = v;
+    void this.ctx.globalState.update('task-x.cachedProviderModels', snap);
+  }
+
   /**
    * Lists the models of every provider in the picker, at the same time. A list is reused for
    * `MODEL_LIST_TTL_MS` unless `force` (the refresh button). A provider with no model set yet is
    * listed too; a failure is shown in the picker instead of hiding the provider's models.
    */
   private async loadModels(force = false): Promise<void> {
+    const shared = Boolean(await service.ready());
     for (const cli of this.cliEngines.available()) {
       cli.refreshModels(force);
-      void cli.refreshUsage(force);
+      if (!shared) void cli.refreshUsage(force);
     }
     const stale = (ref: string) => force || Date.now() - (this.listed.get(ref)?.at ?? 0) > MODEL_LIST_TTL_MS;
     const refs = (await this.pickerRefs()).filter((ref) => !this.listing.has(ref) && stale(ref));
     if (!refs.length) return;
     for (const ref of refs) this.listing.add(ref);
-    await this.postModels();
+    if (!refs.every((r) => this.listed.has(r))) await this.postModels();
     const timeoutMs = settings().timeoutMs;
     await Promise.all(
       refs.map(async (ref) => {
         try {
           const provider = await providerConfigWith(this.ctx.secrets, ref, modelFor(ref) || 'probe');
-          const r = await listModels(
-            (p) =>
-              service.cached(
-                ['models', ref, p.kind, p.baseUrl, p.apiKey],
-                MODEL_LIST_TTL_MS,
-                force,
-                async () => (await this.getClient()).request<{ models: ModelInfo[] }>('provider/models', { provider: p }, { timeoutMs }).then((x) => x.models),
-                () => {
-                  this.listed.delete(ref);
-                  if (this.view?.visible) void this.loadModels();
+          const r = await service.cached<Listed>(
+            ['models', ref, provider.kind, provider.baseUrl, provider.apiKey],
+            MODEL_LIST_TTL_MS,
+            force,
+            () =>
+              listModels(
+                async (p) => {
+                  const direct = await service.request<{ models: ModelInfo[] }>('provider/models', { provider: p }, timeoutMs);
+                  if (direct) return direct.models;
+                  return (await this.getClient()).request<{ models: ModelInfo[] }>('provider/models', { provider: p }, { timeoutMs }).then((x) => x.models);
                 },
+                provider,
               ),
-            provider,
+            () => {
+              const prev = this.listed.get(ref);
+              if (prev) this.listed.set(ref, { ...prev, at: 0 });
+              if (this.view?.visible) void this.loadModels();
+            },
           );
           this.listed.set(ref, { ...r, at: Date.now() });
+          this.persistListed();
         } catch (e) {
           this.listed.set(ref, { models: [], error: describeError(e), at: Date.now() });
         } finally {
