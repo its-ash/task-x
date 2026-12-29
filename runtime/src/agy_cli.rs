@@ -263,6 +263,8 @@ pub struct Mapper {
     replies: HashMap<u64, String>,
     /// Tool steps already reported as started.
     tools: HashSet<u64>,
+    /// Tool steps started without a terminal `step_update` yet (`step_index` → tool name).
+    open_tools: HashMap<u64, String>,
     /// Actions denied this run (headless mode cannot ask), shown once each.
     denied: HashSet<String>,
     /// Subagents spawned via `invoke_subagent`, keyed by subagent conversation id.
@@ -282,6 +284,7 @@ impl Mapper {
         self.result = None;
         self.replies.clear();
         self.tools.clear();
+        self.open_tools.clear();
     }
 
     fn can_auto_resume(&self, had_initial_conversation: bool) -> bool {
@@ -366,6 +369,18 @@ impl Mapper {
                 }
                 self.result = Some(r.clone());
                 self.results += 1;
+                let ok = r["status"].as_str() != Some("ERROR");
+                let mut open: Vec<(u64, String)> = self.open_tools.drain().collect();
+                open.sort_by_key(|(idx, _)| *idx);
+                for (idx, name) in open {
+                    out.push(json!({
+                        "type": "toolFinished",
+                        "callId": format!("agy-{idx}"),
+                        "tool": name,
+                        "ok": ok,
+                        "output": "",
+                    }));
+                }
             }
             _ => {}
         }
@@ -399,11 +414,13 @@ impl Mapper {
                 let id = format!("agy-{idx}");
                 if self.tools.insert(idx) {
                     self.tool_calls += 1;
+                    self.open_tools.insert(idx, name.clone());
                     let input = info["parameters"].clone();
                     out.push(json!({ "type": "toolStarted", "callId": id, "tool": name, "input": input, "permission": KIND }));
                     self.note(Role::Assistant, ContentPart::ToolUse { id: id.clone(), name: name.clone(), input });
                 }
                 if done {
+                    self.open_tools.remove(&idx);
                     let ok = state == "DONE";
                     let text = if ok {
                         match &info["output"] {
@@ -552,7 +569,7 @@ impl Mapper {
                         if let Some(calls) = calls.filter(|c| !c.is_empty()) {
                             for tc in calls {
                                 sub.call_seq += 1;
-                                let call_id = format!("agy-sub-call-{}", sub.call_seq);
+                                let call_id = format!("agy-sub-{id}-{}", sub.call_seq);
                                 let tool = tc["name"].as_str().unwrap_or("tool").to_owned();
                                 let input = tc["args"].clone();
                                 sub.pending_calls.push((call_id.clone(), tool.clone()));
@@ -563,7 +580,7 @@ impl Mapper {
                                     "event": { "type": "toolStarted", "callId": call_id, "tool": tool, "input": input, "permission": KIND },
                                 }));
                             }
-                        } else if matches!(v["status"].as_str(), Some("DONE" | "ERROR" | "CANCELLED")) {
+                        } else if matches!(v["status"].as_str(), Some("DONE" | "COMPLETED" | "ERROR" | "FAILED" | "CANCELLED")) {
                             if let Some(text) = v["content"].as_str().filter(|t| !t.trim().is_empty()) {
                                 out.push(json!({
                                     "type": "subagent",
@@ -573,7 +590,7 @@ impl Mapper {
                                 }));
                             }
                             let status = match v["status"].as_str() {
-                                Some("ERROR") => "failed",
+                                Some("ERROR" | "FAILED") => "failed",
                                 Some("CANCELLED") => "cancelled",
                                 _ => "completed",
                             };
@@ -619,6 +636,17 @@ impl Mapper {
     pub fn finish_subagents(&mut self, status: &str) -> Vec<Value> {
         let mut out = Vec::new();
         let ok = status == "completed";
+        let mut open: Vec<(u64, String)> = self.open_tools.drain().collect();
+        open.sort_by_key(|(idx, _)| *idx);
+        for (idx, name) in open {
+            out.push(json!({
+                "type": "toolFinished",
+                "callId": format!("agy-{idx}"),
+                "tool": name,
+                "ok": ok,
+                "output": "",
+            }));
+        }
         for (id, sub) in &mut self.subagents {
             if sub.done {
                 continue;
@@ -948,6 +976,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         drop(stdin);
         drop(inbox);
         let status = child.wait().await.ok();
+        proc_tracker.set_root(None);
         if let Some(pid) = pid {
             crate::tools::exec::kill_pid_tree(pid);
         }
@@ -1006,8 +1035,15 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
         "completed"
     };
     for ev in mapper.finish_subagents(status_name) {
+        proc_tracker.observe(&ev);
+        change_tracker.observe(&ev);
         (host.emit)(&p.task_id, ev);
     }
+    proc_tracker.finish(match status_name {
+        "completed" => crate::procs::Status::Exited,
+        "cancelled" => crate::procs::Status::Stopped,
+        _ => crate::procs::Status::Failed,
+    });
     snap(&root, &p.task_id, format!("End: {status_name}"), &host).await;
     let error = (status_name == "failed").then(|| {
         let msg = r["error"]
@@ -1355,6 +1391,7 @@ mod tests {
         let evs1 = m.poll_subagents();
         assert_eq!(evs1.len(), 1, "toolStarted only until tool finishes: {evs1:?}");
         assert_eq!(evs1[0]["event"]["type"], "toolStarted");
+        assert_eq!(evs1[0]["event"]["callId"], "agy-sub-sub-1-1");
 
         let mut f = std::fs::OpenOptions::new().append(true).open(&log_file).unwrap();
         std::io::Write::write_all(

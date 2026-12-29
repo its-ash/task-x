@@ -173,6 +173,17 @@ impl Proc {
         self.lock().info.clone()
     }
 
+    /// Records the OS process id once discovered (used for mirrored CLI commands that start at 0).
+    pub fn set_pid(&self, pid: u32) {
+        if pid <= 1 {
+            return;
+        }
+        let mut s = self.lock();
+        if s.info.pid == 0 {
+            s.info.pid = pid;
+        }
+    }
+
     /// Output read from the command (either stream).
     pub fn push(&self, chunk: &[u8]) {
         let mut s = self.lock();

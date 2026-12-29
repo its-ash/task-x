@@ -48,6 +48,7 @@ const MAX_EVENT_OUTPUT_CHARS: usize = 120_000;
 const PROVIDER_RETRIES: u32 = 3;
 const MAX_IDENTICAL_FAILURES: u32 = 2;
 const STUCK_ROUNDS: u32 = 3;
+const HOUSEKEEPING_TOOLS: &[&str] = &["remember", "todo_write"];
 const VALIDATION_TOOLS: &[&str] = &["run_tests", "check_build", "run_linter", "format_code", "get_diagnostics"];
 /// A command still running after this long stops holding the loop: it continues in the background
 /// and its output arrives as a message. Long typechecks, builds, and installs would otherwise block
@@ -2769,6 +2770,8 @@ impl Run {
         let mut any_fixable = false;
         let mut note = |call: &ToolCall, res: &Result<Value, tools::ToolError>| match res {
             Ok(_) => any_ok = true,
+            // Optional upkeep tools (`remember`, `todo_write`) never count towards killing a task as Stuck.
+            Err(_) if HOUSEKEEPING_TOOLS.contains(&call.name.as_str()) => {}
             Err(e) => any_fixable |= errors::Error::from_tool(&call.name, e).severity != errors::Severity::Blocked,
         };
         // Images that read_file loaded: the model sees them after the results of this round.
@@ -3199,6 +3202,16 @@ impl Run {
                 self.snap(format!("After: {}", names.join(", "))).await;
             }
             failed_rounds = if round.any_ok || !round.any_fixable { 0 } else { failed_rounds + 1 };
+            if failed_rounds == STUCK_ROUNDS - 1 {
+                if let Some(m) = self.rec.messages.last_mut().filter(|m| m.role == Role::User) {
+                    m.content.push(ContentPart::Text {
+                        text: format!(
+                            "Warning: every tool call failed in the last {} turns. One more turn where every tool call fails will stop the task—do not repeat the failing call; inspect differently or finish and summarize your work.",
+                            STUCK_ROUNDS - 1
+                        ),
+                    });
+                }
+            }
             if failed_rounds >= STUCK_ROUNDS {
                 self.rec.error = Some(format!("every tool call failed in {STUCK_ROUNDS} consecutive rounds"));
                 break Status::Stuck;
@@ -3209,6 +3222,9 @@ impl Run {
             // A subagent stops without one more model call: the budget is shared, and the lead
             // writes the summary.
             Status::BudgetExceeded if self.depth == 0 => Some("The token budget was reached."),
+            Status::Stuck if self.depth == 0 && !self.rec.changed_files.is_empty() => {
+                Some("Tool calls kept failing in consecutive turns after editing files.")
+            }
             _ => None,
         };
         if let Some(limit) = limit {
@@ -4832,6 +4848,29 @@ mod tests {
         .unwrap();
         assert_eq!(r.status, Status::Stuck);
         assert_eq!(std::fs::read_to_string(root.join("greet.txt")).unwrap(), "hi\n");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn failed_remember_calls_never_abort_task_as_stuck() {
+        let root = temp_repo(&[("a.txt", "x\n")]);
+        let (base, _) = mock(vec![
+            sse_tool("c1", "remember", json!({})),
+            sse_tool("c2", "remember", json!({ "note": "" })),
+            sse_tool("c3", "remember", json!({ "content": "   " })),
+            sse_tool("c4", "remember", json!({ "note": "Build: make build", "content": "" })),
+            sse_text("Completed cleanly."),
+        ]);
+        let r = run(
+            host(&root, ApprovalDecision::Allow, Arc::default()),
+            params(&base, ChatMode::Agent, Mode::Autonomous),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.status, Status::Completed);
+        assert_eq!(r.final_text, "Completed cleanly.");
+        assert!(std::fs::read_to_string(root.join(".task-x/memory.md")).unwrap().contains("Build: make build"));
         std::fs::remove_dir_all(root).ok();
     }
 

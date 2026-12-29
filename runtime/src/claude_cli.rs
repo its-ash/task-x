@@ -763,6 +763,14 @@ impl Mapper {
             .collect()
     }
 
+    /// Ends the lanes of any subagents (foreground or background) still open when the CLI exits.
+    pub fn close_open_subagents(&mut self) -> Vec<Value> {
+        let open: Vec<String> = self.subagents.iter().filter(|(_, s)| !s.done).map(|(id, _)| id.clone()).collect();
+        open.iter()
+            .filter_map(|id| self.subagent_finished(id, false, Some("the task ended before this subagent reported".into())))
+            .collect()
+    }
+
     /// The descriptions of Claude Code's background tasks that still run.
     pub fn background_work(&self) -> Vec<&str> {
         self.tasks.values().filter(|(_, bg)| *bg).map(|(d, _)| d.as_str()).collect()
@@ -1673,7 +1681,10 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
                 if waiting_agents.is_some_and(|t| t.elapsed() > MAX_AGENT_WAIT) {
                     waiting_agents = None;
                     (host.emit)(&p.task_id, json!({ "type": "warning", "message": "Background subagents did not report in time; the task ends." }));
-                    mapper.abandon_background_agents().into_iter().for_each(|ev| (host.emit)(&p.task_id, ev));
+                    for ev in mapper.abandon_background_agents() {
+                        proc_tracker.observe(&ev);
+                        (host.emit)(&p.task_id, ev);
+                    }
                 }
                 let texts = inbox.take();
                 if !texts.is_empty() {
@@ -1789,9 +1800,10 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
             },
         }
     }
-    // Wake-ups end with the run, and so do the lanes of background subagents that never reported.
+    // Wake-ups end with the run, and so do the lanes of subagents that never reported.
     wakeups.cancel_all();
-    for ev in mapper.abandon_background_agents() {
+    for ev in mapper.close_open_subagents() {
+        proc_tracker.observe(&ev);
         (host.emit)(&p.task_id, ev);
     }
     {
@@ -1803,6 +1815,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     drop(stdin);
     drop(inbox);
     let status = child.wait().await.ok();
+    proc_tracker.set_root(None);
     if let Some(pid) = pid {
         crate::tools::exec::kill_pid_tree(pid);
     }
@@ -1827,6 +1840,11 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     } else {
         "completed"
     };
+    proc_tracker.finish(match status_name {
+        "completed" => crate::procs::Status::Exited,
+        "cancelled" => crate::procs::Status::Stopped,
+        _ => crate::procs::Status::Failed,
+    });
     snap(&root, &p.task_id, format!("End: {status_name}"), &host).await;
     let error = (status_name == "failed").then(|| {
         let msg = r["result"]

@@ -96,95 +96,332 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
   :root {
     --surface: var(--vscode-sideBar-background, var(--vscode-editor-background));
     --fg: var(--vscode-foreground);
-    --border: var(--vscode-panel-border, rgba(128,128,128,0.22));
+    --fg-muted: var(--vscode-descriptionForeground, color-mix(in srgb, var(--fg) 68%, transparent));
     --warn: var(--vscode-charts-yellow, #e3b341);
     --crit: var(--vscode-charts-red, #f14c4c);
+    --radius-card: 11px;
+    --radius-inner: 7px;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    padding: 12px;
+    padding: 8px;
     font-family: var(--vscode-font-family);
     font-size: var(--vscode-font-size);
     color: var(--fg);
+    background: var(--surface);
   }
+
+  /* Header: compact, borderless alignment */
   .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 12px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 0 2px 2px;
   }
   .head-title {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
-    opacity: 0.82;
+    letter-spacing: 0.06em;
+    color: var(--fg-muted);
   }
   .head-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 2px 8px;
+    gap: 4px;
+    padding: 2px 7px;
     border-radius: 999px;
-    font-size: 10px;
+    border: none;
+    font-size: 9.5px;
     font-weight: 600;
-    color: color-mix(in srgb, var(--fg) 72%, transparent);
-    background: color-mix(in srgb, var(--fg) 8%, transparent);
-    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    color: var(--fg-muted);
+    background: color-mix(in srgb, var(--fg) 7%, var(--surface));
   }
   .head-dot {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
     background: #10a37f;
   }
 
-  /* Provider brand palettes */
-  [data-brand="claude"] { --brand: #d97757; }
-  [data-brand="gemini"] { --brand: #4c8df6; }
-  [data-brand="codex"]  { --brand: #10a37f; }
-  [data-brand="grok"]   { --brand: #f59e0b; }
-  [data-brand="taskx"]  { --brand: #7c6cff; }
+  /* =====================================================================
+   * Provider-inspired filled card themes (Dark default)
+   * Zero borders — depth & brand identity come solely from layered fills.
+   * ===================================================================== */
 
+  /* Default / Task-X: refined indigo-slate tonal fill */
   .card {
-    --brand: #7c6cff;
-    border-radius: 10px;
-    padding: 12px;
-    margin-bottom: 10px;
-    border: 1px solid color-mix(in srgb, var(--brand) 34%, var(--border));
-    background: linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--brand) 12%, var(--surface)),
-      color-mix(in srgb, var(--brand) 5%, var(--surface))
+    --brand: #7b74ff;
+    --brand-ink: #b9b5ff;
+    --card-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, #7b74ff 17%, var(--surface)) 0%,
+      color-mix(in srgb, #524bd6 9%, var(--surface)) 100%
     );
-    transition: border-color 160ms ease, background 160ms ease;
+    --card-bg-hover: linear-gradient(
+      145deg,
+      color-mix(in srgb, #7b74ff 22%, var(--surface)) 0%,
+      color-mix(in srgb, #524bd6 13%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 92% 10%, color-mix(in srgb, #8e85ff 22%, transparent), transparent 60%);
+    --tile-bg: color-mix(in srgb, #7b74ff 24%, var(--surface));
+    --badge-bg: color-mix(in srgb, #7b74ff 22%, transparent);
+    --well-bg: color-mix(in srgb, var(--fg) 6%, color-mix(in srgb, #7b74ff 10%, var(--surface)));
+    --track-bg: color-mix(in srgb, var(--fg) 12%, transparent);
+    --bar-fill: linear-gradient(90deg, #645cff 0%, #8e85ff 100%);
+    --footer-bg: color-mix(in srgb, var(--fg) 5%, transparent);
+
+    position: relative;
+    overflow: hidden;
+    border: none;
+    border-radius: var(--radius-card);
+    padding: 9px 11px;
+    margin-bottom: 7px;
+    background: var(--card-glow), var(--card-bg);
+    transition: background 180ms ease, transform 160ms cubic-bezier(0.2, 0, 0, 1);
+  }
+  .card:last-child {
+    margin-bottom: 0;
   }
   .card:hover {
-    border-color: color-mix(in srgb, var(--brand) 54%, var(--border));
+    background: var(--card-glow), var(--card-bg-hover);
+    transform: translateY(-1px);
   }
+
+  /* Gemini: Google Gemini blue -> indigo -> violet luminescence */
+  .card[data-brand="gemini"] {
+    --brand: #5b9bff;
+    --brand-ink: #a6c8ff;
+    --card-bg: linear-gradient(
+      135deg,
+      color-mix(in srgb, #4285f4 20%, var(--surface)) 0%,
+      color-mix(in srgb, #7b6cff 14%, var(--surface)) 58%,
+      color-mix(in srgb, #9b72ff 11%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      135deg,
+      color-mix(in srgb, #4285f4 25%, var(--surface)) 0%,
+      color-mix(in srgb, #7b6cff 19%, var(--surface)) 58%,
+      color-mix(in srgb, #9b72ff 15%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 90% 8%, color-mix(in srgb, #8e75ff 28%, transparent), transparent 62%);
+    --tile-bg: linear-gradient(135deg, color-mix(in srgb, #4285f4 30%, var(--surface)), color-mix(in srgb, #9b72ff 28%, var(--surface)));
+    --badge-bg: color-mix(in srgb, #5b9bff 22%, transparent);
+    --well-bg: color-mix(in srgb, #4285f4 11%, color-mix(in srgb, var(--fg) 5%, var(--surface)));
+    --track-bg: color-mix(in srgb, #4285f4 16%, color-mix(in srgb, var(--fg) 10%, transparent));
+    --bar-fill: linear-gradient(90deg, #4285f4 0%, #6d7cff 55%, #9b72ff 100%);
+    --footer-bg: color-mix(in srgb, #4285f4 12%, transparent);
+  }
+
+  /* Claude: Anthropic warm terracotta, clay & espresso editorial fill */
+  .card[data-brand="claude"] {
+    --brand: #e28262;
+    --brand-ink: #f3b199;
+    --card-bg: linear-gradient(
+      140deg,
+      color-mix(in srgb, #d97757 22%, var(--surface)) 0%,
+      color-mix(in srgb, #c15f3c 13%, var(--surface)) 60%,
+      color-mix(in srgb, #9e4a2d 10%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      140deg,
+      color-mix(in srgb, #d97757 28%, var(--surface)) 0%,
+      color-mix(in srgb, #c15f3c 18%, var(--surface)) 60%,
+      color-mix(in srgb, #9e4a2d 14%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 12% 6%, color-mix(in srgb, #e89b7b 22%, transparent), transparent 58%);
+    --tile-bg: color-mix(in srgb, #d97757 26%, var(--surface));
+    --badge-bg: color-mix(in srgb, #d97757 22%, transparent);
+    --well-bg: color-mix(in srgb, #d97757 12%, color-mix(in srgb, var(--fg) 4%, var(--surface)));
+    --track-bg: color-mix(in srgb, #d97757 16%, color-mix(in srgb, var(--fg) 10%, transparent));
+    --bar-fill: linear-gradient(90deg, #c65d3b 0%, #df7e5c 60%, #efa484 100%);
+    --footer-bg: color-mix(in srgb, #d97757 13%, transparent);
+  }
+
+  /* Codex / OpenAI: crisp emerald-teal & mint precision */
+  .card[data-brand="codex"] {
+    --brand: #19c399;
+    --brand-ink: #7ee8cb;
+    --card-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, #10a37f 20%, var(--surface)) 0%,
+      color-mix(in srgb, #0d7a5f 11%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      145deg,
+      color-mix(in srgb, #10a37f 26%, var(--surface)) 0%,
+      color-mix(in srgb, #0d7a5f 15%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 90% 10%, color-mix(in srgb, #34d399 20%, transparent), transparent 58%);
+    --tile-bg: color-mix(in srgb, #10a37f 25%, var(--surface));
+    --badge-bg: color-mix(in srgb, #10a37f 22%, transparent);
+    --well-bg: color-mix(in srgb, #10a37f 11%, color-mix(in srgb, var(--fg) 4%, var(--surface)));
+    --track-bg: color-mix(in srgb, #10a37f 15%, color-mix(in srgb, var(--fg) 10%, transparent));
+    --bar-fill: linear-gradient(90deg, #0e8f6f 0%, #10a37f 55%, #34d399 100%);
+    --footer-bg: color-mix(in srgb, #10a37f 12%, transparent);
+  }
+
+  /* Grok / xAI: sleek carbon-graphite with solar amber accent */
+  .card[data-brand="grok"] {
+    --brand: #f59e0b;
+    --brand-ink: #fcd378;
+    --card-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, #f59e0b 16%, color-mix(in srgb, var(--fg) 5%, var(--surface))) 0%,
+      color-mix(in srgb, #78716c 10%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      145deg,
+      color-mix(in srgb, #f59e0b 22%, color-mix(in srgb, var(--fg) 6%, var(--surface))) 0%,
+      color-mix(in srgb, #78716c 14%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 88% 8%, color-mix(in srgb, #fbbf24 18%, transparent), transparent 56%);
+    --tile-bg: color-mix(in srgb, #f59e0b 22%, var(--surface));
+    --badge-bg: color-mix(in srgb, #f59e0b 20%, transparent);
+    --well-bg: color-mix(in srgb, #f59e0b 9%, color-mix(in srgb, var(--fg) 5%, var(--surface)));
+    --track-bg: color-mix(in srgb, #f59e0b 14%, color-mix(in srgb, var(--fg) 10%, transparent));
+    --bar-fill: linear-gradient(90deg, #d97706 0%, #f59e0b 60%, #fbbf24 100%);
+    --footer-bg: color-mix(in srgb, #f59e0b 11%, transparent);
+  }
+
+  /* Light theme overrides: luminous tinted paper fills + WCAG AA dark brand inks */
+  body.vscode-light .card,
+  body.vscode-high-contrast-light .card {
+    --brand: #4f46e5;
+    --brand-ink: #3730a3;
+    --card-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, #6366f1 13%, var(--surface)) 0%,
+      color-mix(in srgb, #4f46e5 7%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      145deg,
+      color-mix(in srgb, #6366f1 18%, var(--surface)) 0%,
+      color-mix(in srgb, #4f46e5 11%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 92% 10%, color-mix(in srgb, #818cf8 18%, transparent), transparent 60%);
+    --tile-bg: color-mix(in srgb, #6366f1 16%, var(--surface));
+    --badge-bg: color-mix(in srgb, #4f46e5 13%, transparent);
+    --well-bg: color-mix(in srgb, var(--surface) 64%, color-mix(in srgb, #6366f1 14%, var(--surface)));
+    --track-bg: color-mix(in srgb, #4f46e5 14%, transparent);
+    --footer-bg: color-mix(in srgb, #4f46e5 8%, transparent);
+  }
+
+  body.vscode-light .card[data-brand="gemini"],
+  body.vscode-high-contrast-light .card[data-brand="gemini"] {
+    --brand: #2b6be6;
+    --brand-ink: #1d4ed8;
+    --card-bg: linear-gradient(
+      135deg,
+      color-mix(in srgb, #4285f4 15%, var(--surface)) 0%,
+      color-mix(in srgb, #7b6cff 11%, var(--surface)) 60%,
+      color-mix(in srgb, #9b72ff 9%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      135deg,
+      color-mix(in srgb, #4285f4 20%, var(--surface)) 0%,
+      color-mix(in srgb, #7b6cff 15%, var(--surface)) 60%,
+      color-mix(in srgb, #9b72ff 13%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 90% 8%, color-mix(in srgb, #7b6cff 20%, transparent), transparent 62%);
+    --tile-bg: linear-gradient(135deg, color-mix(in srgb, #4285f4 20%, var(--surface)), color-mix(in srgb, #8e75ff 18%, var(--surface)));
+    --badge-bg: color-mix(in srgb, #2b6be6 14%, transparent);
+    --well-bg: color-mix(in srgb, var(--surface) 62%, color-mix(in srgb, #4285f4 16%, var(--surface)));
+    --track-bg: color-mix(in srgb, #4285f4 16%, transparent);
+    --footer-bg: color-mix(in srgb, #4285f4 9%, transparent);
+  }
+
+  body.vscode-light .card[data-brand="claude"],
+  body.vscode-high-contrast-light .card[data-brand="claude"] {
+    --brand: #c15f3c;
+    --brand-ink: #9a3f22;
+    --card-bg: linear-gradient(
+      140deg,
+      color-mix(in srgb, #d97757 18%, var(--surface)) 0%,
+      color-mix(in srgb, #c15f3c 10%, var(--surface)) 65%,
+      color-mix(in srgb, #e8b49a 12%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      140deg,
+      color-mix(in srgb, #d97757 23%, var(--surface)) 0%,
+      color-mix(in srgb, #c15f3c 14%, var(--surface)) 65%,
+      color-mix(in srgb, #e8b49a 16%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 12% 6%, color-mix(in srgb, #d97757 16%, transparent), transparent 58%);
+    --tile-bg: color-mix(in srgb, #d97757 20%, var(--surface));
+    --badge-bg: color-mix(in srgb, #c15f3c 14%, transparent);
+    --well-bg: color-mix(in srgb, var(--surface) 60%, color-mix(in srgb, #d97757 16%, var(--surface)));
+    --track-bg: color-mix(in srgb, #c15f3c 16%, transparent);
+    --footer-bg: color-mix(in srgb, #c15f3c 9%, transparent);
+  }
+
+  body.vscode-light .card[data-brand="codex"],
+  body.vscode-high-contrast-light .card[data-brand="codex"] {
+    --brand: #0a7a5e;
+    --brand-ink: #065f46;
+    --card-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, #10a37f 15%, var(--surface)) 0%,
+      color-mix(in srgb, #0d9488 9%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      145deg,
+      color-mix(in srgb, #10a37f 20%, var(--surface)) 0%,
+      color-mix(in srgb, #0d9488 13%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 90% 10%, color-mix(in srgb, #10a37f 16%, transparent), transparent 58%);
+    --tile-bg: color-mix(in srgb, #10a37f 18%, var(--surface));
+    --badge-bg: color-mix(in srgb, #0a7a5e 14%, transparent);
+    --well-bg: color-mix(in srgb, var(--surface) 62%, color-mix(in srgb, #10a37f 14%, var(--surface)));
+    --track-bg: color-mix(in srgb, #0a7a5e 15%, transparent);
+    --footer-bg: color-mix(in srgb, #0a7a5e 8%, transparent);
+  }
+
+  body.vscode-light .card[data-brand="grok"],
+  body.vscode-high-contrast-light .card[data-brand="grok"] {
+    --brand: #b45309;
+    --brand-ink: #92400e;
+    --card-bg: linear-gradient(
+      145deg,
+      color-mix(in srgb, #f59e0b 15%, var(--surface)) 0%,
+      color-mix(in srgb, #a8a29e 11%, var(--surface)) 100%
+    );
+    --card-bg-hover: linear-gradient(
+      145deg,
+      color-mix(in srgb, #f59e0b 20%, var(--surface)) 0%,
+      color-mix(in srgb, #a8a29e 15%, var(--surface)) 100%
+    );
+    --card-glow: radial-gradient(circle at 88% 8%, color-mix(in srgb, #f59e0b 15%, transparent), transparent 56%);
+    --tile-bg: color-mix(in srgb, #f59e0b 18%, var(--surface));
+    --badge-bg: color-mix(in srgb, #b45309 14%, transparent);
+    --well-bg: color-mix(in srgb, var(--surface) 62%, color-mix(in srgb, #f59e0b 14%, var(--surface)));
+    --track-bg: color-mix(in srgb, #b45309 15%, transparent);
+    --footer-bg: color-mix(in srgb, #b45309 8%, transparent);
+  }
+
+  /* Card header */
   .card-top {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
   }
   .brand-tile {
     flex: none;
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
+    width: 26px;
+    height: 26px;
+    border-radius: var(--radius-inner);
+    border: none;
     display: grid;
     place-items: center;
     color: var(--brand);
-    background: color-mix(in srgb, var(--brand) 18%, var(--surface));
-    border: 1px solid color-mix(in srgb, var(--brand) 36%, transparent);
+    background: var(--tile-bg);
   }
   .brand-svg {
-    width: 16px;
-    height: 16px;
+    width: 14px;
+    height: 14px;
     display: block;
   }
   .card-titles {
@@ -193,70 +430,74 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
   }
   .card-title {
     font-weight: 650;
-    font-size: 12.5px;
-    line-height: 1.25;
+    font-size: 12px;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .card-sub {
-    font-size: 11px;
-    opacity: 0.68;
-    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--fg-muted);
+    margin-top: 1px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .vendor-badge {
     flex: none;
-    padding: 2px 8px;
+    padding: 2px 7px;
     border-radius: 999px;
-    font-size: 10px;
+    border: none;
+    font-size: 9.5px;
     font-weight: 650;
     letter-spacing: 0.02em;
-    color: color-mix(in srgb, var(--brand) 88%, var(--fg));
-    background: color-mix(in srgb, var(--brand) 16%, transparent);
-    border: 1px solid color-mix(in srgb, var(--brand) 32%, transparent);
+    color: var(--brand-ink);
+    background: var(--badge-bg);
     white-space: nowrap;
   }
 
+  /* Quota rows */
   .rows {
-    margin-top: 10px;
+    margin-top: 8px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 7px;
   }
   .row-head {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    font-size: 11.5px;
-    margin-bottom: 5px;
-    gap: 8px;
+    font-size: 11px;
+    margin-bottom: 4px;
+    gap: 6px;
   }
   .row-lbl {
     font-weight: 550;
-    opacity: 0.92;
+    color: var(--fg);
+    opacity: 0.9;
   }
   .row-pct {
     font-variant-numeric: tabular-nums;
-    font-weight: 650;
+    font-weight: 700;
     white-space: nowrap;
-    color: color-mix(in srgb, var(--brand) 80%, var(--fg));
+    color: var(--brand-ink);
   }
   .row-pct.warn { color: var(--warn); }
   .row-pct.crit { color: var(--crit); }
   .track {
-    height: 8px;
+    height: 6px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--fg) 12%, transparent);
+    border: none;
+    background: var(--track-bg);
     overflow: hidden;
   }
   .fill {
     height: 100%;
     border-radius: 999px;
-    background: var(--brand);
-    transition: width 200ms ease;
+    background: var(--bar-fill);
+    transition: width 220ms cubic-bezier(0.2, 0, 0, 1);
   }
   .fill.warn { background: var(--warn); }
   .fill.crit { background: var(--crit); }
@@ -264,65 +505,89 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
     display: flex;
     justify-content: space-between;
     gap: 6px;
-    font-size: 10.5px;
+    font-size: 10px;
     font-variant-numeric: tabular-nums;
-    opacity: 0.72;
-    margin-top: 4px;
+    color: var(--fg-muted);
+    margin-top: 3px;
   }
 
+  /* Daily usage stat wells (compact borderless tonal grid) */
   .stats {
-    margin-top: 10px;
+    margin-top: 8px;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    gap: 5px;
   }
   .stat {
-    padding: 6px 8px;
-    border-radius: 6px;
-    background: color-mix(in srgb, var(--brand) 8%, var(--surface));
-    border: 1px solid color-mix(in srgb, var(--brand) 20%, transparent);
+    padding: 5px 8px;
+    border-radius: var(--radius-inner);
+    border: none;
+    background: var(--well-bg);
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 6px;
   }
   .stat-lbl {
-    font-size: 10.5px;
-    opacity: 0.7;
+    font-size: 10px;
+    font-weight: 550;
+    color: var(--fg-muted);
   }
   .stat-val {
     font-size: 11.5px;
-    font-weight: 650;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
-    color: color-mix(in srgb, var(--brand) 78%, var(--fg));
+    color: var(--brand-ink);
   }
 
+  /* Footer metadata strip (compact borderless tonal pill) */
   .extra {
-    font-size: 11px;
+    font-size: 10.5px;
     font-variant-numeric: tabular-nums;
-    opacity: 0.78;
-    margin-top: 10px;
-    padding-top: 7px;
-    border-top: 1px solid color-mix(in srgb, var(--brand) 22%, transparent);
+    color: var(--fg-muted);
+    margin-top: 7px;
+    padding: 4px 8px;
+    border-radius: var(--radius-inner);
+    border: none;
+    background: var(--footer-bg);
   }
   .empty {
-    font-size: 11.5px;
-    opacity: 0.72;
-    margin-top: 10px;
+    font-size: 11px;
+    color: var(--fg-muted);
+    margin-top: 7px;
+    padding: 6px 8px;
+    border-radius: var(--radius-inner);
+    background: var(--footer-bg);
   }
   .empty-view {
-    padding: 16px 12px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    font-size: 12px;
-    opacity: 0.75;
+    padding: 12px 10px;
+    border-radius: var(--radius-card);
+    border: none;
+    background: color-mix(in srgb, var(--fg) 6%, var(--surface));
+    font-size: 11.5px;
+    color: var(--fg-muted);
     text-align: center;
+  }
+
+  /* Accessibility: High Contrast & Reduced Motion */
+  body.vscode-high-contrast .card,
+  body.vscode-high-contrast-light .card,
+  body.vscode-high-contrast .empty-view,
+  body.vscode-high-contrast-light .empty-view {
+    outline: 1px solid var(--vscode-contrastBorder, var(--fg));
+    outline-offset: -1px;
   }
   @media (prefers-reduced-motion: reduce) {
     .card, .fill { transition: none; }
+    .card:hover { transform: none; }
   }
   @media (forced-colors: active) {
-    .card, .brand-tile, .vendor-badge, .stat { border-color: ButtonText; background: ButtonFace; color: ButtonText; }
+    .card, .brand-tile, .vendor-badge, .stat, .extra, .empty-view {
+      outline: 1px solid ButtonText;
+      background: ButtonFace;
+      color: ButtonText;
+    }
+    .fill { background: Highlight; }
   }
 </style>
 </head>

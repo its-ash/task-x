@@ -527,6 +527,22 @@ impl StreamingCliDriver for Mapper {
         Mapper::feed(self, v)
     }
 
+    fn close_open(&mut self, status: &str) -> Vec<Value> {
+        let mut out = Vec::new();
+        let ok = status == "completed";
+        for (call_id, tool) in self.started_tools.drain() {
+            out.push(json!({
+                "type": "toolFinished",
+                "callId": call_id,
+                "tool": tool,
+                "ok": ok,
+                "output": "",
+            }));
+        }
+        out.extend(self.subagents.close_open(status));
+        out
+    }
+
     fn finish(mut self) -> DriverOutcome {
         // A wait timeout can end the process before a `result` line flushes the streamed answer.
         self.flush_turn_text(&mut Vec::new());

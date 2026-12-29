@@ -88,31 +88,71 @@ impl Drop for Inbox {
     }
 }
 
-/// Mirrors shell/command tool calls from external CLI engines (`agy`, `claude`) into `crate::procs`
-/// so every command an LLM runs appears live in the bottom Agents & Terminals view. `procs/stop`
-/// on a mirrored command kills the matching processes under the CLI (`set_root`).
+struct ActiveProc {
+    proc: Arc<crate::procs::Proc>,
+    done: CancellationToken,
+    subagent_id: Option<String>,
+}
+
+/// Mirrors shell/command tool calls from external CLI engines (`agy`, `claude`, `codex`, `grok`)
+/// into `crate::procs` so every command an LLM runs appears live in the bottom Agents & Terminals
+/// view. Tracks per-subagent call IDs, detects OS process exit when a CLI misses `toolFinished`,
+/// and kills matching processes under the CLI on `procs/stop`.
 pub struct ProcTracker {
     task_id: String,
     cwd: String,
-    /// Pid of the running CLI; 0 before it starts.
+    /// Pid of the running CLI; 0 before it starts or after it exits.
     root: Arc<std::sync::atomic::AtomicU32>,
-    /// Per call: the listed command, and a token cancelled when the call ends (stops its watcher).
-    active: HashMap<String, (Arc<crate::procs::Proc>, CancellationToken)>,
+    /// Per scoped call (`callId`, or `<subagentTaskId>:<callId>`): the tracked command and watcher token.
+    active: HashMap<String, ActiveProc>,
 }
 
 /// How long a stop keeps looking for a command that has not started yet.
 const STOP_SEARCH: Duration = Duration::from_secs(3);
 /// Characters of the command that must appear in the process's command line.
 const STOP_NEEDLE_CHARS: usize = 160;
+/// Fast poll while discovering a newly started command's OS process.
+const PROC_POLL_FAST: Duration = Duration::from_millis(200);
+/// Steady poll while monitoring an observed OS process.
+const PROC_POLL_WATCH: Duration = Duration::from_secs(1);
+/// Slower poll when a command has not spawned yet (e.g. waiting for approval).
+const PROC_POLL_IDLE: Duration = Duration::from_secs(2);
+/// Grace after an observed OS process disappears before auto-completing, so a normal `toolFinished` wins.
+const COMPLETE_GRACE: Duration = Duration::from_secs(2);
+
+fn scoped_call_key(scope: Option<&str>, call_id: &str) -> String {
+    match scope.filter(|s| !s.is_empty()) {
+        Some(s) => format!("{s}:{call_id}"),
+        None => call_id.to_owned(),
+    }
+}
+
+#[cfg(unix)]
+fn pid_alive(pid: u32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
+    // SAFETY: `kill(pid, 0)` sends no signal and only checks whether `pid` exists.
+    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    if rc == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn pid_alive(_pid: u32) -> bool {
+    true
+}
 
 fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `(pid, parent pid, full command line)` of every process; empty where `ps` is missing.
+/// `(pid, parent pid, full command line)` of every live (non-zombie) process; empty where `ps` is missing.
 fn process_lines() -> Vec<(u32, u32, String)> {
     let Ok(out) = std::process::Command::new("ps")
-        .args(["-A", "-ww", "-o", "pid=,ppid=,command="])
+        .args(["-A", "-ww", "-o", "pid=,ppid=,state=,command="])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -125,7 +165,12 @@ fn process_lines() -> Vec<(u32, u32, String)> {
             let l = l.trim_start();
             let (pid, rest) = l.split_once(char::is_whitespace)?;
             let rest = rest.trim_start();
-            let (ppid, cmd) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            let (ppid, rest) = rest.split_once(char::is_whitespace)?;
+            let rest = rest.trim_start();
+            let (state, cmd) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            if state.starts_with('Z') {
+                return None;
+            }
             Some((pid.parse().ok()?, ppid.parse().ok()?, cmd.trim().to_owned()))
         })
         .collect()
@@ -160,20 +205,73 @@ impl ProcTracker {
         self.root.store(pid.unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// On `procs/stop`: kills the command's processes under the CLI, then lists it as stopped.
-    fn watch_stop(&self, proc: &Arc<crate::procs::Proc>, display: &str, done: CancellationToken) {
+    /// Watches a mirrored command for `procs/stop` (killing matching processes under the CLI) and
+    /// for OS process completion (ending the entry if the CLI drops or delays `toolFinished`).
+    fn watch_proc(&self, proc: &Arc<crate::procs::Proc>, display: &str, done: CancellationToken) {
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
         let (proc, stop, root, command) = (proc.clone(), proc.stop_token(), self.root.clone(), display.to_owned());
         rt.spawn(async move {
-            tokio::select! {
-                () = done.cancelled() => return,
-                () = stop.cancelled() => {}
-            }
             let started = std::time::Instant::now();
+            let mut observed_pids: Vec<u32> = Vec::new();
+            let mut had_root = false;
+            let mut missing_since: Option<std::time::Instant> = None;
             loop {
-                let (root, command) = (root.load(std::sync::atomic::Ordering::SeqCst), command.clone());
+                let delay = if missing_since.is_some() || (observed_pids.is_empty() && started.elapsed() < Duration::from_secs(5)) {
+                    PROC_POLL_FAST
+                } else if !observed_pids.is_empty() {
+                    PROC_POLL_WATCH
+                } else {
+                    PROC_POLL_IDLE
+                };
+                tokio::select! {
+                    () = done.cancelled() => return,
+                    () = stop.cancelled() => break,
+                    () = tokio::time::sleep(delay) => {
+                        let root_pid = root.load(std::sync::atomic::Ordering::SeqCst);
+                        if root_pid <= 1 {
+                            if had_root {
+                                let since = *missing_since.get_or_insert_with(std::time::Instant::now);
+                                if since.elapsed() >= COMPLETE_GRACE {
+                                    proc.end(crate::procs::Status::Exited, None);
+                                    return;
+                                }
+                            }
+                            continue;
+                        }
+                        had_root = true;
+                        let cmd_clone = command.clone();
+                        let (pids, root_up) = tokio::task::spawn_blocking(move || {
+                            (matching_under(root_pid, &cmd_clone), pid_alive(root_pid))
+                        })
+                        .await
+                        .unwrap_or_else(|_| (Vec::new(), true));
+                        if !pids.is_empty() {
+                            if let Some(&first) = pids.first() {
+                                proc.set_pid(first);
+                            }
+                            observed_pids = pids;
+                            missing_since = None;
+                        } else if !observed_pids.is_empty() || !root_up {
+                            let since = *missing_since.get_or_insert_with(std::time::Instant::now);
+                            if since.elapsed() >= COMPLETE_GRACE {
+                                proc.end(crate::procs::Status::Exited, None);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+            let stop_started = std::time::Instant::now();
+            loop {
+                let (root_pid, command, known) =
+                    (root.load(std::sync::atomic::Ordering::SeqCst), command.clone(), observed_pids.clone());
                 let pids = tokio::task::spawn_blocking(move || {
-                    let pids = matching_under(root, &command);
+                    let mut pids = matching_under(root_pid, &command);
+                    for pid in known {
+                        if pid_alive(pid) && !pids.contains(&pid) {
+                            pids.push(pid);
+                        }
+                    }
                     for &pid in &pids {
                         crate::tools::exec::kill_pid_tree(pid);
                     }
@@ -181,7 +279,7 @@ impl ProcTracker {
                 })
                 .await
                 .unwrap_or_default();
-                if !pids.is_empty() || done.is_cancelled() || started.elapsed() > STOP_SEARCH {
+                if !pids.is_empty() || done.is_cancelled() || stop_started.elapsed() > STOP_SEARCH {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -192,9 +290,39 @@ impl ProcTracker {
     }
 
     pub fn observe(&mut self, ev: &Value) {
-        // Also observe subagent-wrapped events so subagent commands appear in Terminals too.
+        self.observe_scoped(None, ev);
+    }
+
+    fn observe_scoped(&mut self, scope: Option<&str>, ev: &Value) {
+        // Also observe subagent-wrapped events so subagent commands appear in Terminals without colliding.
         if ev["type"].as_str() == Some("subagent") {
-            self.observe(&ev["event"]);
+            let sub_scope = ev["taskId"].as_str().filter(|s| !s.is_empty()).or(scope);
+            self.observe_scoped(sub_scope, &ev["event"]);
+            return;
+        }
+        if ev["type"].as_str() == Some("subagentFinished") {
+            let Some(sub_id) = ev["taskId"].as_str().filter(|s| !s.is_empty()) else { return };
+            let (status, code) = match ev["status"].as_str() {
+                Some("completed") => (crate::procs::Status::Exited, Some(0)),
+                Some("cancelled") => (crate::procs::Status::Stopped, None),
+                _ => (crate::procs::Status::Failed, Some(1)),
+            };
+            let keys: Vec<String> = self
+                .active
+                .iter()
+                .filter(|(_, entry)| entry.subagent_id.as_deref() == Some(sub_id))
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in keys {
+                if let Some(entry) = self.active.remove(&k) {
+                    entry.done.cancel();
+                    if entry.proc.stop_requested() {
+                        entry.proc.end(crate::procs::Status::Stopped, None);
+                    } else {
+                        entry.proc.end(status, code);
+                    }
+                }
+            }
             return;
         }
         match ev["type"].as_str() {
@@ -231,38 +359,59 @@ impl ProcTracker {
                 let cwd = input["Cwd"].as_str().or_else(|| input["cwd"].as_str()).filter(|s| !s.is_empty()).unwrap_or(&self.cwd);
                 let proc = crate::procs::start(display, cwd, 0, Some(&self.task_id), CancellationToken::new());
                 let done = CancellationToken::new();
-                self.watch_stop(&proc, display, done.clone());
-                if let Some((old, old_done)) = self.active.insert(call_id.to_owned(), (proc, done)) {
-                    old_done.cancel();
-                    old.end(crate::procs::Status::Stopped, None);
+                self.watch_proc(&proc, display, done.clone());
+                let key = scoped_call_key(scope, call_id);
+                let entry = ActiveProc { proc, done, subagent_id: scope.filter(|s| !s.is_empty()).map(str::to_owned) };
+                if let Some(old) = self.active.insert(key, entry) {
+                    old.done.cancel();
+                    old.proc.end(crate::procs::Status::Stopped, None);
                 }
             }
             Some("toolFinished") => {
                 let Some(call_id) = ev["callId"].as_str() else { return };
-                if let Some((proc, done)) = self.active.remove(call_id) {
-                    done.cancel();
-                    if proc.stop_requested() {
-                        proc.end(crate::procs::Status::Stopped, None);
+                let key = scoped_call_key(scope, call_id);
+                let removed = self.active.remove(&key).or_else(|| scope.and_then(|_| self.active.remove(call_id)));
+                if let Some(entry) = removed {
+                    entry.done.cancel();
+                    if entry.proc.stop_requested() {
+                        entry.proc.end(crate::procs::Status::Stopped, None);
                         return;
                     }
                     if let Some(out) = ev["output"].as_str().filter(|s| !s.is_empty()) {
-                        proc.push(out.as_bytes());
+                        entry.proc.push(out.as_bytes());
                     }
                     let ok = ev["ok"].as_bool().unwrap_or(false);
                     let status = if ok { crate::procs::Status::Exited } else { crate::procs::Status::Failed };
-                    proc.end(status, Some(if ok { 0 } else { 1 }));
+                    entry.proc.end(status, Some(if ok { 0 } else { 1 }));
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Ends any still-open mirrored commands when the CLI run concludes.
+    pub fn finish(&mut self, status: crate::procs::Status) {
+        let code = match status {
+            crate::procs::Status::Exited => Some(0),
+            crate::procs::Status::Failed => Some(1),
+            _ => None,
+        };
+        for (_, entry) in self.active.drain() {
+            entry.done.cancel();
+            if entry.proc.stop_requested() {
+                entry.proc.end(crate::procs::Status::Stopped, None);
+            } else {
+                entry.proc.end(status, code);
+            }
         }
     }
 }
 
 impl Drop for ProcTracker {
     fn drop(&mut self) {
-        for (_, (proc, done)) in self.active.drain() {
-            done.cancel();
-            proc.end(crate::procs::Status::Stopped, None);
+        for (_, entry) in self.active.drain() {
+            entry.done.cancel();
+            entry.proc.end(crate::procs::Status::Stopped, None);
         }
     }
 }
@@ -508,18 +657,24 @@ impl ChangeTracker {
     }
 
     pub fn observe(&mut self, ev: &Value) {
+        self.observe_scoped(None, ev);
+    }
+
+    fn observe_scoped(&mut self, scope: Option<&str>, ev: &Value) {
         if ev["type"].as_str() == Some("subagent") {
-            self.observe(&ev["event"]);
+            let sub_scope = ev["taskId"].as_str().filter(|s| !s.is_empty()).or(scope);
+            self.observe_scoped(sub_scope, &ev["event"]);
             return;
         }
         if ev["type"].as_str() == Some("toolFinished") {
             let Some(call_id) = ev["callId"].as_str() else { return };
+            let key = scoped_call_key(scope, call_id);
             let ok = ev["ok"].as_bool().unwrap_or(false);
-            if let Some((vtool, cmd)) = self.pending_cmds.remove(call_id) {
+            if let Some((vtool, cmd)) = self.pending_cmds.remove(&key).or_else(|| scope.and_then(|_| self.pending_cmds.remove(call_id))) {
                 let out = ev["output"].as_str().unwrap_or_default().lines().next().unwrap_or(if ok { "passed" } else { "failed" });
                 self.validations.push(ValidationRun { tool: vtool, command: cmd, success: ok, summary: clip(out, 200) });
             }
-            let pending = self.pending_edits.remove(call_id);
+            let pending = self.pending_edits.remove(&key).or_else(|| scope.and_then(|_| self.pending_edits.remove(call_id)));
             if ok {
                 let raw_tool = ev["tool"].as_str().unwrap_or_default();
                 let mut paths = pending.map(|(_, ps)| ps).unwrap_or_default();
@@ -546,12 +701,12 @@ impl ChangeTracker {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         if let (Some(call_id), Some(vtool)) = (ev["callId"].as_str(), infer_validation_tool(tool, cmd.as_deref())) {
-            self.pending_cmds.insert(call_id.to_owned(), (vtool.to_owned(), cmd));
+            self.pending_cmds.insert(scoped_call_key(scope, call_id), (vtool.to_owned(), cmd));
         }
         let paths = self.write_paths_for(raw_tool, input);
         if !paths.is_empty() {
             if let Some(call_id) = ev["callId"].as_str() {
-                self.pending_edits.insert(call_id.to_owned(), (raw_tool.to_owned(), paths));
+                self.pending_edits.insert(scoped_call_key(scope, call_id), (raw_tool.to_owned(), paths));
             } else {
                 for p in paths {
                     self.touched.insert(p);
@@ -1324,6 +1479,10 @@ impl SubagentTracker {
 /// Per-CLI event mapper plugged into `run_streaming_cli`.
 pub trait StreamingCliDriver: Send {
     fn feed(&mut self, event: &Value) -> Vec<Value>;
+    /// Closes any still-open tools or subagents when the CLI stream ends without explicit completion events.
+    fn close_open(&mut self, _status: &str) -> Vec<Value> {
+        Vec::new()
+    }
     fn finish(self) -> DriverOutcome;
 }
 
@@ -1433,6 +1592,7 @@ pub async fn run_streaming_cli<D: StreamingCliDriver>(
     }
 
     let status = child.wait().await.ok();
+    proc_tracker.set_root(None);
     if let Some(task) = stdin_task {
         match task.await {
             Ok(Ok(())) => {}
@@ -1447,6 +1607,20 @@ pub async fn run_streaming_cli<D: StreamingCliDriver>(
         }
     }
     let stderr_text = stderr_task.await.unwrap_or_default();
+    let close_status = if cancelled {
+        "cancelled"
+    } else if status.is_some_and(|s| !s.success()) {
+        "failed"
+    } else {
+        "completed"
+    };
+    if let Some(drv) = driver.as_mut() {
+        for ev in drv.close_open(close_status) {
+            proc_tracker.observe(&ev);
+            change_tracker.observe(&ev);
+            (host.emit)(&spec.task_id, ev);
+        }
+    }
     let mut outcome = driver.take().ok_or("missing CLI driver")?.finish();
     // Grok exits 1 after a finished turn for leftover background work or a later turn. Keep the answer.
     let wait_warning =
@@ -1466,6 +1640,11 @@ pub async fn run_streaming_cli<D: StreamingCliDriver>(
     } else {
         "completed"
     };
+    proc_tracker.finish(match status_name {
+        "completed" => crate::procs::Status::Exited,
+        "cancelled" => crate::procs::Status::Stopped,
+        _ => crate::procs::Status::Failed,
+    });
     snap(&root, &spec.task_id, format!("End: {status_name}"), &host).await;
 
     let error = (status_name == "failed").then(|| {
@@ -1528,21 +1707,78 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(!matching_under(cli.id(), &marker).is_empty(), "the command is found under the CLI");
         t.observe(&json!({ "type": "toolStarted", "callId": "c1", "tool": "Bash", "input": { "command": marker } }));
-        let id = t.active["c1"].0.info().id;
+        let id = t.active["c1"].proc.info().id;
         assert!(crate::procs::stop(&id).unwrap());
         for _ in 0..40 {
-            if t.active["c1"].0.info().status == crate::procs::Status::Stopped {
+            if t.active["c1"].proc.info().status == crate::procs::Status::Stopped {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        assert_eq!(t.active["c1"].0.info().status, crate::procs::Status::Stopped);
+        assert_eq!(t.active["c1"].proc.info().status, crate::procs::Status::Stopped);
         assert!(matching_under(cli.id(), &marker).is_empty(), "the command was killed");
         // The CLI's own report of the failed call keeps the stopped status.
         t.observe(&json!({ "type": "toolFinished", "callId": "c1", "ok": false }));
         assert_eq!(crate::procs::output(&id).unwrap()["proc"]["status"], "stopped");
         let _ = cli.kill();
         let _ = cli.wait();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn detects_completed_mirrored_command_when_tool_finished_is_missed() {
+        let marker = format!("sleep 1.{}", 100 + (std::process::id() % 800));
+        // The CLI stays alive after the child command exits, simulating a missed `toolFinished`.
+        let mut cli =
+            std::process::Command::new("sh").args(["-c", &format!("sh -c '{marker}; true'; exec sleep 30")]).spawn().unwrap();
+        let mut t = ProcTracker::new("t-auto-done", Path::new("."));
+        t.set_root(Some(cli.id()));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!matching_under(cli.id(), &marker).is_empty(), "the child command should be visible under the CLI");
+        t.observe(&json!({ "type": "toolStarted", "callId": "c-miss", "tool": "Bash", "input": { "command": marker } }));
+        let proc = t.active["c-miss"].proc.clone();
+        for _ in 0..80 {
+            if proc.info().status != crate::procs::Status::Running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(proc.info().status, crate::procs::Status::Exited, "completed command must not stay running");
+        assert!(proc.info().pid > 1, "discovered OS pid should be recorded");
+        let _ = cli.kill();
+        let _ = cli.wait();
+    }
+
+    #[test]
+    fn subagent_procs_are_scoped_and_closed_on_subagent_finished() {
+        let mut t = ProcTracker::new("t-multi-sub", Path::new("."));
+        t.observe(&json!({
+            "type": "subagent",
+            "taskId": "sub-a",
+            "event": { "type": "toolStarted", "callId": "c1", "tool": "run_command", "input": { "command": "echo a" } }
+        }));
+        t.observe(&json!({
+            "type": "subagent",
+            "taskId": "sub-b",
+            "event": { "type": "toolStarted", "callId": "c1", "tool": "run_command", "input": { "command": "echo b" } }
+        }));
+        let proc_a = t.active["sub-a:c1"].proc.clone();
+        let proc_b = t.active["sub-b:c1"].proc.clone();
+        assert_eq!(proc_a.info().status, crate::procs::Status::Running);
+        assert_eq!(proc_b.info().status, crate::procs::Status::Running);
+
+        // Finishing sub-a's c1 must not disturb sub-b's c1.
+        t.observe(&json!({
+            "type": "subagent",
+            "taskId": "sub-a",
+            "event": { "type": "toolFinished", "callId": "c1", "tool": "run_command", "ok": true, "output": "a" }
+        }));
+        assert_eq!(proc_a.info().status, crate::procs::Status::Exited);
+        assert_eq!(proc_b.info().status, crate::procs::Status::Running);
+
+        // subagentFinished closes any still-running command of sub-b even if toolFinished never arrived.
+        t.observe(&json!({ "type": "subagentFinished", "taskId": "sub-b", "status": "completed" }));
+        assert_eq!(proc_b.info().status, crate::procs::Status::Exited);
     }
 
     #[test]

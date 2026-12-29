@@ -28,6 +28,12 @@
   };
 
   // A successful edit tool shows as its edit card, not as a row (a failed edit still shows as a row).
+  const toolStateLabel = (tool, plain, st) => {
+    if (EDIT_TOOLS.has(tool)) return { run: 'Editing', fail: 'Edit failed' }[st] || plain;
+    if (tool === 'remember') return { run: 'Saving note', fail: 'Note failed' }[st] || plain;
+    if (tool === 'todo_write' || tool === 'TodoWrite') return { run: 'Updating todos', fail: 'Todo update failed' }[st] || plain;
+    return plain;
+  };
   const EDIT_TOOLS = new Set(['replace_text', 'replace_all', 'insert_at_line', 'delete_range', 'apply_patch', 'create_file', 'rename_file', 'delete_file', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
   let replaying = false; // true while the saved history is drawn: no enter animations
   const enter = (e, cls = 'enter') => { if (!replaying) e.classList.add(cls); return e; };
@@ -1824,7 +1830,7 @@
         const tool = full.replace(/^mcp__task-x__/, '');
         const plain = TOOL_LABELS[tool] || tool.replace(/^mcp__([^_]+)__/, '$1: ');
         if (tool === 'browser') row.classList.add('browser');
-        const label = (owner ? owner + ' › ' : '') + (EDIT_TOOLS.has(tool) ? { run: 'Editing', fail: 'Edit failed' }[st] || plain : plain);
+        const label = (owner ? owner + ' › ' : '') + toolStateLabel(tool, plain, st);
         // A running or failed edit shows as a row; once it succeeds, its edit card replaces the row.
         if (EDIT_TOOLS.has(tool)) { row.dataset.edit = '1'; if (it.ok === true) row.classList.add('quiet'); }
         const lab = el('span', 'label', label);
@@ -3778,7 +3784,14 @@
           row.dataset.state = m.ok ? 'ok' : 'fail';
           row.querySelector('.tool-stop')?.remove();
           row.classList.toggle('quiet', Boolean(row.dataset.edit) && m.ok);
-          if (row.dataset.edit && !m.ok) row.querySelector('.label').textContent = 'Edit failed';
+          const labEl = row.querySelector('.label');
+          if (labEl) {
+            const rawTool = labEl.dataset.tool || '';
+            const [owner, full] = rawTool.includes(' › ') ? rawTool.split(' › ') : [null, rawTool];
+            const cleanTool = full.replace(/^mcp__task-x__/, '');
+            const plain = TOOL_LABELS[cleanTool] || cleanTool.replace(/^mcp__([^_]+)__/, '$1: ');
+            labEl.textContent = (owner ? owner + ' › ' : '') + toolStateLabel(cleanTool, plain, m.ok ? 'ok' : 'fail');
+          }
           if (m.browser && !row.querySelector('.browser-where')) row.querySelector('.label')?.after(browserChip(m.browser));
           attachOutput(row, m.id, row.querySelector('.label')?.dataset.tool || '', m.ok, m.output, m.outputCut);
           tokenChip(row, m.tokens);

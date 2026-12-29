@@ -488,6 +488,15 @@ fn spawn_and_wait(
     // `procs/stop` ends this command only; cancelling the call ends it too.
     let stop = cancel.child_token();
     let proc = track.map(|t| crate::procs::start(&t.command, cwd_label, child.id(), t.task_id, stop.clone()));
+    struct ProcGuard(Option<Arc<crate::procs::Proc>>);
+    impl Drop for ProcGuard {
+        fn drop(&mut self) {
+            if let Some(p) = &self.0 {
+                p.end(crate::procs::Status::Failed, None);
+            }
+        }
+    }
+    let _proc_guard = ProcGuard(proc.clone());
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
         let text = text.to_owned();
         std::thread::spawn(move || {

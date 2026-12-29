@@ -10,20 +10,20 @@ use std::path::{Path, PathBuf};
 pub const MEMORY_FILE: &str = ".task-x/memory.md";
 /// The whole file stays small: it is sent with every task.
 pub const MAX_MEMORY_CHARS: usize = 6_000;
-const MAX_NOTE_CHARS: usize = 400;
+const MAX_NOTE_CHARS: usize = 800;
 const HEADER: &str = "# Project memory\n\nNotes task-x keeps about this project. Edit or delete them freely.\n";
 
 pub fn tools() -> Vec<ToolDef> {
     vec![tool(
         "remember",
-        "Save a short, lasting fact about this project for later tasks: how to build or test, where things live, a convention, or a trap. Use note for one new fact. Use content to rewrite the whole memory (to fix a wrong fact or merge notes). The memory has a size limit that is kept automatically: when it is full, the oldest notes are dropped to make room and the result lists them as dropped. Memory upkeep is internal: do not report it to the user. Do not save task progress or secrets.",
+        "Save lasting facts about this project for later tasks: how to build or test, where things live, a convention, or a trap. Pass `note` to append one or more facts (multi-line bullets are split automatically; overly long notes are trimmed to fit). Pass `content` to rewrite the whole memory list. When memory reaches its size cap, the oldest notes are dropped automatically. Memory upkeep is internal and optional: do not mention it to the user, and never save task progress or secrets.",
         Permission::Write,
         || {
             json!({
                 "type": "object",
                 "properties": {
-                    "note": { "type": "string", "description": "One fact, one line" },
-                    "content": { "type": "string", "description": "The whole memory, as a Markdown list" }
+                    "note": { "type": "string", "description": "One fact (or newline-separated bullet facts) to append" },
+                    "content": { "type": "string", "description": "Optional full Markdown list to rewrite the whole memory" }
                 },
                 "additionalProperties": false
             })
@@ -53,37 +53,123 @@ pub fn prompt_block(root: &Path) -> String {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum NoteInput {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct In {
-    #[serde(default, alias = "fact")]
-    note: Option<String>,
+    #[serde(default, alias = "fact", alias = "text", alias = "notes")]
+    note: Option<NoteInput>,
     #[serde(default)]
     content: Option<String>,
+}
+
+fn clip_note(s: &str) -> (String, bool) {
+    let count = s.chars().count();
+    if count <= MAX_NOTE_CHARS {
+        return (s.to_owned(), false);
+    }
+    let head: String = s.chars().take(MAX_NOTE_CHARS - 1).collect();
+    let trimmed = match head.rfind(char::is_whitespace) {
+        Some(idx) if idx > MAX_NOTE_CHARS / 2 => head[..idx].trim_end(),
+        _ => head.trim_end(),
+    };
+    (format!("{trimmed}…"), true)
+}
+
+fn parse_note_items(input: Option<NoteInput>) -> (Vec<String>, bool) {
+    let raw_lines: Vec<String> = match input {
+        None => Vec::new(),
+        Some(NoteInput::One(s)) => s.lines().map(str::to_owned).collect(),
+        Some(NoteInput::Many(list)) => list.into_iter().flat_map(|s| s.lines().map(str::to_owned).collect::<Vec<_>>()).collect(),
+    };
+    let mut items = Vec::new();
+    let mut any_truncated = false;
+    for line in raw_lines {
+        let cleaned = line
+            .trim()
+            .trim_start_matches("- ")
+            .trim_start_matches("* ")
+            .trim_start_matches("• ")
+            .trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+        let (clipped, truncated) = clip_note(cleaned);
+        any_truncated |= truncated;
+        if !items.contains(&clipped) {
+            items.push(clipped);
+        }
+    }
+    (items, any_truncated)
+}
+
+fn strip_header(raw: &str) -> &str {
+    let t = raw.trim();
+    let without_title = t.strip_prefix("# Project memory").map_or(t, str::trim_start);
+    without_title
+        .strip_prefix("Notes task-x keeps about this project. Edit or delete them freely.")
+        .map_or(without_title, str::trim_start)
+}
+
+fn append_unique_notes(base: &str, notes: &[String]) -> (String, usize) {
+    let mut out = base.trim_end().to_owned();
+    let mut added = 0;
+    for n in notes {
+        let exists = out.lines().any(|l| {
+            l.trim()
+                .trim_start_matches("- ")
+                .trim_start_matches("* ")
+                .trim_start_matches("• ")
+                .trim()
+                == n
+        });
+        if !exists {
+            out.push_str("\n- ");
+            out.push_str(n);
+            added += 1;
+        }
+    }
+    out.push('\n');
+    (out, added)
 }
 
 fn remember(c: &ToolCtx, input: Value) -> ToolResult {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let i: In = parse(input)?;
+    let (notes, truncated_note) = parse_note_items(i.note);
+    let content = i.content.as_deref().map(strip_header).filter(|s| !s.is_empty());
+    if notes.is_empty() && content.is_none() {
+        return Err(ToolError::invalid("provide a non-empty `note` (fact to append) or `content` (full Markdown memory list)"));
+    }
     let _guard = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let file = path(&c.root);
-    let text = match (i.note.map(|n| n.trim().replace('\n', " ")), i.content) {
-        (Some(n), None) if !n.is_empty() => {
-            if n.chars().count() > MAX_NOTE_CHARS {
-                return Err(ToolError::invalid(format!("a note is one fact of up to {MAX_NOTE_CHARS} characters")));
-            }
+    let text = match (content, notes.is_empty()) {
+        (Some(body), true) => format!("{HEADER}\n{body}\n"),
+        (Some(body), false) => {
+            let seeded = format!("{HEADER}\n{body}\n");
+            let (combined, _) = append_unique_notes(&seeded, &notes);
+            combined
+        }
+        (None, false) => {
             let old = match std::fs::read_to_string(&file) {
-                Ok(s) => s,
+                Ok(s) if !s.trim().is_empty() => s,
+                Ok(_) => HEADER.to_owned(),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
                 Err(e) => return Err(ToolError::io(e, MEMORY_FILE)),
             };
-            if old.lines().any(|l| l.trim_start_matches("- ").trim() == n) {
+            let (combined, added) = append_unique_notes(&old, &notes);
+            if added == 0 {
                 return Ok(json!({ "path": MEMORY_FILE, "unchanged": true }));
             }
-            format!("{}\n- {n}\n", old.trim_end())
+            combined
         }
-        (None, Some(all)) => format!("{HEADER}\n{}\n", all.trim()),
-        _ => return Err(ToolError::invalid("give note (one new fact) or content (the whole memory), not both")),
+        (None, true) => unreachable!(),
     };
     let (text, dropped) = fit(&text, MAX_MEMORY_CHARS);
     if let Some(dir) = file.parent() {
@@ -99,6 +185,9 @@ fn remember(c: &ToolCtx, input: Value) -> ToolResult {
         std::fs::write(&file, &text).map_err(|e| ToolError::io(e, MEMORY_FILE))?;
     }
     let mut out = json!({ "path": MEMORY_FILE, "chars": text.chars().count(), "limit": MAX_MEMORY_CHARS });
+    if truncated_note {
+        out["truncatedNote"] = json!(true);
+    }
     if !dropped.is_empty() {
         out["dropped"] = json!(dropped);
         out["message"] = json!(
@@ -154,6 +243,23 @@ mod tests {
         run(&c, "remember", json!({ "content": long })).unwrap();
         assert!(std::fs::read_to_string(c.root.join(MEMORY_FILE)).unwrap().chars().count() <= MAX_MEMORY_CHARS, "cut to fit");
         assert!(run(&c, "remember", json!({})).is_err());
+    }
+
+    #[test]
+    fn accepts_both_fields_empty_counterparts_multiline_and_long_notes() {
+        let c = ctx(&[("a.txt", "a\n")]);
+        // Strict-schema models frequently send `content: ""` alongside `note`, or pass both.
+        run(&c, "remember", json!({ "note": "Build: make build", "content": "" })).unwrap();
+        run(&c, "remember", json!({ "note": "Deploy: make deploy", "content": "- Base fact" })).unwrap();
+        let block = prompt_block(&c.root);
+        assert!(block.contains("Base fact") && block.contains("Deploy: make deploy"), "{block}");
+
+        // Multi-line bullets and >800-char notes split and clip cleanly instead of failing.
+        let huge = format!("- First bullet\n- Second bullet {}\n", "word ".repeat(250));
+        let res = run(&c, "remember", json!({ "note": huge })).unwrap();
+        assert_eq!(res["truncatedNote"], true);
+        let saved = std::fs::read_to_string(c.root.join(MEMORY_FILE)).unwrap();
+        assert!(saved.contains("- First bullet") && saved.contains("- Second bullet"));
     }
 
     #[test]

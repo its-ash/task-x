@@ -104,7 +104,9 @@ impl Error {
         let tool = tool.into();
         let hint = match tool.as_str() {
             "read_file" | "read_range" => "check the requested lines against the file's total (read the whole file, or run get_file_metadata for its line count), then retry with a valid range".to_owned(),
-            t => format!("fix the arguments for {t}, or read the file again, then retry"),
+            "replace_text" | "replace_all" | "insert_at_line" | "delete_range" | "apply_patch" => format!("read the target lines of the file again so the edit matches exact current text, then retry {tool}"),
+            "remember" | "todo_write" => format!("{tool} is optional internal upkeep; pass valid non-empty arguments or skip it and finish the task"),
+            t => format!("fix the arguments for {t} to match its schema, or change approach without repeating the same invalid call"),
         };
         Self::new(ErrorKind::ValidationError(detail.clone()), Severity::Permanent, detail, Some(&hint), Some(tool))
     }
