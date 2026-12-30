@@ -4586,11 +4586,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 <nav id="views" class="views" aria-label="Chats">
   <span id="folderChip" class="folder-chip" hidden></span>
   <div id="tabStrip" class="tab-strip" role="tablist" aria-label="Open chats"></div>
-  <button type="button" id="newChat" class="action new-tab" title="New chat in a new tab" aria-label="New chat"><span class="codicon codicon-add" aria-hidden="true"></span></button>
+  <button type="button" id="newChat" class="action new-tab" title="New Chat" aria-label="New chat"><span class="codicon codicon-add" aria-hidden="true"></span></button>
   <span class="spacer"></span>
-  <button type="button" id="activityBtn" class="view-tab activity-btn" title="Open Agents & Terminals panel"><span class="codicon codicon-terminal" aria-hidden="true"></span><span class="view-label">Activity</span><span id="activityBadge" class="activity-badge" hidden>0</span></button>
-  <button type="button" id="indexBtn" class="pick index" hidden></button>
-  <button type="button" role="tab" id="tabHistory" class="view-tab" aria-controls="history" title="History"><span class="codicon codicon-history" aria-hidden="true"></span><span class="view-label">History</span></button>
+  <div class="views-actions" role="group" aria-label="View actions">
+    <button type="button" id="indexBtn" class="pick index" hidden></button>
+    <button type="button" id="activityBtn" class="view-tab activity-btn" title="Open Agents &amp; Terminals panel"><span class="codicon codicon-terminal" aria-hidden="true"></span><span class="view-label">Activity</span><span id="activityBadge" class="activity-badge" hidden>0</span></button>
+    <button type="button" role="tab" id="tabHistory" class="view-tab" aria-controls="history" title="History"><span class="codicon codicon-history" aria-hidden="true"></span><span class="view-label">History</span></button>
+  </div>
 </nav>
 <div id="progress" role="progressbar" aria-label="Working" aria-hidden="true"></div>
 <main id="log" role="log" aria-live="polite" aria-label="Chat"></main>
@@ -4619,12 +4621,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   </div>
   <div class="toolbar" role="toolbar" aria-label="Chat options">
     <div class="toolbar-picks">
+      <button type="button" id="settingsBtn" class="pick settings-pick"></button>
       <button type="button" id="modelBtn" class="pick model-pick"></button>
-      <button type="button" id="agentBtn" class="pick agent-pick"></button>
+      <button type="button" id="effortBtn" class="pick effort-pick"></button>
       <button type="button" id="nightPlanBtn" class="pick" hidden></button>
       <button type="button" id="nightLoopBtn" class="pick" hidden></button>
-      <button type="button" id="settingsBtn" class="pick settings-pick"></button>
-      <button type="button" id="effortBtn" class="pick effort-pick"></button>
+      <span class="toolbar-sep" aria-hidden="true"></span>
+      <button type="button" id="agentBtn" class="pick agent-pick"></button>
       <button type="button" id="mcpBtn" class="pick mcp-pick"></button>
       <button type="button" id="chromeBtn" class="pick chrome-pick" aria-pressed="true" hidden></button>
     </div>

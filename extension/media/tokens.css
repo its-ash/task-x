@@ -1,10 +1,8 @@
 /*
- * task-x design tokens: color roles and motion.
+ * task-x design tokens: native VS Code design system roles, geometry, and motion.
  *
- * Every color comes from the active VS Code theme (--vscode-*), so views follow light, dark, and
- * high-contrast themes without a second palette. Material-style role names are kept as aliases so
- * components read one vocabulary. Containers are tints of the editor background; "on-X" roles are
- * the text color for an X fill. Components use only the semantic tokens in the second block.
+ * Every color resolves from the active VS Code theme (--vscode-*), so all views adapt
+ * natively to Dark+, Light+, High Contrast Dark, and High Contrast Light themes.
  */
 @font-face { font-family: "Fira Code"; src: url("fonts/FiraCode.woff2") format("woff2"); font-weight: 300 700; font-style: normal; font-display: swap; }
 
@@ -12,88 +10,118 @@ body {
   --bg: var(--vscode-editor-background);
   --fg-theme: var(--vscode-foreground);
 
-  --md-sys-color-primary: #9fcaff;
-  --md-sys-color-on-primary: #003258;
-  --md-sys-color-primary-container: #00497d;
-  --md-sys-color-on-primary-container: #d1e4ff;
+  /* Native VS Code 1.151+ geometry scale (live --vscode-cornerRadius-* tokens) */
+  --radius-xs: var(--vscode-cornerRadius-xSmall, 2px);
+  --radius-sm: var(--vscode-cornerRadius-small, 4px);
+  --radius-md: var(--vscode-cornerRadius-medium, 6px);
+  --radius-lg: var(--vscode-cornerRadius-large, 8px);
+  --radius-xl: var(--vscode-cornerRadius-xLarge, 12px);
+  --radius-pill: var(--vscode-cornerRadius-circle, 9999px);
+  --stroke: var(--vscode-strokeThickness, 1px);
+
+  /* Native VS Code 2026 borderless filled-card tonal surfaces, elevation & focus */
+  --focus: var(--vscode-focusBorder);
+  --surface-card: var(--vscode-chat-requestBubbleBackground, color-mix(in srgb, var(--fg-theme) 6%, var(--vscode-sideBar-background, var(--bg))));
+  --surface-card-hover: var(--vscode-chat-requestBubbleHoverBackground, color-mix(in srgb, var(--fg-theme) 10%, var(--vscode-sideBar-background, var(--bg))));
+  --surface-card-head: color-mix(in srgb, var(--fg-theme) 4%, var(--surface-card));
+  --border-subtle: var(--vscode-surface-border, var(--vscode-panel-border, color-mix(in srgb, var(--fg-theme) 10%, transparent)));
+  --border-strong: var(--vscode-input-border, var(--vscode-widget-border, transparent));
+  --widget-bg: var(--vscode-editorWidget-background, var(--vscode-sideBar-background, var(--bg)));
+  --menu-bg: var(--vscode-menu-background, var(--widget-bg));
+  --menu-fg: var(--vscode-menu-foreground, var(--fg-theme));
+  --menu-border: var(--vscode-editorHoverWidget-border, var(--vscode-menu-border, transparent));
+  --menu-sel-bg: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+  --menu-sel-fg: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground, var(--fg-theme)));
+  --hover-bg: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground, color-mix(in srgb, var(--fg-theme) 8%, transparent)));
+  --active-bg: var(--vscode-toolbar-activeBackground, color-mix(in srgb, var(--fg-theme) 14%, transparent));
+  --list-hover: var(--vscode-list-hoverBackground, var(--hover-bg));
+  --shadow-sm: var(--vscode-shadow-sm, 0 0 4px rgba(0, 0, 0, 0.08));
+  --shadow-md: var(--vscode-shadow-md, 0 0 6px rgba(0, 0, 0, 0.08));
+  --shadow-lg: var(--vscode-shadow-lg, 0 0 12px rgba(0, 0, 0, 0.14));
+
+  /* Semantic roles mapped to VS Code tokens (preserving token vocabulary across views) */
+  --md-sys-color-primary: var(--vscode-textLink-foreground, var(--vscode-focusBorder, #3794ff));
+  --md-sys-color-on-primary: var(--vscode-button-foreground, #ffffff);
+  --md-sys-color-primary-container: color-mix(in srgb, var(--md-sys-color-primary) 16%, var(--bg));
+  --md-sys-color-on-primary-container: var(--fg-theme);
+
   --md-sys-color-secondary: var(--vscode-descriptionForeground);
   --md-sys-color-on-secondary: var(--bg);
-  --md-sys-color-secondary-container: color-mix(in srgb, var(--md-sys-color-secondary) 22%, var(--bg));
-  --md-sys-color-on-secondary-container: var(--fg-theme);
-  --md-sys-color-tertiary: var(--vscode-charts-purple, var(--vscode-terminal-ansiMagenta));
+  --md-sys-color-secondary-container: var(--vscode-button-secondaryBackground, color-mix(in srgb, var(--fg-theme) 10%, var(--bg)));
+  --md-sys-color-on-secondary-container: var(--vscode-button-secondaryForeground, var(--fg-theme));
+
+  --md-sys-color-tertiary: var(--vscode-charts-purple, var(--vscode-terminal-ansiMagenta, #b180d7));
   --md-sys-color-on-tertiary: var(--bg);
-  --md-sys-color-tertiary-container: color-mix(in srgb, var(--md-sys-color-tertiary) 22%, var(--bg));
+  --md-sys-color-tertiary-container: color-mix(in srgb, var(--md-sys-color-tertiary) 16%, var(--bg));
   --md-sys-color-on-tertiary-container: var(--fg-theme);
-  --md-sys-color-error: var(--vscode-errorForeground);
-  --md-sys-color-on-error: var(--bg);
-  --md-sys-color-error-container: var(--vscode-inputValidation-errorBackground, color-mix(in srgb, var(--md-sys-color-error) 22%, var(--bg)));
+
+  --md-sys-color-error: var(--vscode-errorForeground, var(--vscode-testing-iconFailed, #f14c4c));
+  --md-sys-color-on-error: #ffffff;
+  --md-sys-color-error-container: var(--vscode-inputValidation-errorBackground, color-mix(in srgb, var(--md-sys-color-error) 14%, var(--bg)));
   --md-sys-color-on-error-container: var(--fg-theme);
+
   --md-sys-color-on-surface: var(--fg-theme);
   --md-sys-color-on-surface-variant: var(--vscode-descriptionForeground);
-  --md-sys-color-outline: var(--vscode-editorWidget-border, var(--vscode-panel-border, var(--vscode-descriptionForeground)));
-  --md-sys-color-outline-variant: var(--vscode-panel-border, var(--vscode-editorWidget-border, var(--vscode-descriptionForeground)));
+  --md-sys-color-outline: var(--vscode-widget-border, var(--vscode-panel-border, var(--vscode-descriptionForeground)));
+  --md-sys-color-outline-variant: var(--border-subtle);
   --md-sys-color-inverse-surface: var(--fg-theme);
   --md-sys-color-inverse-on-surface: var(--bg);
   --md-sys-color-inverse-primary: var(--vscode-textLink-activeForeground, var(--md-sys-color-primary));
-  --md-sys-color-surface-container-lowest: var(--bg);
-  --md-sys-color-surface-container-low: color-mix(in srgb, var(--fg-theme) 4%, var(--bg));
-  --md-sys-color-surface-container: color-mix(in srgb, var(--fg-theme) 6%, var(--bg));
-  --md-sys-color-surface-container-high: color-mix(in srgb, var(--fg-theme) 9%, var(--bg));
-  --md-sys-color-surface-container-highest: color-mix(in srgb, var(--fg-theme) 12%, var(--bg));
 
-  --md-ext-amber: #edc21f;
-  --md-ext-on-amber: #3c2f00;
-  --md-ext-amber-container: color-mix(in srgb, var(--md-ext-amber) 22%, var(--bg));
+  --md-sys-color-surface-container-lowest: var(--bg);
+  --md-sys-color-surface-container-low: var(--vscode-sideBar-background, var(--bg));
+  --md-sys-color-surface-container: var(--vscode-editorWidget-background, color-mix(in srgb, var(--fg-theme) 4%, var(--bg)));
+  --md-sys-color-surface-container-high: color-mix(in srgb, var(--fg-theme) 6%, var(--bg));
+  --md-sys-color-surface-container-highest: color-mix(in srgb, var(--fg-theme) 10%, var(--bg));
+
+  --md-ext-amber: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow, #cca700));
+  --md-ext-on-amber: #1e1e1e;
+  --md-ext-amber-container: var(--vscode-inputValidation-warningBackground, color-mix(in srgb, var(--md-ext-amber) 16%, var(--bg)));
   --md-ext-on-amber-container: var(--fg-theme);
-  --md-ext-green: #76daa1;
-  --md-ext-on-green: #003920;
-  --md-ext-green-container: color-mix(in srgb, var(--md-ext-green) 22%, var(--bg));
+
+  --md-ext-green: var(--vscode-testing-iconPassed, var(--vscode-charts-green, #73c991));
+  --md-ext-on-green: #ffffff;
+  --md-ext-green-container: color-mix(in srgb, var(--md-ext-green) 16%, var(--bg));
   --md-ext-on-green-container: var(--fg-theme);
-  --md-ext-rose: var(--vscode-terminal-ansiMagenta, var(--vscode-charts-purple));
+
+  --md-ext-rose: var(--vscode-terminal-ansiMagenta, var(--vscode-charts-purple, #c586c0));
   --md-ext-on-rose: var(--bg);
-  --md-ext-rose-container: color-mix(in srgb, var(--md-ext-rose) 22%, var(--bg));
+  --md-ext-rose-container: color-mix(in srgb, var(--md-ext-rose) 16%, var(--bg));
   --md-ext-on-rose-container: var(--fg-theme);
-  --md-ext-teal: var(--vscode-terminal-ansiCyan, var(--vscode-charts-blue));
+
+  --md-ext-teal: var(--vscode-terminal-ansiCyan, var(--vscode-charts-blue, #4ec9b0));
   --md-ext-on-teal: var(--bg);
-  --md-ext-teal-container: color-mix(in srgb, var(--md-ext-teal) 22%, var(--bg));
+  --md-ext-teal-container: color-mix(in srgb, var(--md-ext-teal) 16%, var(--bg));
   --md-ext-on-teal-container: var(--fg-theme);
-  --md-ext-orange: #ffb77b;
-  --md-ext-on-orange: #4c2700;
-  --md-ext-orange-container: color-mix(in srgb, var(--md-ext-orange) 22%, var(--bg));
+
+  --md-ext-orange: var(--vscode-charts-orange, var(--vscode-editorWarning-foreground, #d18616));
+  --md-ext-on-orange: #ffffff;
+  --md-ext-orange-container: color-mix(in srgb, var(--md-ext-orange) 16%, var(--bg));
   --md-ext-on-orange-container: var(--fg-theme);
-  --md-shadow: var(--vscode-widget-shadow, rgb(0 0 0 / 0.36));
+
+  --md-shadow: var(--vscode-widget-shadow, rgb(0 0 0 / 0.28));
 }
-/* Light themes: filled roles use dark-on-light Material tones so the label text stays readable. */
+
 body.vscode-light,
 body.vscode-high-contrast-light {
-  --md-sys-color-primary: #0061a4;
-  --md-sys-color-on-primary: #ffffff;
-  --md-sys-color-primary-container: #d1e4ff;
-  --md-sys-color-on-primary-container: #001d36;
-  --md-ext-amber: #725c00;
   --md-ext-on-amber: #ffffff;
-  --md-ext-green: #006d43;
-  --md-ext-on-green: #ffffff;
-  --md-ext-orange: #8f4e00;
-  --md-ext-on-orange: #ffffff;
+  --md-shadow: var(--vscode-widget-shadow, rgb(0 0 0 / 0.14));
 }
 
 body {
-  /* Material 3 motion. */
+  /* Native crisp motion timings */
   --md-motion-emphasized: cubic-bezier(0.2, 0, 0, 1);
-  --md-motion-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --md-motion-emphasized-decelerate: cubic-bezier(0.1, 0.9, 0.2, 1);
   --md-motion-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
   --md-motion-standard: cubic-bezier(0.2, 0, 0, 1);
-  --md-duration-short2: 100ms;
-  --md-duration-short4: 200ms;
-  --md-duration-medium2: 300ms;
-  --md-duration-medium4: 400ms;
-  /* Material 3 state layers: the content color over the container, at these opacities. */
+  --md-duration-short2: 80ms;
+  --md-duration-short4: 140ms;
+  --md-duration-medium2: 200ms;
+  --md-duration-medium4: 260ms;
   --md-state-hover: 8%;
-  --md-state-press: 10%;
+  --md-state-press: 12%;
 
-
-  /* Semantic: subagent roles. */
+  /* Semantic: subagent roles */
   --role-research: var(--md-sys-color-primary);
   --role-research-container: var(--md-sys-color-primary-container);
   --on-role-research-container: var(--md-sys-color-on-primary-container);
@@ -110,69 +138,79 @@ body {
   --role-documentation-container: var(--md-ext-rose-container);
   --on-role-documentation-container: var(--md-ext-on-rose-container);
 
-  /* Semantic: status and log levels. */
+  /* Semantic: status and log levels */
   --ok: var(--md-ext-green);
   --warn: var(--md-ext-amber);
   --bad: var(--md-sys-color-error);
   --info: var(--md-sys-color-primary);
   --debug: var(--md-ext-teal);
-  /* Stop buttons (agent, subagent, command): tomato red. */
-  --stop: #ff6347;
-  --on-stop: #fff;
+  --stop: var(--vscode-testing-iconFailed, var(--vscode-errorForeground, #f14c4c));
+  --on-stop: #ffffff;
 
-  /* Semantic: surfaces and text. */
+  /* Semantic: surfaces and text */
   --fg: var(--vscode-foreground);
   --muted: var(--vscode-descriptionForeground);
-  --surface: var(--md-sys-color-surface-container-low);
+  --surface: var(--md-sys-color-surface-container);
   --surface-high: var(--md-sys-color-surface-container-high);
   --surface-highest: var(--md-sys-color-surface-container-highest);
   --on-surface: var(--md-sys-color-on-surface);
   --on-surface-variant: var(--md-sys-color-on-surface-variant);
-  --border: var(--md-sys-color-outline-variant);
+  --border: var(--border-subtle);
   --outline: var(--md-sys-color-outline);
-  --chip: var(--md-sys-color-secondary-container);
-  --on-chip: var(--md-sys-color-on-secondary-container);
-  --raise: color-mix(in srgb, var(--on-surface) 6%, transparent);
+  --chip: var(--vscode-badge-background, var(--md-sys-color-secondary-container));
+  --on-chip: var(--vscode-badge-foreground, var(--md-sys-color-on-secondary-container));
+  --raise: color-mix(in srgb, var(--on-surface) 5%, transparent);
   --shadow: var(--md-shadow);
-  --mono: "Fira Code", var(--vscode-editor-font-family), ui-monospace, monospace;
+  --mono: var(--vscode-editor-font-family), "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --ease: var(--md-motion-emphasized);
   --soft-mix: 12%;
   --line-mix: 40%;
 
-  /* Accent from the VS Code theme: primary button color, and the selected-list color for containers. */
+  /* Primary accent from VS Code theme */
   --accent: var(--vscode-button-background, var(--vscode-focusBorder, #0078d4));
   --on-accent: var(--vscode-button-foreground, #ffffff);
-  --accent-container: var(--vscode-list-activeSelectionBackground, color-mix(in srgb, var(--accent) 22%, var(--bg)));
+  --accent-hover: var(--vscode-button-hoverBackground, color-mix(in srgb, var(--on-accent) 10%, var(--accent)));
+  --accent-container: var(--vscode-list-activeSelectionBackground, color-mix(in srgb, var(--accent) 20%, var(--bg)));
   --on-accent-container: var(--vscode-list-activeSelectionForeground, var(--fg-theme));
 }
 
-/* Derived from the accent, so tints follow the VS Code theme. */
 body {
   --accent-soft: color-mix(in srgb, var(--accent) var(--soft-mix), transparent);
   --accent-line: color-mix(in srgb, var(--accent) var(--line-mix), transparent);
 }
 
-/* High contrast: no tints or shadows; solid borders carry the meaning. */
+/* High contrast: solid contrast borders, no translucent tints or drop shadows */
 body.vscode-high-contrast,
 body.vscode-high-contrast-light {
   --soft-mix: 0%;
   --line-mix: 100%;
   --border: var(--vscode-contrastBorder, var(--fg));
+  --border-subtle: var(--vscode-contrastBorder, var(--fg));
+  --border-strong: var(--vscode-contrastBorder, var(--fg));
+  --menu-border: var(--vscode-contrastBorder, var(--fg));
   --surface: var(--vscode-editor-background);
   --surface-high: var(--vscode-editor-background);
   --surface-highest: var(--vscode-editor-background);
+  --widget-bg: var(--vscode-editor-background);
+  --menu-bg: var(--vscode-editor-background);
+  --surface-card: var(--vscode-editor-background);
+  --surface-card-hover: var(--vscode-editor-background);
+  --surface-card-head: var(--vscode-editor-background);
   --shadow: transparent;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
 }
 
-/* Shared motion: elements enter with Material's emphasized-decelerate curve. */
-@keyframes md-enter { from { opacity: 0; transform: translateY(6px); } }
-@keyframes md-pop { from { opacity: 0; transform: scale(0.92); } }
+/* Subtle native entrance animations */
+@keyframes md-enter { from { opacity: 0; transform: translateY(4px); } }
+@keyframes md-pop { from { opacity: 0; transform: scale(0.97); } }
 @media (prefers-reduced-motion: reduce) {
   @keyframes md-enter { from { opacity: 0; } }
   @keyframes md-pop { from { opacity: 0; } }
 }
 
-/* Unified task-x brand mark: crisp monochrome vector mask inheriting currentColor across all webviews. */
+/* Unified task-x brand mark: crisp monochrome vector mask inheriting currentColor */
 .tx-mark {
   display: inline-block;
   width: var(--tx-mark-size, 14px);

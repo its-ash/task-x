@@ -634,84 +634,89 @@
     "menus": {
       "view/title": [
         {
-          "command": "task-x.addProvider",
+          "command": "task-x.newChat",
           "when": "view == task-x.chat",
-          "group": "navigation@3"
-        },
-        {
-          "command": "task-x.clearChat",
-          "when": "view == task-x.chat",
-          "group": "overflow@1"
-        },
-        {
-          "command": "task-x.exportChat",
-          "when": "view == task-x.chat",
-          "group": "navigation@6"
-        },
-        {
-          "command": "task-x.addDocs",
-          "when": "view == task-x.chat",
-          "group": "overflow@7"
-        },
-        {
-          "command": "task-x.showTimeline",
-          "when": "view == task-x.chat",
-          "group": "overflow@8"
-        },
-        {
-          "command": "task-x.manageApprovals",
-          "when": "view == task-x.chat",
-          "group": "overflow@9"
-        },
-        {
-          "command": "task-x.showActiveAgents",
-          "when": "view == task-x.chat",
-          "group": "overflow@10"
+          "group": "navigation@1"
         },
         {
           "command": "task-x.openTask",
           "when": "view == task-x.chat",
-          "group": "navigation@4"
-        },
-        {
-          "command": "task-x.continueTask",
-          "when": "view == task-x.chat",
-          "group": "overflow@2"
-        },
-        {
-          "command": "task-x.undoLast",
-          "when": "view == task-x.chat",
-          "group": "overflow@3"
-        },
-        {
-          "command": "task-x.runInBackground",
-          "when": "view == task-x.chat",
-          "group": "overflow@4"
-        },
-        {
-          "command": "task-x.bestOf",
-          "when": "view == task-x.chat",
-          "group": "overflow@5"
-        },
-        {
-          "command": "task-x.showTasks",
-          "when": "view == task-x.chat",
-          "group": "overflow@6"
-        },
-        {
-          "command": "task-x.showPorts",
-          "when": "view == task-x.chat",
-          "group": "overflow@6"
+          "group": "navigation@2"
         },
         {
           "command": "task-x.showGraph",
           "when": "view == task-x.chat",
-          "group": "navigation@5"
+          "group": "navigation@3"
+        },
+        {
+          "command": "task-x.addProvider",
+          "when": "view == task-x.chat",
+          "group": "navigation@4"
+        },
+        {
+          "command": "task-x.clearChat",
+          "when": "view == task-x.chat",
+          "group": "1_session@1"
+        },
+        {
+          "command": "task-x.continueTask",
+          "when": "view == task-x.chat",
+          "group": "1_session@2"
+        },
+        {
+          "command": "task-x.undoLast",
+          "when": "view == task-x.chat",
+          "group": "1_session@3"
+        },
+        {
+          "command": "task-x.exportChat",
+          "when": "view == task-x.chat",
+          "group": "1_session@4"
+        },
+        {
+          "command": "task-x.runInBackground",
+          "when": "view == task-x.chat",
+          "group": "2_tasks@1"
+        },
+        {
+          "command": "task-x.bestOf",
+          "when": "view == task-x.chat",
+          "group": "2_tasks@2"
+        },
+        {
+          "command": "task-x.showTasks",
+          "when": "view == task-x.chat",
+          "group": "2_tasks@3"
+        },
+        {
+          "command": "task-x.showActiveAgents",
+          "when": "view == task-x.chat",
+          "group": "2_tasks@4"
+        },
+        {
+          "command": "task-x.showPorts",
+          "when": "view == task-x.chat",
+          "group": "2_tasks@5"
+        },
+        {
+          "command": "task-x.addDocs",
+          "when": "view == task-x.chat",
+          "group": "3_workspace@1"
+        },
+        {
+          "command": "task-x.showTimeline",
+          "when": "view == task-x.chat",
+          "group": "3_workspace@2"
         },
         {
           "command": "task-x.openDiagram",
           "when": "view == task-x.chat",
-          "group": "overflow@11"
+          "group": "3_workspace@3"
+        },
+        {
+          "command": "task-x.manageApprovals",
+          "when": "view == task-x.chat",
+          "group": "4_manage@1"
         },
         {
           "command": "task-x.agents.stopAll",
