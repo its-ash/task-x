@@ -3651,14 +3651,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const active = this.tabEngine() === 'anvil' || windowChoice().provider ? usable(await providerConfig(this.ctx.secrets).catch(() => undefined)) : undefined;
       const provider = own ?? active;
       const cliFallback = provider ? undefined : this.cliFallback();
-      const ed = this.editorContext(text);
-      const focusPaths = [...(ed.mentions ?? []), ...(ed.activeFile ? [ed.activeFile] : [])];
       const r = await client.request<RefineResult>('prompt/refine', {
         prompt: text,
         ...(provider ? { provider } : {}),
         ...(cliFallback ? { cliFallback } : {}),
         routes: own ? [] : await routes(this.ctx.secrets),
-        focusPaths,
       });
       this.log('info', `prompt refined by ${r.model}${r.routed ? ` (route for ${r.kind})` : ''}`);
       this.post({ type: 'refined', tabId, text: r.text, model: r.model });

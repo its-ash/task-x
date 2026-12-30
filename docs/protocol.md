@@ -155,7 +155,7 @@ Params: `{ "query": string, "budgetTokens"?: number, "focusPaths"?: string[] }`.
 
 ### `prompt/refine` (request)
 
-Params: `{ "prompt": string, "provider"?: ProviderConfig, "cliFallback"?: { "engine": "claudeCode" | "antigravity", "cliPath": string, "model"?: string }, "routes"?: Route[], "focusPaths"?: string[] }`. `Route` is `{ kinds, provider }`, as in `agent/run`. The runtime classifies the prompt, picks the route for its task kind (else `provider`, else `cliFallback`), and asks that model once to rewrite the prompt so a coding agent can act on it. When a workspace is open, repository excerpts for the prompt (about 3000 tokens, `focusPaths` first) go with it. Result:
+Params: `{ "prompt": string, "provider"?: ProviderConfig, "cliFallback"?: { "engine": "claudeCode" | "antigravity", "cliPath": string, "model"?: string }, "routes"?: Route[], "focusPaths"?: string[] }`. `Route` is `{ kinds, provider }`, as in `agent/run`. The runtime classifies the prompt, picks the route for its task kind (else `provider`, else `cliFallback`), and asks that model once (with a senior-developer system prompt) to rewrite the prompt into a clear, professional engineering request. When a workspace is open, only the detected technology stack (languages, frameworks, build systems, package managers, test frameworks — no source code excerpts) is included as context. Result:
 
 ```json
 { "text": "Rewritten prompt", "kind": "codeModification", "model": "qwen3:latest", "routed": false, "usage": { "inputTokens": 900, "outputTokens": 120 } }
