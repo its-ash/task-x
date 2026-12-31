@@ -1,7 +1,10 @@
 import { service } from './sharedRuntime.js';
-// Tracks and fetches OpenAI Codex CLI daily usage and live rate-limit windows (5-hour/hourly + 7-day weekly)
-// via `codex app-server` JSON-RPC (`account/rateLimits/read`), mirroring ClaudeUsage and AgyCli.
+// Tracks and fetches OpenAI Codex CLI models (`model/list` + `~/.codex/models_cache.json`),
+// daily usage, and live rate-limit windows (`account/rateLimits/read`) via `codex app-server`.
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import * as vscode from 'vscode';
 import type { LimitSummary } from './agyUsageFormat.js';
 import { CODEX_LABEL, findCodex } from './codexCli.js';
@@ -10,12 +13,16 @@ import {
   type CodexRateLimitBucket,
   codexLimitSummary,
   formatCodexGroups,
+  mergeCodexContextWindows,
+  parseCodexModelsCache,
+  parseCodexModelsRpc,
   parseCodexRateLimits,
 } from './codexUsageFormat.js';
-import type { AgentSummary, CliLimitEntry } from './protocol.js';
+import type { AgentSummary, CliLimitEntry, ModelInfo } from './protocol.js';
 import { runtimeEnv } from './runtime.js';
 
 const STORAGE_KEY = 'task-x.codexDailyUsage';
+const MODELS_TTL_MS = 5 * 60_000;
 const USAGE_TTL_MS = 5 * 60_000;
 const USAGE_TIMEOUT_MS = 15_000;
 
@@ -30,19 +37,26 @@ interface DailyBucket {
 interface StoredCodexUsage {
   daily: DailyBucket;
   buckets: CodexRateLimitBucket[];
+  models?: ModelInfo[];
 }
 
-const todayKey = () => new Date().toISOString().slice(0, 10);
-const fmtTokens = (n: number) =>
-  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(Math.round(n));
+function readCodexModelsCache(): ModelInfo[] {
+  try {
+    const codexHome = process.env.CODEX_HOME?.trim() || path.join(homedir(), '.codex');
+    const raw = JSON.parse(readFileSync(path.join(codexHome, 'models_cache.json'), 'utf8')) as unknown;
+    return parseCodexModelsCache(raw);
+  } catch {
+    return [];
+  }
+}
 
-function fetchCodexRateLimits(cliPath: string): Promise<{ buckets?: CodexRateLimitBucket[]; error?: string }> {
+function codexAppServerRequest(cliPath: string, method: string): Promise<{ result?: unknown; error?: string }> {
   return new Promise((resolve) => {
     let settled = false;
     let buf = '';
     const child = spawn(cliPath, ['app-server'], { env: runtimeEnv(), stdio: ['pipe', 'pipe', 'ignore'] });
 
-    const done = (res: { buckets?: CodexRateLimitBucket[]; error?: string }) => {
+    const done = (res: { result?: unknown; error?: string }) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -54,10 +68,10 @@ function fetchCodexRateLimits(cliPath: string): Promise<{ buckets?: CodexRateLim
       resolve(res);
     };
 
-    const timer = setTimeout(() => done({ error: 'Timed out reading Codex limits.' }), USAGE_TIMEOUT_MS);
+    const timer = setTimeout(() => done({ error: `Timed out waiting for Codex ${method}.` }), USAGE_TIMEOUT_MS);
 
     child.on('error', (err) => done({ error: err.message }));
-    child.on('exit', () => done({ error: 'Codex app-server exited before returning limits.' }));
+    child.on('exit', () => done({ error: `Codex app-server exited before answering ${method}.` }));
 
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {
@@ -70,9 +84,8 @@ function fetchCodexRateLimits(cliPath: string): Promise<{ buckets?: CodexRateLim
         try {
           const msg = JSON.parse(line) as { id?: number; result?: unknown; error?: { message?: string } };
           if (msg.id !== 2) continue;
-          if (msg.error) return done({ error: msg.error.message || 'Codex rate-limit query failed.' });
-          const buckets = parseCodexRateLimits(msg.result);
-          return done(buckets.length ? { buckets } : { error: 'No rate limits returned by Codex CLI.' });
+          if (msg.error) return done({ error: msg.error.message || `Codex ${method} failed.` });
+          return done({ result: msg.result });
         } catch {
           // Ignore non-JSON or unrelated lines.
         }
@@ -83,7 +96,7 @@ function fetchCodexRateLimits(cliPath: string): Promise<{ buckets?: CodexRateLim
       child.stdin?.write(
         `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'task-x', version: '0.1.0' } } })}\n` +
           `${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n` +
-          `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} })}\n`,
+          `${JSON.stringify({ jsonrpc: '2.0', id: 2, method, params: {} })}\n`,
       );
     } catch (err) {
       done({ error: err instanceof Error ? err.message : String(err) });
@@ -91,16 +104,42 @@ function fetchCodexRateLimits(cliPath: string): Promise<{ buckets?: CodexRateLim
   });
 }
 
+async function fetchCodexRateLimits(cliPath: string): Promise<{ buckets?: CodexRateLimitBucket[]; error?: string }> {
+  const res = await codexAppServerRequest(cliPath, 'account/rateLimits/read');
+  if (res.error) return { error: res.error };
+  const buckets = parseCodexRateLimits(res.result);
+  return buckets.length ? { buckets } : { error: 'No rate limits returned by Codex CLI.' };
+}
+
+async function fetchCodexModels(cliPath: string): Promise<ModelInfo[]> {
+  const res = await codexAppServerRequest(cliPath, 'model/list');
+  if (res.error) return [];
+  return mergeCodexContextWindows(parseCodexModelsRpc(res.result), readCodexModelsCache());
+}
+
+const todayKey = () => new Date().toISOString().slice(0, 10);
+const fmtTokens = (n: number) =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(Math.round(n));
+
 export class CodexUsage implements vscode.Disposable {
   private readonly changedEmitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changedEmitter.event;
   private data: StoredCodexUsage;
+  private modelsAt = 0;
+  private modelsLoad?: Promise<void>;
   private usageAt = 0;
   private usageLoad?: Promise<void>;
+  models: ModelInfo[] = [];
   usageError?: string;
 
   constructor(private readonly state: vscode.Memento) {
     this.data = this.load();
+    const cached = readCodexModelsCache();
+    if (cached.length) {
+      this.models = cached;
+    } else if (Array.isArray(this.data.models) && this.data.models.length) {
+      this.models = this.data.models;
+    }
   }
 
   private load(): StoredCodexUsage {
@@ -110,7 +149,31 @@ export class CodexUsage implements vscode.Disposable {
       saved?.daily && saved.daily.day === day
         ? saved.daily
         : { day, runs: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
-    return { daily, buckets: Array.isArray(saved?.buckets) ? saved.buckets : [] };
+    return {
+      daily,
+      buckets: Array.isArray(saved?.buckets) ? saved.buckets : [],
+      models: Array.isArray(saved?.models) ? saved.models : undefined,
+    };
+  }
+
+  refreshModels(force = false): Promise<void> {
+    const cliPath = findCodex();
+    if (!cliPath) return Promise.resolve();
+    if (this.modelsLoad) return this.modelsLoad;
+    if (!force && this.models.length && Date.now() - this.modelsAt < MODELS_TTL_MS) return Promise.resolve();
+    this.modelsLoad = (async () => {
+      const live = await fetchCodexModels(cliPath);
+      const next = live.length ? live : readCodexModelsCache();
+      if (next.length) {
+        this.models = next;
+        this.data.models = next;
+        this.save();
+        this.changedEmitter.fire();
+      }
+      this.modelsAt = Date.now();
+      this.modelsLoad = undefined;
+    })();
+    return this.modelsLoad;
   }
 
   private ensureToday(): void {

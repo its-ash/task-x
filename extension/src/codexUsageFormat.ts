@@ -1,6 +1,7 @@
-// Pure parser and formatter for Codex CLI (`codex app-server` -> `account/rateLimits/read`).
+// Pure parser and formatter for Codex CLI (`codex app-server` -> `account/rateLimits/read`, `model/list`, and `models_cache.json`).
 // No vscode import, so plain Node unit tests can cover it directly.
 import { type LimitBarWindow, type LimitSummary, resetAt, resetIn } from './agyUsageFormat.js';
+import type { ModelInfo } from './protocol.js';
 
 export interface CodexRateWindow {
   usedPercent: number;
@@ -178,4 +179,96 @@ export function codexLimitSummary(buckets: CodexRateLimitBucket[], extra?: strin
   const weekly = toBar(main.secondary, 'secondary');
   if (!fiveHour && !weekly) return undefined;
   return { ...(fiveHour ? { fiveHour } : {}), ...(weekly ? { weekly } : {}), ...(extra ? { extra } : {}) };
+}
+
+function codexCapabilities(efforts: unknown, modalities: unknown): string[] {
+  const caps: string[] = [];
+  if (Array.isArray(efforts) && efforts.length > 0) caps.push('reasoning');
+  if (Array.isArray(modalities) && modalities.some((m) => String(m).toLowerCase() === 'image')) caps.push('vision');
+  return caps;
+}
+
+const DEFAULT_MODEL_DESC = "Codex CLI's configured default model";
+
+/** Parses `codex app-server` `model/list` JSON-RPC result into picker `ModelInfo[]`. */
+export function parseCodexModelsRpc(result: unknown): ModelInfo[] {
+  if (!result || typeof result !== 'object') return [];
+  const data = (result as { data?: unknown }).data;
+  if (!Array.isArray(data)) return [];
+  const seen = new Set<string>();
+  const list: ModelInfo[] = [];
+  let defaultId: string | undefined;
+  for (const raw of data) {
+    if (!raw || typeof raw !== 'object') continue;
+    const m = raw as Record<string, unknown>;
+    if (m.hidden === true) continue;
+    const id = (typeof m.model === 'string' && m.model.trim()) || (typeof m.id === 'string' && m.id.trim()) || '';
+    if (!id || id === 'default' || seen.has(id)) continue;
+    seen.add(id);
+    if (m.isDefault === true && !defaultId) defaultId = id;
+    const ctx =
+      typeof m.contextWindow === 'number' && Number.isFinite(m.contextWindow) && m.contextWindow > 0
+        ? m.contextWindow
+        : typeof m.context_window === 'number' && Number.isFinite(m.context_window) && m.context_window > 0
+          ? m.context_window
+          : undefined;
+    const desc =
+      (typeof m.description === 'string' && m.description.trim()) ||
+      (typeof m.displayName === 'string' && m.displayName.trim()) ||
+      undefined;
+    list.push({
+      id,
+      ...(ctx ? { contextWindow: ctx } : {}),
+      capabilities: codexCapabilities(m.supportedReasoningEfforts ?? m.supported_reasoning_levels, m.inputModalities ?? m.input_modalities),
+      ...(desc ? { details: desc } : {}),
+    });
+  }
+  if (!list.length) return [];
+  return [
+    { id: 'default', capabilities: [], details: defaultId ? `Codex CLI's default (${defaultId})` : DEFAULT_MODEL_DESC },
+    ...list,
+  ];
+}
+
+/** Parses `~/.codex/models_cache.json` into picker `ModelInfo[]` (visible models sorted by priority). */
+export function parseCodexModelsCache(raw: unknown): ModelInfo[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const models = (raw as { models?: unknown }).models;
+  if (!Array.isArray(models)) return [];
+  const rows: { priority: number; info: ModelInfo }[] = [];
+  const seen = new Set<string>();
+  for (const item of models) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, unknown>;
+    if (m.visibility === 'hide') continue;
+    const id = typeof m.slug === 'string' ? m.slug.trim() : '';
+    if (!id || id === 'default' || seen.has(id)) continue;
+    seen.add(id);
+    const ctx = typeof m.context_window === 'number' && Number.isFinite(m.context_window) && m.context_window > 0 ? m.context_window : undefined;
+    const desc =
+      (typeof m.description === 'string' && m.description.trim()) ||
+      (typeof m.display_name === 'string' && m.display_name.trim()) ||
+      undefined;
+    const priority = typeof m.priority === 'number' && Number.isFinite(m.priority) ? m.priority : Number.MAX_SAFE_INTEGER;
+    rows.push({
+      priority,
+      info: {
+        id,
+        ...(ctx ? { contextWindow: ctx } : {}),
+        capabilities: codexCapabilities(m.supported_reasoning_levels, m.input_modalities),
+        ...(desc ? { details: desc } : {}),
+      },
+    });
+  }
+  if (!rows.length) return [];
+  rows.sort((a, b) => a.priority - b.priority);
+  return [{ id: 'default', capabilities: [], details: DEFAULT_MODEL_DESC }, ...rows.map((r) => r.info)];
+}
+
+/** Fills missing `contextWindow` values on RPC models from `~/.codex/models_cache.json`. */
+export function mergeCodexContextWindows(models: ModelInfo[], cache: ModelInfo[]): ModelInfo[] {
+  if (!models.length || !cache.length) return models;
+  const byId = new Map<string, number>();
+  for (const c of cache) if (c.contextWindow) byId.set(c.id, c.contextWindow);
+  return models.map((m) => (!m.contextWindow && byId.has(m.id) ? { ...m, contextWindow: byId.get(m.id) } : m));
 }

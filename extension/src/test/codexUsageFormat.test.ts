@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { codexLimitSummary, formatCodexGroups, parseCodexRateLimits } from '../codexUsageFormat.js';
+import {
+  codexLimitSummary,
+  formatCodexGroups,
+  mergeCodexContextWindows,
+  parseCodexModelsCache,
+  parseCodexModelsRpc,
+  parseCodexRateLimits,
+} from '../codexUsageFormat.js';
 
 const NOW = Date.parse('2026-12-23T12:00:00Z');
 const IN_3H = Math.floor((NOW + 3 * 3600 * 1000) / 1000);
@@ -87,4 +94,80 @@ test('codexLimitSummary builds fiveHour and weekly bars for the model picker', (
     weekly: { label: 'Week', usedPct: 40, remainingPct: 60, reset: '5d 0h' },
     extra: 'today 2k tok',
   });
+});
+
+test('parseCodexModelsRpc parses model/list, skips hidden models, and notes the default', () => {
+  const models = parseCodexModelsRpc({
+    data: [
+      {
+        id: 'gpt-6.3-astra',
+        model: 'gpt-6.3-astra',
+        displayName: 'GPT-6.3-Astra',
+        description: 'Our most capable and intuitive model.',
+        isDefault: true,
+        hidden: false,
+        supportedReasoningEfforts: [{ effort: 'low' }, { effort: 'high' }],
+        inputModalities: ['text', 'image'],
+      },
+      {
+        id: 'codex-auto-review',
+        model: 'codex-auto-review',
+        hidden: true,
+      },
+      {
+        id: 'gpt-6.2-sol',
+        model: 'gpt-6.2-sol',
+        description: 'Fast, go-to model.',
+        hidden: false,
+        supportedReasoningEfforts: [],
+        inputModalities: ['text'],
+      },
+    ],
+  });
+  assert.equal(models.length, 3);
+  assert.equal(models[0].id, 'default');
+  assert.equal(models[0].details, "Codex CLI's default (gpt-6.3-astra)");
+  assert.deepEqual(models[1], {
+    id: 'gpt-6.3-astra',
+    capabilities: ['reasoning', 'vision'],
+    details: 'Our most capable and intuitive model.',
+  });
+  assert.deepEqual(models[2], {
+    id: 'gpt-6.2-sol',
+    capabilities: [],
+    details: 'Fast, go-to model.',
+  });
+});
+
+test('parseCodexModelsCache filters hidden entries, sorts by priority, and merges context windows', () => {
+  const cache = parseCodexModelsCache({
+    models: [
+      { slug: 'gpt-6.2-sol', visibility: 'list', priority: 3, context_window: 500000, description: 'Fast model' },
+      { slug: 'gpt-reserve', visibility: 'hide', priority: 2, context_window: 272000 },
+      {
+        slug: 'gpt-6.3-astra',
+        visibility: 'list',
+        priority: 1,
+        context_window: 272000,
+        supported_reasoning_levels: [{ effort: 'high' }],
+        input_modalities: ['text', 'image'],
+        description: 'Flagship',
+      },
+    ],
+  });
+  assert.deepEqual(
+    cache.map((m) => m.id),
+    ['default', 'gpt-6.3-astra', 'gpt-6.2-sol'],
+  );
+  assert.equal(cache[1].contextWindow, 272000);
+  assert.equal(cache[2].contextWindow, 500000);
+
+  const merged = mergeCodexContextWindows(
+    [
+      { id: 'default', capabilities: [] },
+      { id: 'gpt-6.3-astra', capabilities: ['reasoning'] },
+    ],
+    cache,
+  );
+  assert.equal(merged[1].contextWindow, 272000);
 });

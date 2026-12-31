@@ -318,10 +318,10 @@ export class CliEngineRegistry implements vscode.Disposable {
       isEnabled: () => isCliEnabled(CODEX_KIND),
       findPath: () => (isCliEnabled(CODEX_KIND) ? findCodex() : undefined),
       selectedModel: () => codexModel(),
-      models: () => CODEX_MODEL_INFO,
+      models: () => (codex.models.length ? codex.models : CODEX_MODEL_INFO),
       limitSummary: () => (isCliEnabled(CODEX_KIND) ? codex.limitSummary : undefined),
       note: () => codex.note,
-      refreshModels: () => {},
+      refreshModels: (force = false) => (isCliEnabled(CODEX_KIND) && findCodex() ? codex.refreshModels(force) : Promise.resolve()),
       refreshUsage: (force = false) => (isCliEnabled(CODEX_KIND) && findCodex() ? codex.refreshUsage(force) : Promise.resolve()),
       limitGroups: (now) => {
         const list = codex.groups(now);
