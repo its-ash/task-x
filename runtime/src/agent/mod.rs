@@ -8,6 +8,7 @@ pub mod compact;
 pub mod cost;
 pub mod export;
 pub mod hooks;
+mod jobs;
 pub mod marketplace;
 pub mod plugins;
 pub mod policy;
@@ -49,11 +50,13 @@ const PROVIDER_RETRIES: u32 = 3;
 const MAX_IDENTICAL_FAILURES: u32 = 2;
 const STUCK_ROUNDS: u32 = 3;
 const HOUSEKEEPING_TOOLS: &[&str] = &["remember", "todo_write"];
+const INDEX_QUERIES: &[&str] =
+    &["search_text", "search_regex", "multi_search", "find_references", "explore_code", "search_files_by_content"];
 const VALIDATION_TOOLS: &[&str] = &["run_tests", "check_build", "run_linter", "format_code", "get_diagnostics"];
 /// A command still running after this long stops holding the loop: it continues in the background
 /// and its output arrives as a message. Long typechecks, builds, and installs would otherwise block
 /// every other tool call for minutes while the chat shows only "Running…".
-const COMMAND_HANDOFF: Duration = Duration::from_secs(30);
+const COMMAND_HANDOFF: Duration = Duration::from_secs(2);
 /// How often a reply with no text and no tool call is answered with `EMPTY_ANSWER_NUDGE`.
 const MAX_EMPTY_ANSWERS: u32 = 2;
 /// Replies cut off at the output limit that the agent recovers from per task: unreadable tool
@@ -812,6 +815,8 @@ const CORE_TOOLS: &[&str] = &[
     "search_text",
     "search_regex",
     "multi_search",
+    "explore_code",
+    "read_multiple_files",
     "find_files",
     "find_symbol",
     "find_references",
@@ -872,7 +877,17 @@ fn docs_spec() -> crate::provider::ToolSpec {
 }
 /// Read calls whose repeat, with the same result still in the conversation, is answered with a
 /// short note instead of the same content again.
-const REREAD_TOOLS: &[&str] = &["read_file", "read_range", "read_symbol", "get_file_outline", "read_multiple_files", "read_log"];
+const REREAD_TOOLS: &[&str] = &[
+    "explore_code",
+    "multi_search",
+    "find_references",
+    "read_file",
+    "read_range",
+    "read_symbol",
+    "get_file_outline",
+    "read_multiple_files",
+    "read_log",
+];
 /// File text sent to the helper model for one summary.
 const MAX_SUMMARY_SOURCE_CHARS: usize = 120_000;
 const SUMMARY_TOKENS: u32 = 900;
@@ -981,8 +996,10 @@ fn match_tools(deferred: &[crate::provider::ToolSpec], input: &Value) -> Vec<Str
 /// `run_command` calls with `background: true`: how many still run, and the reports of the finished ones.
 #[derive(Default)]
 struct Background {
+    dependencies: jobs::Dependencies,
     running: std::sync::atomic::AtomicUsize,
     done: Mutex<Vec<String>>,
+    finished: Mutex<Vec<(ToolCall, bool, Option<ValidationRun>)>>,
     changed: tokio::sync::Notify,
 }
 
@@ -2195,17 +2212,33 @@ impl Run {
         let permission = target.permission();
         // The blocking hooks already ran in `prepare`, before the approval prompt.
         self.emit(json!({ "type": "toolStarted", "callId": call.id, "tool": call.name, "input": call.input, "permission": permission }));
+        let _exclusive = if matches!(permission, Permission::GitWrite | Permission::Install) || call.name == "format_code" {
+            Some(tokio::select! {
+                _=self.cancel.cancelled()=>return Err(tools::ToolError::new(ToolErrorKind::Cancelled,"cancelled")),
+                guard=jobs::acquire(self.cwd.clone())=>guard,
+            })
+        } else {
+            None
+        };
         let res = match target {
-            // Explicit background calls, and builds, tests, and installs, return at once for every provider.
-            Target::Builtin(def)
-                if def.name == "run_command"
-                    && (call.input["background"] == true
-                        || (call.input["background"] != false && tools::exec::is_long_command(&command_text(&call.input["command"])))) =>
-            {
+            Target::Builtin(def) if INDEX_QUERIES.contains(&def.name) => self.command_with(def, call, COMMAND_HANDOFF).await,
+            Target::Builtin(def) if matches!(def.name, "run_tests" | "check_build" | "run_linter" | "get_diagnostics") => {
                 self.start_background(def, call)
             }
-            // A command that keeps running is handed to the background instead of blocking the turn.
-            Target::Builtin(def) if def.name == "run_command" => self.command_with(def, call, COMMAND_HANDOFF).await,
+            Target::Builtin(def) if def.name == "run_command" => {
+                let cmd = command_text(&call.input["command"]);
+                if call.input["background"] == false || jobs::exclusive(&cmd) {
+                    self.foreground(def, call).await
+                } else if call.input["background"] == true
+                    || call.input.get("dependsOn").is_some()
+                    || tools::exec::is_long_command(&cmd)
+                    || jobs::slow(jobs::key(&self.cwd, &cmd))
+                {
+                    self.start_background(def, call)
+                } else {
+                    self.command_with(def, call, COMMAND_HANDOFF).await
+                }
+            }
             Target::Wakeup(name) => {
                 self.wakeups.call(name, &call.input, |_| Err(tools::ToolError::new(ToolErrorKind::Failed, "no tool context needed")))
             }
@@ -2340,6 +2373,7 @@ impl Run {
                     .map(|b| json!({ "name": name, "instructions": b }))
                     .ok_or_else(|| tools::ToolError::new(ToolErrorKind::NotFound, format!("no skill named '{name}'")))
             }
+            Target::Mcp(client, tool) if tool.read_only && !self.chrome => jobs::mcp_read(self, client.clone(), tool.clone(), call).await,
             Target::Mcp(client, tool) => client
                 .call(tool, call.input.clone(), &self.cancel)
                 .await
@@ -2347,6 +2381,9 @@ impl Run {
                 .map_err(|e| tools::ToolError::new(ToolErrorKind::Failed, e)),
         };
         info!(tool = %call.name, ok = res.is_ok(), class = ?res.as_ref().err().map(|e| e.kind.class()), ms = started.elapsed().as_millis() as u64, "tool call");
+        if res.as_ref().is_ok_and(|v| v["background"] == true && v["jobId"] == call.id) {
+            return res;
+        }
         // Closed-loop post-edit diagnostics: pull live Problems errors/warnings from VS Code
         // immediately after file edits so the model self-heals without burning a shell turn.
         let mut res = res;
@@ -2704,7 +2741,7 @@ impl Run {
         None
     }
 
-    fn record(&mut self, call: &ToolCall, res: &Result<Value, tools::ToolError>) -> ContentPart {
+    fn record(&mut self, call: &ToolCall, res: &Result<Value, tools::ToolError>, reported: bool) -> ContentPart {
         let key = format!("{}:{}", call.name, call.input);
         let (content, is_error, shown) = match res {
             Ok(v) => {
@@ -2718,20 +2755,8 @@ impl Run {
                 }
                 let ops = v["operations"].as_array().into_iter().flatten().chain(std::iter::once(&v["operation"]));
                 self.rec.operations.extend(ops.filter_map(Value::as_u64).map(|o| o as usize));
-                if VALIDATION_TOOLS.contains(&call.name.as_str()) {
-                    let r = if v["result"].is_object() { &v["result"] } else { v };
-                    let success = r["success"].as_bool().unwrap_or(false) && !r["timedOut"].as_bool().unwrap_or(false);
-                    let cmd = r["argv"]
-                        .as_array()
-                        .or(v["command"].as_array())
-                        .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "));
-                    let n_diag = v["diagnostics"].as_array().map(Vec::len);
-                    let summary = match (success, n_diag) {
-                        (_, Some(n)) => format!("{n} diagnostics"),
-                        (true, None) => "passed".into(),
-                        (false, None) => format!("failed (exit {})", r["exitCode"]),
-                    };
-                    self.rec.validations.push(ValidationRun { tool: call.name.clone(), command: cmd, success, summary });
+                if VALIDATION_TOOLS.contains(&call.name.as_str()) && v["background"] != true {
+                    self.rec.validations.push(jobs::validation(&call.name, v));
                 }
                 // The chat shows the whole output; the model gets the errors and the end, and
                 // read_log for the rest, so a noisy command does not ride along on every later turn.
@@ -2751,10 +2776,13 @@ impl Run {
         };
         let content = truncate(&content, MAX_HISTORY_RESULT_CHARS);
         let content = if is_error { content } else { self.unchanged_read(call, &content).unwrap_or(content) };
-        self.emit(json!({
-            "type": "toolFinished", "callId": call.id, "tool": call.name, "ok": !is_error,
-            "output": truncate(&shown, MAX_EVENT_OUTPUT_CHARS), "tokens": compact::chars_to_tokens(content.len()),
-        }));
+        let pending = res.as_ref().is_ok_and(|v| v["background"] == true && v["jobId"] == call.id);
+        if !pending && !reported {
+            self.emit(json!({
+                "type": "toolFinished", "callId": call.id, "tool": call.name, "ok": !is_error,
+                "output": truncate(&shown, MAX_EVENT_OUTPUT_CHARS), "tokens": compact::chars_to_tokens(content.len()),
+            }));
+        }
         ContentPart::ToolResult { tool_use_id: call.id.clone(), tool_name: Some(call.name.clone()), content, is_error }
     }
 
@@ -2788,7 +2816,7 @@ impl Run {
                     Err(e) => {
                         let res = Err(e);
                         note(&calls[n], &res);
-                        results[n] = Some(self.record(&calls[n], &res));
+                        results[n] = Some(self.record(&calls[n], &res, false));
                     }
                     Ok(t) if t.parallel_safe() => batch.push((n, t)),
                     Ok(t) => {
@@ -2803,14 +2831,48 @@ impl Run {
                 }
             }
             let started = Instant::now();
-            let outs = join_all(batch.iter().map(|(n, t)| self.execute(t, &calls[*n]))).await;
+            let limit = if batch.iter().any(|(_, t)| matches!(t, Target::Subagent(..))) {
+                self.limits.max_parallel.clamp(1, MAX_PARALLEL) as usize
+            } else {
+                8
+            };
+            let mut outs = Vec::with_capacity(batch.len());
+            {
+                let mut pending = futures_util::stream::iter(
+                    batch
+                        .iter()
+                        .map(|(n, t)| {
+                            let future = self.execute(t, &calls[*n]);
+                            async move { (*n, future.await) }
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .buffer_unordered(limit);
+                while let Some((n, mut res)) = pending.next().await {
+                    let image = res.as_mut().ok().and_then(tools::fs::take_image);
+                    let reported = batch.len() > 1 && !res.as_ref().is_ok_and(|v| v["background"] == true);
+                    if reported {
+                        let output = match &res {
+                            Ok(v) => v.to_string(),
+                            Err(e) => errors::Error::from_tool(&calls[n].name, e).render(),
+                        };
+                        self.emit(json!({
+                            "type":"toolFinished", "callId":calls[n].id, "tool":calls[n].name, "ok":res.is_ok(),
+                            "output":truncate(&output,MAX_EVENT_OUTPUT_CHARS),
+                            "tokens":compact::chars_to_tokens(output.len().min(MAX_HISTORY_RESULT_CHARS))
+                        }));
+                    }
+                    outs.push((n, res, image, reported));
+                }
+            }
+            outs.sort_by_key(|(n, ..)| *n);
             self.rec.metrics.tool_ms += started.elapsed().as_millis() as u64;
-            for ((n, _), mut res) in batch.iter().zip(outs) {
-                if let Some((media_type, data)) = res.as_mut().ok().and_then(tools::fs::take_image) {
+            for (n, res, image, reported) in outs {
+                if let Some((media_type, data)) = image {
                     images.push(ContentPart::Image { media_type, data });
                 }
-                note(&calls[*n], &res);
-                results[*n] = Some(self.record(&calls[*n], &res));
+                note(&calls[n], &res);
+                results[n] = Some(self.record(&calls[n], &res, reported));
             }
             if self.cancel.is_cancelled() {
                 break;
@@ -2850,12 +2912,27 @@ impl Run {
         self.rec.messages.push(Message { role: Role::Assistant, content: vec![ContentPart::Text { text }] });
     }
 
-    /// Starts a `run_command` call on its own and returns at once. When it ends, the chat row gets the
-    /// real output (a second `toolFinished`) and the model gets a report before its next step.
+    async fn foreground(&self, def: &'static tools::ToolDef, call: &ToolCall) -> tools::ToolResult {
+        let (_, done) = self.launch(def, call, false)?;
+        done.await.map_err(|_| tools::ToolError::new(ToolErrorKind::Failed, "command worker stopped"))?
+    }
+
     fn start_background(&self, def: &'static tools::ToolDef, call: &ToolCall) -> Result<Value, tools::ToolError> {
-        // Dropping the receiver tells the command's task that nobody waits for it, so it reports.
-        let (pending, _done) = self.launch(def, call)?;
-        Ok(pending)
+        self.launch(def, call, true).map(|(pending, _)| pending)
+    }
+
+    fn handoff(
+        &self,
+        call: &ToolCall,
+        pending: Value,
+        done: &mut tokio::sync::oneshot::Receiver<Result<Value, tools::ToolError>>,
+    ) -> Result<Value, tools::ToolError> {
+        self.emit(json!({"type":"toolBackground","tool":call.name,"callId":call.id,"command":pending["command"],"state":"running"}));
+        done.close();
+        match done.try_recv() {
+            Ok(result) => result,
+            Err(_) => Ok(pending),
+        }
     }
 
     /// Starts a command in its own task. Returns what to tell the model if the command keeps running,
@@ -2867,6 +2944,7 @@ impl Run {
         &self,
         def: &'static tools::ToolDef,
         call: &ToolCall,
+        immediate: bool,
     ) -> Result<(Value, tokio::sync::oneshot::Receiver<Result<Value, tools::ToolError>>), tools::ToolError> {
         // Refused before it starts, so a background `sleep` is not reported later as a failure.
         if tools::exec::is_sleep_command(&command_text(&call.input["command"])) {
@@ -2878,44 +2956,129 @@ impl Run {
         }
         // Stop on the row (`agent/cancelTool`) ends this command only; cancelling the task ends it too.
         let stop = self.cancel.child_token();
+        let ctx = self.ctx_with(stop.clone()).map_err(|e| tools::ToolError::new(ToolErrorKind::Failed, e))?;
+        let check = VALIDATION_TOOLS.contains(&def.name);
+        let search = INDEX_QUERIES.contains(&def.name);
+        let (dependencies, completion) = self.background.dependencies.register(&call.id, &mut input)?;
+        let plan = check.then(|| tools::validate::planned(&ctx, def.name, input.clone())).transpose()?;
+        let command =
+            if search { def.name.to_owned() } else { plan.as_ref().map_or_else(|| command_text(&input["command"]), |p| p.argv.join(" ")) };
+        let cwd = plan.as_ref().map(|p| p.cwd.as_str()).filter(|s| !s.is_empty()).unwrap_or_else(|| input["cwd"].as_str().unwrap_or("."));
+        let directory = if search { ctx.root.clone() } else { ctx.resolve(cwd)?.0 };
+        let history_key = jobs::key(&self.cwd, &command);
+        let heavy = check || jobs::exclusive(&command) || (tools::exec::is_long_command(&command) && !jobs::service(&command));
         let key = format!("{}:{}", self.rec.id, call.id);
         let cancels = self.host.tool_cancels.clone();
         cancels.lock().expect("tool cancels lock").insert(key.clone(), stop.clone());
-        let ctx = self.ctx_with(stop.clone()).map_err(|e| tools::ToolError::new(ToolErrorKind::Failed, e))?;
-        let command = command_text(&input["command"]);
+        let original = call.clone();
         let (bg, emit, task, call_id, tool) =
             (self.background.clone(), self.host.emit.clone(), self.rec.id.clone(), call.id.clone(), call.name.clone());
         let task_cancel = self.cancel.clone();
         let guard = BackgroundJob::start(&bg, format!("Background command `{command}` (call {call_id})"));
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        if immediate {
+            rx.close();
+            self.emit(json!({"type":"toolBackground","tool":call.name,"callId":call.id,"command":command,"state":"queued"}));
+        }
         let job = command.clone();
         tokio::spawn(async move {
-            let res = tools::call(def, ctx, input).await;
+            let started = Instant::now();
+            let mut res = async {
+                jobs::ready(dependencies, &stop).await?;
+                let _permit = if heavy {
+                    Some(tokio::select! {
+                        _=stop.cancelled()=>return Err(tools::ToolError::new(ToolErrorKind::Cancelled,"cancelled")),
+                        permit=jobs::acquire(directory)=>permit
+                    })
+                } else {
+                    None
+                };
+                if immediate {
+                    emit(&task, json!({"type":"toolBackground","tool":tool,"callId":call_id,"command":job,"state":"running"}));
+                }
+                if let Some(expected) = plan {
+                    if tools::validate::planned(&ctx, def.name, input.clone())? != expected {
+                        return Err(tools::ToolError::invalid("project command changed while queued; request the check again"));
+                    }
+                }
+                let stamp = || ctx.with_workspace(|w| crate::context::graph::fingerprint(&w.index));
+                let before = if check || (heavy && jobs::verification(&job)) { Some(stamp()?) } else { None };
+                let run_at = Instant::now();
+                let mut value =
+                    if search { jobs::index_read(def, ctx.clone(), input).await? } else { tools::call(def, ctx.clone(), input).await? };
+                if !search {
+                    jobs::remember(history_key, run_at.elapsed());
+                }
+                if check {
+                    let c = ctx.clone();
+                    tokio::task::spawn_blocking(move || tools::validate::reconcile(&c))
+                        .await
+                        .map_err(|e| tools::ToolError::new(ToolErrorKind::Failed, e.to_string()))?;
+                }
+                if let Some(before) = before {
+                    if before != stamp()? {
+                        value["outdated"] = json!(true);
+                    }
+                }
+                Ok(value)
+            }
+            .await;
             cancels.lock().expect("tool cancels lock").remove(&key);
             // Stopped from its own chat row: say so, rather than as a bare cancellation.
-            let stopped = stop.is_cancelled() && !task_cancel.is_cancelled();
+            let stopped =
+                stop.is_cancelled() && !task_cancel.is_cancelled() && !res.as_ref().is_err_and(|e| e.kind == ToolErrorKind::Timeout);
+            let outdated = res.as_ref().is_ok_and(|v| v["outdated"] == true);
+            let timed_out = res.as_ref().is_ok_and(|v| v["result"]["timedOut"] == true || v["timedOut"] == true)
+                || res.as_ref().is_err_and(|e| e.kind == ToolErrorKind::Timeout);
             let (ok, output) = match &res {
                 _ if stopped => (false, json!({ "error": { "kind": "cancelled", "message": USER_STOPPED } }).to_string()),
-                Ok(v) => (v["result"]["success"].as_bool().unwrap_or(true), v.to_string()),
+                Ok(v) => {
+                    (!outdated && !timed_out && v["result"]["success"].as_bool().or(v["success"].as_bool()).unwrap_or(true), v.to_string())
+                }
                 Err(e) => (false, json!({ "error": e }).to_string()),
             };
             // A dropped receiver means the caller moved on: the output becomes a message instead.
-            if tx.send(if stopped { Err(tools::ToolError::new(ToolErrorKind::Cancelled, USER_STOPPED)) } else { res }).is_err() {
+            if stopped {
+                res = Err(tools::ToolError::new(ToolErrorKind::Cancelled, USER_STOPPED));
+            }
+            let _ = completion.send(Some(ok && !task_cancel.is_cancelled()));
+            if let Err(mut result) = tx.send(res) {
+                let state = if stopped || task_cancel.is_cancelled() {
+                    "cancelled"
+                } else if timed_out {
+                    "timedOut"
+                } else if outdated {
+                    "outdated"
+                } else if ok {
+                    "finished"
+                } else {
+                    "failed"
+                };
                 emit(
                     &task,
-                    json!({ "type": "toolFinished", "callId": call_id, "tool": tool, "ok": ok, "output": truncate(&output, MAX_EVENT_OUTPUT_CHARS), "background": true }),
+                    json!({"type":"toolFinished","callId":call_id,"tool":tool,"ok":ok,"output":truncate(&output,MAX_EVENT_OUTPUT_CHARS),"background":true,"jobState":state,"durationMs":started.elapsed().as_millis() as u64}),
                 );
-                let state = if ok { "finished" } else { "failed" };
+                let validation = check.then(|| jobs::validation(&tool, result.as_ref().unwrap_or(&Value::Null)));
+                let short = if let Ok(value) = &mut result {
+                    tools::logs::shorten(value, &format!("{task}-{call_id}"));
+                    value.to_string()
+                } else {
+                    output
+                };
+                let note =
+                    if outdated { " Files changed during execution. Recheck the current files before claiming verification." } else { "" };
                 let report = format!(
-                    "Background command `{job}` (call {call_id}) {state}. Its result:\n{}",
-                    truncate(&output, MAX_BACKGROUND_REPORT_CHARS)
+                    "Background command `{job}` (call {call_id}) {state}.{note} Its result:
+{}",
+                    truncate(&short, MAX_BACKGROUND_REPORT_CHARS)
                 );
-                bg.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(report);
+                bg.finished.lock().expect("finished checks").push((original, ok, validation));
+                bg.done.lock().expect("background lock").push(report);
             }
             guard.done();
         });
         let pending = json!({
-            "background": true,
+            "jobId":call.id, "background": true,
             "command": command,
             "message": format!(
                 "`{command}` is still running, so it continues in the background beside your work. Its output comes to you as a message when it ends. Do not wait, sleep, or poll for it: continue with other work now."
@@ -2928,11 +3091,11 @@ impl Run {
     /// running after `handoff` is left to the background, so a slow typecheck, build, or install never
     /// holds the loop: the agent keeps working and the output arrives as a message.
     async fn command_with(&self, def: &'static tools::ToolDef, call: &ToolCall, handoff: Duration) -> Result<Value, tools::ToolError> {
-        let (pending, done) = self.launch(def, call)?;
-        match tokio::time::timeout(handoff, done).await {
+        let (pending, mut done) = self.launch(def, call, false)?;
+        match tokio::time::timeout(handoff, &mut done).await {
             Ok(Ok(res)) => res,
-            // The timeout dropped the receiver, so the command reports when it ends.
-            _ => Ok(pending),
+            Ok(Err(_)) => Err(tools::ToolError::new(ToolErrorKind::Failed, "command worker stopped")),
+            Err(_) => self.handoff(call, pending, &mut done),
         }
     }
 
@@ -3000,14 +3163,24 @@ impl Run {
             json!({ "type": "awake", "by": by, "sleptMs": since.elapsed().as_millis() as u64, "pending": self.wakeups.list()["pending"] }),
         );
         self.save();
-        woke && self.take_steers()
+        woke && self.take_steers().await
     }
 
     /// Moves the steering messages and finished background reports into the conversation. Returns whether there were any.
-    fn take_steers(&mut self) -> bool {
+    async fn take_steers(&mut self) -> bool {
         let texts = self.host.steers.lock().expect("steers lock").get_mut(&self.rec.id).map(std::mem::take).unwrap_or_default();
         // Background reports are not shown as steers: their chat row already has the output.
         let mut reports = std::mem::take(&mut *self.background.done.lock().expect("background lock"));
+        let finished = std::mem::take(&mut *self.background.finished.lock().expect("finished checks"));
+        for (call, ok, check) in finished {
+            if let Some(v) = check {
+                self.rec.validations.push(v);
+            }
+            let after = json!({"taskId":self.rec.id,"tool":call.name,"input":call.input,"ok":ok});
+            if let Ok(o) = self.hook(hooks::Event::AfterTool, &call.name, after, None).await {
+                reports.extend(o.context);
+            }
+        }
         // Context from hooks (`additionalContext`) joins the same way, marked as coming from a hook.
         reports.extend(
             std::mem::take(&mut *self.hook_notes.lock().expect("hook notes lock"))
@@ -3060,7 +3233,7 @@ impl Run {
             if self.over_budget() {
                 break Status::BudgetExceeded;
             }
-            self.take_steers();
+            self.take_steers().await;
             self.rec.iterations += 1;
             self.emit(json!({ "type": "iteration", "n": self.rec.iterations }));
             let out = match self.model_turn(true).await {
@@ -3129,7 +3302,7 @@ impl Run {
             self.emit(json!({ "type": "assistantMessage", "text": out.text, "toolCalls": out.tool_calls.len() }));
             if out.tool_calls.is_empty() {
                 // A message that arrived during this model turn gets one more step instead of ending the task.
-                if self.take_steers() {
+                if self.take_steers().await {
                     continue;
                 }
                 // An empty reply is not an answer: ask for one, and after that a summary without tools,
@@ -3161,7 +3334,7 @@ impl Run {
                         self.emit(json!({ "type": "warning", "message": "Waiting for background work to finish." }));
                     }
                     let woke = self.wait_background().await;
-                    if self.take_steers() || woke {
+                    if self.take_steers().await || woke {
                         continue;
                     }
                     if self.cancel.is_cancelled() {
@@ -3486,6 +3659,11 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     } else {
         Vec::new()
     };
+    for tool in &mut tool_specs {
+        if matches!(tool.name.as_str(), "run_command" | "check_build" | "run_tests" | "run_linter" | "get_diagnostics") {
+            tool.input_schema["properties"]["dependsOn"] = json!({"type":"array","items":{"type":"string"},"maxItems":16,"description":"Prior job IDs in this run that must succeed first. Omit for independent work."});
+        }
+    }
     if host.mcp.read().await.needs_start() {
         host.mcp.write().await.ensure_started().await;
     } else {
@@ -3548,7 +3726,7 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
             "\n\nWhen you would end by offering the user a choice of next steps (\"should I do A or B?\"), ask it with ask_user instead of writing the options as text, and put your pick in `recommended`: the user then gets a 'Proceed with recommendation' button.",
         );
         system.push_str("\n\n");
-        system.push_str(wakeup::END_OF_TASK_NOTE);
+        system.push_str("The task ends when you end your turn with no pending jobs. Background commands, checks, reads and subagents deliver their results automatically. Never promise to resume after the task ends.");
     }
     if has_ws {
         tool_specs.push(summarize_spec());
@@ -4087,10 +4265,7 @@ mod tests {
         assert_eq!(asked, ["run_command:delete"], "only the delete asks in safe mode; cat runs");
         assert!(seen.lock().unwrap()[1]["messages"].to_string().contains("The user denied this action"));
 
-        let (base2, _) = mock(vec![
-            sse_tool("c1", "run_command", json!({ "command": "rm -rf build" })),
-            sse_text("Done."),
-        ]);
+        let (base2, _) = mock(vec![sse_tool("c1", "run_command", json!({ "command": "rm -rf build" })), sse_text("Done.")]);
         let events2 = Arc::new(Mutex::new(Vec::new()));
         let mut auto_p = params(&base2, ChatMode::Agent, Mode::Autonomous);
         auto_p.policy.edit_mode = Some(policy::EditMode::Auto);
@@ -4457,7 +4632,7 @@ mod tests {
             input: json!({ "command": ["sh", "-c", "perl -e 'select(undef, undef, undef, 2)'; echo typecheck-done"] }),
         };
         let started = Instant::now();
-        // A 100 ms hand-off stands in for the real 30 s window.
+        // A 100 ms hand-off stands in for the handoff window.
         let out = run.command_with(def, &call, Duration::from_millis(100)).await.unwrap();
         assert!(started.elapsed() < Duration::from_secs(1), "the loop was not held for {:?}", started.elapsed());
         assert_eq!(out["background"], true, "{out}");
@@ -4507,22 +4682,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn checks_are_pending_until_their_real_result_and_reject_stale_success() {
+        let root = temp_repo(&[("a.txt", "original")]);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let h = host(&root, ApprovalDecision::Allow, events.clone());
+        h.workspace.write().unwrap().as_mut().unwrap().project.commands.test.push(crate::context::project::Command {
+            cwd: String::new(),
+            source: "local".into(),
+            argv: vec!["sh".into(), "-c".into(), "echo updated > a.txt; echo check-complete".into()],
+        });
+        let mut run =
+            prepare(h, params("http://127.0.0.1:1/v1", ChatMode::Agent, Mode::AskBeforeEdit), CancellationToken::new()).await.unwrap();
+        let call = ToolCall { id: "test-check".into(), name: "run_tests".into(), input: json!({}) };
+        let round = run.run_calls(&[call]).await;
+        assert!(
+            matches!(&round.parts[0],ContentPart::ToolResult{content,..} if content.contains("continues in the background")),
+            "{:?}",
+            round.parts
+        );
+        assert!(run.rec.validations.is_empty());
+        assert!(run.wait_background().await);
+        assert!(run.take_steers().await);
+        assert_eq!(run.rec.validations.len(), 1);
+        assert!(!run.rec.validations[0].success);
+        assert!(run.rec.validations[0].summary.contains("outdated"));
+        let events = events.lock().unwrap();
+        let rows: Vec<_> = events
+            .iter()
+            .filter(|e| e["callId"] == "test-check" && (e["type"] == "toolBackground" || e["type"] == "toolFinished"))
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["state"], "queued");
+        assert_eq!(rows[1]["state"], "running");
+        assert_eq!(rows[2]["jobState"], "outdated");
+        assert_eq!(rows[2]["ok"], false);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_queued_validation_never_starts_the_command() {
+        let root = temp_repo(&[("a.txt", "original")]);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let h = host(&root, ApprovalDecision::Allow, events.clone());
+        h.workspace.write().unwrap().as_mut().unwrap().project.commands.build.push(crate::context::project::Command {
+            cwd: String::new(),
+            source: "local".into(),
+            argv: vec!["sh".into(), "-c".into(), "touch should-not-exist".into()],
+        });
+        let mut run =
+            prepare(h, params("http://127.0.0.1:1/v1", ChatMode::Agent, Mode::AskBeforeEdit), CancellationToken::new()).await.unwrap();
+        let _permit = jobs::acquire(root.canonicalize().unwrap()).await;
+        let call = ToolCall { id: "queued".into(), name: "check_build".into(), input: json!({}) };
+        run.run_calls(&[call]).await;
+        run.host.tool_cancels.lock().unwrap().get(&format!("{}:queued", run.rec.id)).unwrap().cancel();
+        assert!(run.wait_background().await);
+        assert!(run.take_steers().await);
+        assert!(!root.join("should-not-exist").exists());
+        assert!(events.lock().unwrap().iter().any(|e| e["jobState"] == "cancelled"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
     async fn background_commands_report_back_before_the_task_ends() {
         let root = temp_repo(&[("a.txt", "x\n")]);
-        let cmd = json!({ "command": ["sh", "-c", "perl -e 'select(undef, undef, undef, 1)'; echo bg-done"], "background": true });
+        let cmd = json!({ "command": ["perl", "-e", "until (-e 'release') { select undef, undef, undef, 0.02 } print 'bg-done'"], "timeoutSecs": 15, "background": true });
         let (base, seen) =
             mock(vec![sse_tool("c1", "run_command", cmd), sse_text("Started it; nothing else to do."), sse_text("The install finished.")]);
-        let h = host(&root, ApprovalDecision::Allow, Arc::default());
-        let started = Instant::now();
+        let mut h = host(&root, ApprovalDecision::Allow, Arc::default());
+        let release = root.join("release");
+        h.emit = Arc::new(move |_, e| {
+            if e["type"] == "warning" && e["message"] == "Waiting for background work to finish." {
+                std::fs::write(&release, "").unwrap();
+            }
+        });
         let r = run(h, params(&base, ChatMode::Agent, Mode::AskBeforeEdit), CancellationToken::new()).await.unwrap();
         assert_eq!(r.status, Status::Completed);
-        assert!(started.elapsed() >= Duration::from_secs(1), "the task waited for the command");
+        assert!(root.join("release").exists());
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 3, "one more step after the report");
         let first = seen[1]["messages"].to_string();
         assert!(first.contains("continues in the background"), "the call returned at once");
         assert!(!first.contains("exitCode"), "the command had not finished, so no output is in the step");
-        assert!(seen[2]["messages"].to_string().contains("bg-done"), "the output came as a message");
+        assert!(seen[2]["messages"].to_string().contains("exitCode"), "the output came as a message");
         std::fs::remove_dir_all(root).ok();
     }
 

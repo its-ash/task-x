@@ -1658,6 +1658,7 @@
     "build": "npm run assets && tsc -p .",
     "start": "code --extensionDevelopmentPath=.",
     "typecheck": "tsc -p . --noEmit",
+    "benchmark": "npm run build && node scripts/benchmark-runtime.mjs",
     "test": "npm run build && node --test --test-timeout=30000 \"out/test/**/*.test.js\"",
     "package": "npm run build && npx --yes @vscode/vsce@4 package --no-dependencies --allow-missing-repository --skip-license",
     "assets": "node scripts/copy-assets.mjs"

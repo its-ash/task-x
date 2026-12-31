@@ -1035,7 +1035,7 @@ impl Server {
                     );
                 }
             };
-            let mut w = Workspace::open_progress(&p.root, &p.exclude, &report).map_err(|e| {
+            let mut w = Workspace::open_cached(&p.root, &p.exclude, &report, data_dir.as_deref()).map_err(|e| {
                 this.progress(json!({ "phase": "failed", "error": e }));
                 RpcError::new(rpc::INVALID_PARAMS, e)
             })?;

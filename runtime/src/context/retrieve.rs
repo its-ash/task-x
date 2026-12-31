@@ -144,27 +144,25 @@ pub struct Options<'a> {
 }
 
 pub fn retrieve(index: &Index, query: &str, opts: &Options) -> Retrieval {
-    let terms = terms(query);
+    let mut terms = terms(query);
+    terms.truncate(48);
     let focus: HashSet<&str> = opts.focus_paths.iter().map(String::as_str).collect();
     // Secret-looking files (`.env`, keys, credentials) never go into automatic context; the model
     // can still read one on purpose with read_file, which the user sees.
-    let texts: Vec<(&FileEntry, String)> = index
-        .files()
-        .filter(|f| !super::index::is_secret(&f.rel))
-        .filter_map(|f| f.content.as_deref().map(|c| (f, c.to_lowercase())))
-        .collect();
+    let texts: Vec<_> = index.files().filter(|f| f.content.is_some() && !super::index::is_secret(&f.rel)).collect();
     let n = texts.len().max(1) as f32;
-    let idf: HashMap<&str, f32> = terms
-        .iter()
-        .map(|t| {
-            let df = texts.iter().filter(|(_, c)| c.contains(t.as_str())).count() as f32;
-            (t.as_str(), (n / (df + 1.0)).ln().max(0.0) + 1.0)
-        })
-        .collect();
-
+    let mut idf = HashMap::new();
+    let mut scores = vec![0.0; texts.len()];
+    for term in &terms {
+        let hits = index.occurrences(term, &texts);
+        let weight = (n / (hits.len() as f32 + 1.0)).ln().max(0.0) + 1.0;
+        idf.insert(term.as_str(), weight);
+        for &(i, count) in hits.iter() {
+            scores[i] += (1.0 + count as f32).ln() * weight;
+        }
+    }
     let mut cands: Vec<Candidate> = Vec::new();
-    for (f, lower) in &texts {
-        let mut score = 0.0;
+    for (f, mut score) in texts.into_iter().zip(scores) {
         let mut ranges = Vec::new();
         let path_lower = f.rel.to_lowercase();
         for t in &terms {
@@ -187,14 +185,8 @@ pub fn retrieve(index: &Index, query: &str, opts: &Options) -> Retrieval {
         }
         let mut best_line = None;
         let mut best_hits = 0.0;
-        for t in &terms {
-            let c = lower.matches(t.as_str()).count();
-            if c > 0 {
-                score += (1.0 + c as f32).ln() * idf[t.as_str()];
-            }
-        }
         if ranges.is_empty() && score > 0.0 {
-            for (i, line) in lower.lines().enumerate() {
+            for (i, line) in f.lower().lines().enumerate() {
                 let hits: f32 = terms.iter().filter(|t| line.contains(t.as_str())).map(|t| idf[t.as_str()]).sum();
                 if hits > best_hits {
                     best_hits = hits;

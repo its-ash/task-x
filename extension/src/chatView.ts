@@ -43,6 +43,7 @@ import { type PluginEntry, catalog, managePlugin, newAgent, newCommand, newSkill
 import { CLAUDE_KIND, claudeModel, claudeSignIn, claudeSignOut, engine } from './claudeCode.js';
 import { ClaudeUsage } from './claudeUsage.js';
 import { AGY_KIND, AgyCli, agyModel } from './agyCli.js';
+import { ChatJobs } from './chatJobs.js';
 import { CodexUsage } from './codexUsage.js';
 import { GrokCli } from './grokCli.js';
 import { type CliEngineAdapter, type CliRunContext, CliEngineRegistry, isCliEngineId } from './cliEngines.js';
@@ -257,6 +258,7 @@ type Inbound =
   | { type: 'openDiff'; diffKey: string; path?: string }
   | { type: 'openFile'; path: string }
   | { type: 'openLink'; href: string }
+  | { type: 'jobAction'; id: string; action: 'open' | 'stop' }
   | { type: 'openTerminal'; command?: string }
   | { type: 'openActivity' }
   | { type: 'undo'; operation: number }
@@ -381,6 +383,7 @@ interface ChatTab {
 
 /** One chat tab's running task: each tab runs its own, at the same time as the others. */
 interface Run {
+  jobs: ChatJobs;
   abort: AbortController;
   started: number;
   /** Approval and question cards, shown again when the tab comes back on screen. */
@@ -1032,6 +1035,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       id: t.id,
       kind: t.kind,
       title: tabTitle(t),
+      jobs: this.runs.get(t.parent ?? t.id)?.jobs.count(t.laneTaskId) ?? 0,
       role: t.role ?? null,
       preview: t.kind === 'subagent' && !t.pinned,
       status: t.kind === 'subagent' ? t.status : this.runs.has(t.id) ? (this.runs.get(t.id)!.sleepingUntil ? 'sleeping' : 'running') : null,
@@ -1054,6 +1058,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     for (const c of run?.cards.values() ?? []) this.post({ ...c, tabId: tab.id });
     this.postQueue();
     this.postTodos();
+    this.postJobs();
   }
 
   /** Draws the chat again when it is the tab on screen. */
@@ -1519,7 +1524,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const { stallMin } = sessionLimits();
     for (const [tab, r] of this.runs) {
       if (r.abort.signal.aborted) continue;
-      if (r.approvals.size || r.questions.size || r.wakeups.size) {
+      if (r.approvals.size || r.questions.size || r.wakeups.size || r.jobs.count()) {
         r.lastActivity = now;
         continue;
       }
@@ -2530,6 +2535,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'openActivity':
         this.onOpenActivity?.();
         break;
+      case 'jobAction': {
+        const tab = this.tabs.find(t => t.id === this.activeTab);
+        const job = tab && this.runs.get(tab.parent ?? tab.id)?.jobs.get(m.id);
+        if (!job || (tab?.laneTaskId && job.taskId !== tab.laneTaskId)) break;
+        if (m.action === 'open' && job.terminal && job.state !== 'queued') this.onOpenTerminal?.(job.taskId, job.command);
+        if (m.action === 'stop' && job.endedMs === undefined) {
+          await (await this.getClient()).request('agent/cancelTool', { taskId: job.taskId, callId: job.callId }).catch(e => this.log('warn', describeError(e)));
+        }
+        break;
+      }
       case 'openTerminal':
         this.onOpenTerminal?.(this.taskId, typeof m.command === 'string' ? m.command : undefined);
         break;
@@ -2707,7 +2722,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const id = `${tab.laneTaskId}:${ev.callId}`;
         const it = tab.items.find((i): i is Extract<Item, { kind: 'tool' }> => i.kind === 'tool' && i.id === id);
         // A subagent in a worktree drew its SVG there, not in the workspace: no preview until it merges.
-        const out = { ...this.captureOutput(id, ev.tool, ev.ok, ev.output), tokens: ev.tokens, svg: tab.dir ? undefined : svgPathFrom(ev.tool, ev.ok, ev.output) };
+        const out = { ...this.captureOutput(id, ev.tool, ev.ok, ev.output), tokens: ev.tokens, jobState: ev.jobState, svg: tab.dir ? undefined : svgPathFrom(ev.tool, ev.ok, ev.output) };
         if (it) Object.assign(it, { ok: ev.ok }, out);
         else push({ kind: 'tool', id, tool: ev.tool, detail: 'not run', ok: false, ...out });
         if (it) show({ type: 'toolDone', id, ok: ev.ok, ...out });
@@ -3386,10 +3401,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     }
   }
 
+  private postJobs(): void {
+    const tab = this.tabs.find(t => t.id === this.activeTab);
+    if (!tab) return;
+    const run = this.runs.get(tab.parent ?? tab.id);
+    this.post({ type: 'jobs', tabId: tab.id, jobs: run?.jobs.list(tab.laneTaskId) ?? [] });
+  }
+
   private onEvent(e: AgentEvent, state: { assistant?: Extract<Item, { kind: 'assistant' }> }): void {
     const run = this.run;
     if (run) run.lastActivity = Date.now();
     this.trace(e);
+    if (run && this.taskId && run.jobs.update(this.taskId, e)) {
+      this.postJobs();
+      this.postTabs();
+    }
     switch (e.type) {
       case 'started': {
         const en = e.enrichment;
@@ -3463,7 +3489,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         // `tokens`: about how much this result adds to every later turn.
         const svg = svgPathFrom(e.tool, e.ok, e.output);
         const image = !svg ? this.imagePathFrom(e.ok, e.output) : undefined;
-        const out = { ...this.captureOutput(e.callId, e.tool, e.ok, e.output), tokens: e.tokens, svg, ...(image ? { image } : {}) };
+        const out = { ...this.captureOutput(e.callId, e.tool, e.ok, e.output), tokens: e.tokens, jobState: e.jobState, svg, ...(image ? { image } : {}) };
         if (it) {
           Object.assign(it, { ok: e.ok }, out);
           this.postChat({ type: 'toolDone', id: e.callId, ok: e.ok, ...out });
@@ -3545,6 +3571,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       case 'subagent': {
         const inner = e.event;
+        if (inner.type === 'toolFinished' && !inner.background && isBackgroundStart(inner.output)) break;
         const tag = `${e.name} › `;
         const sub = this.tabs.find((t) => t.laneTaskId === e.taskId);
         if (sub) this.feedSubagent(sub, inner);
@@ -3788,7 +3815,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         }
       }
       // The run is registered before anything else waits, so a second request to this tab queues behind it.
-      run = { abort, started: Date.now(), cards: new Map(), approvals: new Map(), questions: new Map(), steering: [], stalled: false, lastActivity: Date.now(), wakeups: new Set(), editMode: editMode() };
+      run = { jobs: new ChatJobs(), abort, started: Date.now(), cards: new Map(), approvals: new Map(), questions: new Map(), steering: [], stalled: false, lastActivity: Date.now(), wakeups: new Set(), editMode: editMode() };
       this.runs.set(tab, run);
     } finally {
       this.startingTabs.delete(tab);
@@ -3844,6 +3871,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (agentCompleted && pickedAgent && windowChoice().agent === pickedAgent) await setAgent(undefined);
       if (this.runs.get(tab) === run) this.runs.delete(tab);
       this.markUsed(tab);
+      this.postJobs();
       this.runsChanged();
       await this.persistAfterRun();
       this.drain();
@@ -4594,6 +4622,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 <div id="progress" role="progressbar" aria-label="Working" aria-hidden="true"></div>
 <main id="log" role="log" aria-live="polite" aria-label="Chat"></main>
 <section id="history" aria-label="Task history" hidden></section>
+<section id="jobs" class="todos" aria-label="Background tasks" hidden></section>
 <section id="changes" hidden aria-label="Changed files">
   <div class="changes-head">
     <button type="button" id="changesToggle" class="toggle" aria-expanded="true"><span class="codicon codicon-chevron-down chev" aria-hidden="true"></span><span id="changesTitle"></span><span id="changesStat" class="stat"></span></button>

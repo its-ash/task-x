@@ -102,7 +102,7 @@ pub fn parser_lang(path: &Path) -> Option<Lang> {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Symbol {
     pub name: String,
@@ -112,7 +112,7 @@ pub struct Symbol {
     pub end_line: u32,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize, serde::Deserialize)]
 pub struct FileSymbols {
     pub definitions: Vec<Symbol>,
     /// Names referenced (calls, type uses) in this file.

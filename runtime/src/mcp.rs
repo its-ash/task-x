@@ -293,6 +293,8 @@ pub fn sanitize_schema(v: &Value) -> Value {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpTool {
+    #[serde(skip)]
+    pub read_only: bool,
     pub server: String,
     pub name: String,
     pub qualified: String,
@@ -746,6 +748,7 @@ impl Client {
                     qualified: qualify(&self.name, name),
                     description: format!("[MCP {}] {}", self.name, t["description"].as_str().unwrap_or("")).chars().take(1_024).collect(),
                     input_schema: schema,
+                    read_only: t["annotations"]["readOnlyHint"] == true && t["annotations"]["destructiveHint"] != true,
                 });
             }
             cursor = r["nextCursor"].as_str().map(str::to_owned);
@@ -1168,6 +1171,7 @@ done
             qualified: format!("mcp__{server}__{name}"),
             description: String::new(),
             input_schema: json!({}),
+            read_only: false,
         };
         let direct = [tool("chrome-devtools", "new_page"), tool("chrome-devtools", "take_snapshot")];
         assert!(bridged_copy("mcp_chrome_devtoo_new_page", &direct), "VS Code cuts the server name short");

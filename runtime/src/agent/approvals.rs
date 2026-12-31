@@ -187,6 +187,7 @@ mod tests {
             qualified: crate::mcp::qualify(server, name),
             description: String::new(),
             input_schema: json!({}),
+            read_only: false,
         }
     }
 

@@ -52,12 +52,22 @@ impl Workspace {
 
     /// Like `open`, calling `progress(files seen, files parsed)` while it scans.
     pub fn open_progress(root: &Path, excludes: &[String], progress: &dyn Fn(usize, usize)) -> Result<Self, String> {
+        Self::open_cached(root, excludes, progress, None)
+    }
+
+    pub fn open_cached(root: &Path, excludes: &[String], progress: &dyn Fn(usize, usize), data_dir: Option<&Path>) -> Result<Self, String> {
         let root = root.canonicalize().map_err(|e| format!("cannot open workspace {}: {e}", root.display()))?;
         if !root.is_dir() {
             return Err(format!("{} is not a directory", root.display()));
         }
         let mut index = Index::new(root, excludes)?;
-        index.refresh_with(progress);
+        if let Some(d) = data_dir {
+            let key = crate::tools::fingerprint(&index.root().to_string_lossy());
+            index.refresh_cached(&d.join("symbols").join(format!("v1-{key:016x}.json")), progress);
+        } else {
+            index.refresh_with(progress);
+        }
+
         let mut ws = Self { project: ProjectInfo::default(), instructions: Vec::new(), index, graph: OnceLock::new(), graph_file: None };
         ws.reload_metadata();
         Ok(ws)

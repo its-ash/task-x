@@ -246,6 +246,7 @@ pub struct FileEntry {
     /// `None` for binary or oversized files and when the content budget is spent.
     pub content: Option<Arc<str>>,
     pub symbols: Arc<FileSymbols>,
+    folded: std::sync::OnceLock<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -266,7 +267,22 @@ pub struct IndexStats {
     pub skipped_dir_count: usize,
 }
 
+impl FileEntry {
+    pub(super) fn lower(&self) -> &str {
+        self.folded.get_or_init(|| self.content.as_deref().unwrap_or_default().to_lowercase())
+    }
+}
+
+fn digest(text: &str) -> String {
+    format!("{:?}", ring::digest::digest(&ring::digest::SHA256, text.as_bytes()))
+}
+
+type SymbolCache = HashMap<String, (String, FileSymbols)>;
+type Postings = Arc<Vec<(usize, usize)>>;
+
 pub struct Index {
+    cache: SymbolCache,
+    postings: std::sync::Mutex<HashMap<String, Postings>>,
     root: PathBuf,
     excludes: GlobSet,
     exclude_patterns: Vec<String>,
@@ -313,6 +329,8 @@ impl Index {
             root,
             files: BTreeMap::new(),
             defs: HashMap::new(),
+            cache: HashMap::new(),
+            postings: Default::default(),
             stats: IndexStats::default(),
             dirs: BTreeMap::new(),
         })
@@ -428,12 +446,77 @@ impl Index {
     }
 
     /// Full scan. Unchanged files (same size and mtime) keep their parsed data.
+    pub fn refresh_cached(&mut self, file: &Path, progress: &dyn Fn(usize, usize)) {
+        const MAX_CACHE: u64 = 32 * 1024 * 1024;
+        self.cache = std::fs::metadata(file)
+            .ok()
+            .filter(|m| m.len() <= MAX_CACHE)
+            .and_then(|_| std::fs::read(file).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        self.refresh_with(progress);
+        let mut saved = HashMap::new();
+        for f in self.files.values().filter(|f| !is_secret(&f.rel) && symbols::parser_lang(Path::new(&f.rel)).is_some()) {
+            if let Some(text) = &f.content {
+                saved.insert(&f.rel, (digest(text), f.symbols.as_ref()));
+            }
+        }
+        let unchanged =
+            saved.len() == self.cache.len() && saved.iter().all(|(path, (hash, _))| self.cache.get(*path).is_some_and(|(h, _)| h == hash));
+        self.cache = HashMap::new();
+        if unchanged {
+            return;
+        }
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = file.with_extension(format!(
+            "{}.{}.tmp",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos()
+        ));
+        if let Ok(mut out) = std::fs::File::create_new(&tmp) {
+            let mut writer = std::io::BufWriter::new(&mut out);
+            let ok = serde_json::to_writer(&mut writer, &saved).is_ok() && std::io::Write::flush(&mut writer).is_ok();
+            drop(writer);
+            if ok && out.metadata().is_ok_and(|m| m.len() <= MAX_CACHE) {
+                let _ = std::fs::rename(&tmp, file);
+            }
+            let _ = std::fs::remove_file(tmp);
+        }
+    }
+
+    pub(super) fn occurrences(&self, term: &str, files: &[&FileEntry]) -> Postings {
+        if let Some(v) = self.postings.lock().expect("postings").get(term) {
+            return v.clone();
+        }
+        let hits = Arc::new(
+            files
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| {
+                    let n = f.lower().matches(term).count();
+                    (n > 0).then_some((i, n))
+                })
+                .collect::<Vec<_>>(),
+        );
+        if term.len() <= 128 && hits.len() <= 8192 {
+            let mut map = self.postings.lock().expect("postings");
+            if map.len() >= 128 {
+                map.clear();
+            }
+            map.insert(term.to_owned(), hits.clone());
+        }
+        hits
+    }
+
     pub fn refresh(&mut self) {
         self.refresh_with(&|_, _| {});
     }
 
     /// Full scan that reports `(files seen, files parsed)` every `PROGRESS_EVERY` files.
     pub fn refresh_with(&mut self, progress: &dyn Fn(usize, usize)) {
+        self.postings.get_mut().expect("postings").clear();
         let mut old = std::mem::take(&mut self.files);
         let mut stats = IndexStats::default();
         let mut budget = MAX_TOTAL_CONTENT_BYTES;
@@ -502,6 +585,7 @@ impl Index {
 
     /// Incremental update for changed, created, or deleted paths (absolute or root-relative).
     pub fn update(&mut self, paths: &[PathBuf]) -> usize {
+        self.postings.get_mut().expect("postings").clear();
         let mut stats = std::mem::take(&mut self.stats);
         stats.reparsed = 0;
         let mut budget = MAX_TOTAL_CONTENT_BYTES.saturating_sub(stats.content_bytes);
@@ -586,8 +670,15 @@ impl Index {
             }
         }
         let path = Path::new(rel);
-        let mut entry =
-            FileEntry { rel: rel.to_owned(), size, mtime, language: symbols::language_name(path), content: None, symbols: Arc::default() };
+        let mut entry = FileEntry {
+            rel: rel.to_owned(),
+            size,
+            mtime,
+            language: symbols::language_name(path),
+            content: None,
+            symbols: Arc::default(),
+            folded: Default::default(),
+        };
         if size > MAX_FILE_BYTES {
             stats.skipped_large += 1;
             return Some(entry);
@@ -607,7 +698,12 @@ impl Index {
         *budget -= text.len() as u64;
         stats.reparsed += 1;
         if let Some(lang) = symbols::parser_lang(path) {
-            entry.symbols = Arc::new(symbols::extract(lang, &text));
+            if let Some((_, symbols)) = self.cache.get(rel).filter(|(hash, _)| !is_secret(rel) && *hash == digest(&text)) {
+                entry.symbols = Arc::new(symbols.clone());
+                stats.reparsed -= 1;
+            } else {
+                entry.symbols = Arc::new(symbols::extract(lang, &text));
+            }
         }
         entry.content = Some(text.into());
         Some(entry)
@@ -815,6 +911,32 @@ pub(crate) mod tests {
 
     /// Performance guard: a few thousand source files index and re-scan quickly. The second scan must
     /// reuse parsed data for unchanged files.
+    #[test]
+    fn warm_cache_verifies_content_and_search_drops_stale_postings() {
+        let root = temp_repo(&[("a.rs", "fn alpha() {}")]);
+        let cache = root.with_extension("symbols.json");
+        let mut idx = Index::new(root.clone(), &[]).unwrap();
+        idx.refresh_cached(&cache, &|_, _| {});
+        assert_eq!(idx.stats().reparsed, 1);
+        let mut idx = Index::new(root.clone(), &[]).unwrap();
+        idx.refresh_cached(&cache, &|_, _| {});
+        assert_eq!(idx.stats().reparsed, 0);
+        assert_eq!(idx.definitions("alpha").len(), 1);
+        let query = |idx: &Index| {
+            super::super::retrieve::retrieve(idx, "alpha", &super::super::retrieve::Options { budget_tokens: 2000, focus_paths: &[] })
+        };
+        assert!(!query(&idx).snippets.is_empty());
+        fs::write(root.join("a.rs"), "fn longer() {}").unwrap();
+        idx.update(&[root.join("a.rs")]);
+        assert!(query(&idx).snippets.is_empty());
+        let mut idx = Index::new(root.clone(), &[]).unwrap();
+        idx.refresh_cached(&cache, &|_, _| {});
+        assert_eq!(idx.stats().reparsed, 1);
+        assert_eq!(idx.definitions("longer").len(), 1);
+        fs::remove_file(cache).ok();
+        fs::remove_dir_all(root).ok();
+    }
+
     #[test]
     fn indexes_a_large_repository_quickly() {
         let files: Vec<(String, String)> = (0..3_000)

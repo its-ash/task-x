@@ -91,6 +91,13 @@ pub fn tools() -> Vec<ToolDef> {
             find_symbol,
         ),
         tool(
+            "explore_code",
+            "Get definitions, references, affected callers and related test files together for one exact symbol.",
+            Read,
+            || object(json!({"name":{"type":"string"},"limit":int("References to show (default 12)",1)}), &["name"]),
+            explore_code,
+        ),
+        tool(
             "find_definition",
             "Find the exact definition(s) of a symbol with a short excerpt.",
             Read,
@@ -299,23 +306,65 @@ fn multi_search(c: &ToolCtx, input: Value) -> ToolResult {
         return Err(ToolError::invalid(format!("searches must have 1..={MAX_SEARCHES} items")));
     }
     let limit = i.limit.unwrap_or(MULTI_LIMIT).clamp(1, MAX_LIMIT);
-    let results: Vec<Value> = i
-        .searches
-        .iter()
-        .map(|s| {
-            let glob = s.glob.as_deref().or(i.glob.as_deref());
-            let r = build_regex(&s.pattern, s.literal.unwrap_or(i.literal), s.case_sensitive.unwrap_or(i.case_sensitive))
-                .and_then(|re| grep(c, &re, glob, limit, 0));
-            match r {
-                Ok(mut v) => {
-                    v["pattern"] = json!(s.pattern);
-                    v
-                }
-                Err(e) => json!({ "pattern": s.pattern, "error": e }),
+    let mut results = Vec::new();
+    let mut plans = Vec::new();
+    for (idx, search) in i.searches.iter().enumerate() {
+        let compiled = build_regex(&search.pattern, search.literal.unwrap_or(i.literal), search.case_sensitive.unwrap_or(i.case_sensitive))
+            .and_then(|re| {
+                let glob = search.glob.as_deref().or(i.glob.as_deref()).map(|g| globset([g]).map_err(ToolError::invalid)).transpose()?;
+                Ok((idx, re, glob))
+            });
+        match compiled {
+            Ok(plan) => {
+                plans.push(plan);
+                results.push(json!({"pattern":search.pattern,"matches":[],"total":0,"offset":0,"more":false}));
             }
-        })
-        .collect();
-    Ok(json!({ "results": results }))
+            Err(e) => results.push(json!({"pattern":search.pattern,"error":e})),
+        }
+    }
+    let mut totals = vec![0usize; results.len()];
+    c.with_workspace(|w| -> ToolResult {
+        let mut active = Vec::with_capacity(plans.len());
+        for f in w.index.files() {
+            c.check_cancel()?;
+            active.clear();
+            active.extend(plans.iter().filter(|(_, re, glob)| {
+                glob.as_ref().is_none_or(|g| g.is_match(&f.rel)) && f.content.as_ref().is_none_or(|text| re.is_match(text))
+            }));
+            if active.is_empty() {
+                continue;
+            }
+            let mut add = |n: usize, line: &str| {
+                for &&(idx, ref re, _) in &active {
+                    if let Some(m) = re.find(line) {
+                        if totals[idx] < limit {
+                            results[idx]["matches"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(json!({"path":f.rel,"line":n,"excerpt":excerpt_at(line,m.start())}));
+                        }
+                        totals[idx] += 1;
+                    }
+                }
+                true
+            };
+            if let Some(text) = &f.content {
+                for (n, line) in text.lines().enumerate() {
+                    add(n + 1, line);
+                }
+            } else if f.size > MAX_FILE_BYTES && f.size <= stream::MAX_BYTES {
+                let abs = w.index.root().join(&f.rel);
+                if stream::is_text(&abs).unwrap_or(false) {
+                    let _ = stream::each_line(&abs, &c.cancel, add);
+                }
+            }
+        }
+        for (idx, _, _) in plans {
+            results[idx]["total"] = json!(totals[idx]);
+            results[idx]["more"] = json!(totals[idx] > limit);
+        }
+        Ok(json!({"results":results}))
+    })?
 }
 
 fn search_text(c: &ToolCtx, input: Value) -> ToolResult {
@@ -401,6 +450,46 @@ fn find_symbol(c: &ToolCtx, input: Value) -> ToolResult {
         let total = hits.len();
         json!({ "symbols": hits.into_iter().take(limit).map(|h| h.1).collect::<Vec<_>>(), "total": total })
     })
+}
+
+fn explore_code(c: &ToolCtx, input: Value) -> ToolResult {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Query {
+        name: String,
+        limit: Option<usize>,
+    }
+    let q: Query = parse(input)?;
+    let refs = find_references(c, json!({"name":q.name,"limit":q.limit.unwrap_or(12).clamp(1,40)}))?;
+    let defs = match find_definition(c, json!({"name":q.name})) {
+        Ok(v) => v,
+        Err(e) if e.kind == ToolErrorKind::NotFound => json!({"definitions":[]}),
+        Err(e) => return Err(e),
+    };
+    let graph = c.with_workspace(|w| w.graph())?;
+    let mut affected = std::collections::BTreeSet::new();
+    for d in defs["definitions"].as_array().into_iter().flatten().take(5) {
+        if let Some(edges) = d["path"].as_str().and_then(|path| graph.neighbors(path)) {
+            for row in edges["usedBy"].as_array().into_iter().flatten().take(40) {
+                if let Some(path) = row["path"].as_str() {
+                    affected.insert(path.to_owned());
+                }
+            }
+        }
+    }
+    for row in refs["matches"].as_array().into_iter().flatten().filter(|r| r["isDefinition"] == false) {
+        if let Some(path) = row["path"].as_str() {
+            affected.insert(path.to_owned());
+        }
+    }
+    let tests: Vec<_> = affected
+        .iter()
+        .filter(|p| p.split(['/', '.', '_', '-']).any(|part| matches!(part, "test" | "tests" | "spec" | "__tests__")))
+        .take(12)
+        .collect();
+    Ok(
+        json!({"definitions":defs["definitions"].as_array().unwrap().iter().take(8).collect::<Vec<_>>(),"references":refs,"potentiallyAffected":affected.iter().take(30).collect::<Vec<_>>(),"relatedTests":tests}),
+    )
 }
 
 fn find_definition(c: &ToolCtx, input: Value) -> ToolResult {
@@ -495,6 +584,15 @@ mod multi_tests {
 mod tests {
     use super::super::tests::{ctx, run};
     use super::*;
+
+    #[test]
+    fn explore_code_combines_definitions_references_and_related_tests() {
+        let c = ctx(&[("src/a.rs", "pub fn compute() {}"), ("tests/unit.rs", "fn test_it() { compute(); }")]);
+        let result = run(&c, "explore_code", json!({"name":"compute"})).unwrap();
+        assert_eq!(result["definitions"][0]["path"], "src/a.rs");
+        assert_eq!(result["references"]["total"], 2);
+        assert_eq!(result["relatedTests"][0], "tests/unit.rs");
+    }
 
     #[test]
     fn text_regex_and_pagination() {

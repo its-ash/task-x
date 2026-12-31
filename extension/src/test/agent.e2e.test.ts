@@ -38,7 +38,11 @@ before(async () => {
       const toolResults = msgs.filter((m) => m.role === 'tool').length;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const asking = msgs.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('ASK_TEST'));
-      if (asking && toolResults === 0) {
+      const job = msgs.some(m => m.role === 'user' && JSON.stringify(m.content).includes('JOB_TEST'));
+      if (job && toolResults === 0) {
+        const args = JSON.stringify({ command: ['echo', 'ready'], background: true });
+        res.write(sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'job_test', function: { name: 'run_command', arguments: args } }] }, finish_reason: 'tool_calls' }] }));
+      } else if (asking && toolResults === 0) {
         const args = JSON.stringify({ questions: [{ question: 'Which indent?', type: 'radio', options: ['tabs', 'spaces'] }] });
         res.write(sse({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call_ask', function: { name: 'ask_user', arguments: args } }] }, finish_reason: 'tool_calls' }] }));
       } else if (asking) {
@@ -232,4 +236,26 @@ test('session screens: HTML export, timeline restore, approvals, active agents',
   const { agents } = await rt.client.request<{ agents: AgentState[] }>('agent/active');
   assert.ok(agents.some((x) => x.taskId === 'e2eScreens' && !x.running));
   await rt.client.request('edits/revert', {});
+});
+
+test('a background command emits ordered state changes and one completion', { skip: !binary && 'runtime not built' }, async () => {
+  const states: string[] = [];
+  rt.client.onRequest('agent/requestApproval', async () => ({ decision: 'allow' }));
+  const off = rt.client.onNotification('agent/event', p => {
+    const { taskId, event } = p as AgentEventParams;
+    if (taskId !== 'jobLifecycle') return;
+    if (event.type === 'toolBackground') states.push(event.state);
+    if (event.type === 'toolFinished') states.push(event.jobState ?? 'unknown');
+  });
+  try {
+    const summary = await rt.client.request<AgentSummary>('agent/run', {
+      prompt: 'JOB_TEST', taskId: 'jobLifecycle', chatMode: 'agent',
+      provider: { kind: 'openaiCompatible', model: 'mock', baseUrl: base, apiKey: 'k', timeoutMs: 5000 },
+      policy: { mode: 'askBeforeEdit' },
+    });
+    assert.equal(summary.status, 'completed');
+    assert.deepEqual(states, ['queued', 'running', 'finished']);
+  } finally {
+    off();
+  }
 });

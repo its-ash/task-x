@@ -106,6 +106,18 @@ This file records the state of the work between sessions. Mark an item done only
 | [67 Other clients](docs/shared-runtime.md#67-other-clients) | Tested locally | Shared relay socket with targeted mobile requests. CLI and Chrome unchanged. |
 | [68 Machines and mobile documents](docs/shared-runtime.md#68-machines-and-mobile-documents) | Built and tested locally | Grouped dashboard, additional machine pairing and Markdown reader. Production rollout and phone check pending. |
 
+## Phase 69 – Background work and indexing
+
+| Area | Verification | Scope |
+|---|---|---|
+| Agent scheduling | 377 Rust unit tests and 15 protocol tests passed. Clippy passed with warnings denied. | Bounded reads, command history, explicit dependencies, queued cancellation, validation results and stale checks. Shared limits apply inside one runtime process. |
+| Index and search | Local tests passed for symbol reuse, invalidation, multiple queries and `explore_code`. | The runtime validates cached symbols against file contents. Search postings stay in memory. The extension sends debounced file events and the runtime reconciles external command changes. |
+| Chat and subagent tabs | 84 extension tests passed with the rebuilt runtime. Headless Chrome checks passed at 320 px in dark mode and 260 px in high contrast. A live Extension Development Host check remains open. | Task counts, timers, terminal access, cancellation, tab isolation and collapsed state. |
+
+Run `npm --prefix extension run benchmark` after bundling a release runtime. Pass an earlier binary with `-- /absolute/path/to/binary` to compare both versions on the same local files. The benchmark uses temporary workspace and data directories.
+
+Across three local comparisons on 213 tracked files, median reopen time went from 744 ms to 28 ms. The median of the three repeated retrieval medians went from 46.5 ms to 16.4 ms. Each retrieval series had 21 samples. Cold opens and multi-pattern searches varied between trials. These measurements exclude model calls and the Extension Host.
+
 ## What each phase delivers
 
 - **Team**:
@@ -162,12 +174,12 @@ This file records the state of the work between sessions. Mark an item done only
 4. A Windows sandbox (commands run without one there).
 5. Prices for providers other than Anthropic: they need `task-x.pricing` rules; until then their tokens show as unpriced.
 6. Binary files in a worktree merge are applied by git but are not in the edit log, so undo does not restore them.
-7. Requested agent features not yet built, in build order (each needs its own design and tests). Already in place: the token and call budgets with a forced final summary (`max_total_tokens`, `synthesize`), error classes (`errors.rs`, `tools::ErrorClass`), edit-log checkpoints, batched tool execution (`join_all` in `run_calls`), and the token savers of phase 26 (prompt caching, `read_log`, repeated reads, the lazy tool list, `summarize_file`, and project memory).
-   - First: incremental re-indexing with a debounced watcher, and a persisted graph with a version check; a tool execution hook layer that unifies approval, budget, logging, and provenance; the blast-radius gate.
+7. Requested agent features not yet built, in build order (each needs its own design and tests). Already in place: the token and call budgets with a forced final summary (`max_total_tokens`, `synthesize`), error classes (`errors.rs`, `tools::ErrorClass`), edit-log checkpoints, bounded parallel reads in `run_calls`, and the token savers of phase 26 (prompt caching, `read_log`, repeated reads, the lazy tool list, `summarize_file`, and project memory).
+   - Add a check for the impact of edits across dependent modules.
    - Second: query classification; graph tools as agent tools; graph-driven context loading; ranked repo map.
    - Third: cross-session memory as a searchable store (SQLite or JSONL is a decision still open) — `remember` and `.task-x/memory.md` now carry short facts into every task, but there is no recall, search, or pruning of old notes; BM25 fallback; retrieval provenance log; typed tool results.
    - Fourth: self-evolving skills; scheduled jobs; self-evaluation loop; edge-weighted impact scoring; schema validation and prompt versioning.
-   - Last: parallel tool calls within a turn beyond the current batching; real-model tests for Team mode and the Logs panel.
+   - Exercise Team mode and the Logs panel with real models.
    - Query classification (structural, semantic, hybrid with reciprocal rank fusion) and graph tools (`call_graph`, `module_summary`, `imports_of`, `symbol_definition`). `find_definition`, `find_references`, and `get_dependencies` already exist.
    - Token-budgeted PageRank repository map at session start; graph-driven context loading; a blast-radius gate on edits.
    - Cross-session memory recall beyond the 6,000-character `.task-x/memory.md` block (`remember`); self-evolving skill patches; agent self-evaluation.
@@ -175,4 +187,3 @@ This file records the state of the work between sessions. Mark an item done only
    - BM25 fallback when embeddings are unavailable; edge-weighted impact scoring; retrieval provenance view.
    - Scheduled jobs, a watch-mode daemon, and multi-channel output (webhook, file).
    - Checkpoint-resumable runs and tool-level cost breakdowns; prompt and tool versioning.
-   - Incremental re-indexing: `Index::update(paths)` re-parses changed paths, but there is no mtime or content-hash scan and no debounced watcher. The graph is rebuilt in memory, so there is no persisted graph whose `GRAPH_ENGINE_VERSION` needs checking.

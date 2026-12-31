@@ -2896,3 +2896,12 @@ body.vscode-high-contrast-light .action:hover:not(:disabled) {
   outline: 1px dashed var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
   outline-offset: -1px;
 }
+
+#jobs { flex: none; margin: 0 10px 6px; }
+body[data-view="history"] #jobs { display: none; }
+.job-list { max-height: 18vh; }
+.job-row { display: flex; align-items: center; gap: 7px; padding: 2px 4px; min-height: 23px; font-size: 11px; }
+.job-time, .job-status { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+.job-command { min-width: 0; flex: 1; padding: 3px 5px; border-radius: var(--radius-sm); background: transparent; color: inherit; text-align: left; font: 12px var(--vscode-editor-font-family); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.job-command:enabled:hover { background: var(--hover-bg); cursor: pointer; }
+.job-alert { color: var(--vscode-editorWarning-foreground); }

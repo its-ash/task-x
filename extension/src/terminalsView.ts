@@ -195,7 +195,7 @@ export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disp
     const norm = command?.trim();
     const match =
       (taskId && norm ? all.find((p) => p.taskId === taskId && (p.command === norm || p.command.includes(norm) || norm.includes(p.command))) : undefined) ??
-      (norm ? all.find((p) => p.command === norm || p.command.includes(norm) || norm.includes(p.command)) : undefined) ??
+      (!taskId && norm ? all.find((p) => p.command === norm || p.command.includes(norm) || norm.includes(p.command)) : undefined) ??
       (taskId ? all.find((p) => p.taskId === taskId && p.status === 'running') ?? all.find((p) => p.taskId === taskId) : undefined);
     if (match) {
       this.open({ kind: 'proc', proc: match });

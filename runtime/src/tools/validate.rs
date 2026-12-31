@@ -67,7 +67,7 @@ pub fn tools() -> Vec<ToolDef> {
         def("run_linter", "Run the project's linter.", 300, choose_schema, |c, i| run_kind(c, i, Kind::Lint)),
         def(
             "run_tests",
-            "Run the project's tests. `args` are appended to the test command (e.g. a test name filter).",
+            "Run the project's tests. In agent mode the result arrives automatically in the background. Continue independent work. `args` are appended to the test command (e.g. a test name filter).",
             600,
             || {
                 object(
@@ -77,7 +77,13 @@ pub fn tools() -> Vec<ToolDef> {
             },
             |c, i| run_kind(c, i, Kind::Test),
         ),
-        def("check_build", "Build or compile the project to check for errors.", 600, choose_schema, |c, i| run_kind(c, i, Kind::Build)),
+        def(
+            "check_build",
+            "Build the project. In agent mode results arrive automatically in the background. Continue independent work.",
+            600,
+            choose_schema,
+            |c, i| run_kind(c, i, Kind::Build),
+        ),
         def(
             "get_diagnostics",
             "Type-check or build the project and return parsed errors and warnings with file and line.",
@@ -125,6 +131,22 @@ fn pick(c: &ToolCtx, kind: Kind, index: usize) -> Result<(Command, Vec<Command>)
         )
     })?;
     Ok((cmd, all))
+}
+
+pub(crate) fn planned(c: &ToolCtx, tool: &str, input: Value) -> Result<Command, ToolError> {
+    let i: In = parse(input)?;
+    let kind = match tool {
+        "run_tests" => Kind::Test,
+        "check_build" => Kind::Build,
+        "get_diagnostics" => Kind::Typecheck,
+        "run_linter" => Kind::Lint,
+        _ => return Err(ToolError::invalid("unknown check")),
+    };
+    if !matches!(kind, Kind::Test) && !i.args.is_empty() {
+        return Err(ToolError::invalid("args are only accepted by run_tests"));
+    }
+    validate_args(&i.args)?;
+    Ok(pick(c, kind, i.index.unwrap_or_default())?.0)
 }
 
 fn execute(c: &ToolCtx, cmd: &Command, extra: &[String], timeout: Duration) -> Result<exec::Output, ToolError> {
@@ -175,7 +197,6 @@ fn run_kind(c: &ToolCtx, input: Value, kind: Kind) -> ToolResult {
         if let Some(w) = c.workspace.write().expect("workspace lock").as_mut() {
             let _ = w.rescan();
         }
-        c.seen.lock().expect("seen lock").clear();
     }
     Ok(json!({ "result": out, "available": all.iter().map(|c| c.argv.join(" ")).collect::<Vec<_>>() }))
 }
@@ -358,6 +379,12 @@ struct RunIn {
     background: bool,
 }
 
+pub(crate) fn reconcile(c: &ToolCtx) {
+    if let Some(w) = c.workspace.write().expect("workspace lock").as_mut() {
+        w.rescan();
+    }
+}
+
 fn run_command(c: &ToolCtx, input: Value) -> ToolResult {
     run(c, input, false)
 }
@@ -409,10 +436,7 @@ fn run(c: &ToolCtx, input: Value, check: bool) -> ToolResult {
         return Ok(json!({ "result": out }));
     }
     // Commands can change files: refresh the index and require re-reads before edits.
-    if let Some(w) = c.workspace.write().expect("workspace lock").as_mut() {
-        let _ = w.rescan();
-    }
-    c.seen.lock().expect("seen lock").clear();
+    reconcile(c);
     Ok(json!({ "result": out }))
 }
 

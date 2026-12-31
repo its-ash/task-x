@@ -692,7 +692,8 @@ export type AgentEvent =
   | { type: 'assistantMessage'; text: string; toolCalls: number }
   | { type: 'retry'; attempt: number; reason: string; waitMs: number; discardText?: boolean }
   | { type: 'toolStarted'; callId: string; tool: string; input: Record<string, unknown>; permission: string }
-  | { type: 'toolFinished'; callId: string; tool: string; ok: boolean; output: string; background?: boolean; tokens?: number }
+  | { type: 'toolBackground'; callId: string; tool: string; command: string; state: 'queued' | 'running' }
+  | { type: 'toolFinished'; callId: string; tool: string; ok: boolean; output: string; background?: boolean; tokens?: number; durationMs?: number; jobState?: 'finished' | 'failed' | 'timedOut' | 'cancelled' | 'outdated' }
   | { type: 'approvalRequested'; callId: string; tool: string }
   | { type: 'approvalResolved'; callId: string; decision: string }
   | { type: 'fileChanged'; path: string; diff: string; operation: number | null }

@@ -14,7 +14,7 @@
     read_file: 'Read', read_range: 'Read', read_multiple_files: 'Read files', read_symbol: 'Read symbol', get_file_outline: 'Outlined',
     list_files: 'Listed', find_files: 'Found files', get_file_tree: 'Listed tree', get_file_metadata: 'Inspected', detect_language: 'Inspected',
     get_project_structure: 'Inspected project', search_text: 'Searched', search_regex: 'Searched', find_all: 'Searched', find_symbol: 'Found symbol',
-    find_definition: 'Found definition', find_references: 'Found references', search_files_by_content: 'Searched', replace_text: 'Edited',
+    explore_code: 'Explored code', find_definition: 'Found definition', find_references: 'Found references', search_files_by_content: 'Searched', replace_text: 'Edited',
     replace_all: 'Edited', insert_at_line: 'Edited', delete_range: 'Edited', apply_patch: 'Patched', create_file: 'Created', rename_file: 'Renamed',
     delete_file: 'Deleted', git_status: 'Git status', git_diff: 'Git diff', git_log: 'Git log', git_show: 'Git show', get_changed_files: 'Changed files',
     get_file_history: 'File history', format_code: 'Formatted', run_linter: 'Linted', run_tests: 'Ran tests', check_build: 'Built',
@@ -1830,7 +1830,7 @@
         const tool = full.replace(/^mcp__task-x__/, '');
         const plain = TOOL_LABELS[tool] || tool.replace(/^mcp__([^_]+)__/, '$1: ');
         if (tool === 'browser') row.classList.add('browser');
-        const label = (owner ? owner + ' › ' : '') + toolStateLabel(tool, plain, st);
+        const label = ({ outdated: 'Outdated · ', timedOut: 'Timed out · ', cancelled: 'Stopped · ' }[it.jobState] || '') + (owner ? owner + ' › ' : '') + toolStateLabel(tool, plain, st);
         // A running or failed edit shows as a row; once it succeeds, its edit card replaces the row.
         if (EDIT_TOOLS.has(tool)) { row.dataset.edit = '1'; if (it.ok === true) row.classList.add('quiet'); }
         const lab = el('span', 'label', label);
@@ -2497,6 +2497,45 @@
   // ---------- Context chips: the active file and selection that go with the message ----------
   const ctxRow = $('ctx'), indexBtn = $('indexBtn');
   // #7: the agent's plan, ticked off as it works. Collapses to one line; the open item shows first.
+  let jobsOpen = true;
+  let jobTimer;
+  function renderJobs(jobs) {
+    const box = $('jobs');
+    clearInterval(jobTimer);
+    box.hidden = !jobs.length;
+    if (!jobs.length) return box.replaceChildren();
+    const active = jobs.filter(j => j.endedMs === undefined).length;
+    const failed = jobs.filter(j => j.endedMs !== undefined && j.state !== 'finished').length;
+    const head = button('todos-head', [
+      icon(jobsOpen ? 'chevron-down' : 'chevron-right'), icon('terminal', 'todos-icon'),
+      el('span', 'todos-title', 'Background tasks'),
+      ...(failed ? [el('span', 'job-alert', `${failed} to review`)] : []),
+      el('span', 'todos-count', active ? `${active} active` : 'Done'),
+    ], () => { jobsOpen = !jobsOpen; renderJobs(jobs); }, 'Toggle background tasks');
+    head.setAttribute('aria-expanded', String(jobsOpen));
+    const list = el('ul', 'todos-list job-list');
+    list.hidden = !jobsOpen;
+    const clocks = [];
+    for (const job of jobs) {
+      const row = el('li', 'job-row');
+      const action = name => vscode.postMessage({ type: 'jobAction', id: job.id, action: name });
+      const status = { queued: 'Queued', running: 'Running', finished: 'Done', failed: 'Failed', timedOut: 'Timed out', outdated: 'Outdated', cancelled: 'Stopped' }[job.state];
+      const label = el('span', 'job-status', status);
+      if (job.endedMs && job.state !== 'finished') label.classList.add('job-alert');
+      const time = el('span', 'job-time', elapsed(job));
+      const cmd = button('job-command', el('span', '', job.command), () => action('open'), job.command);
+      cmd.disabled = !job.terminal || job.state === 'queued';
+      row.append(label, cmd, time);
+      if (!job.endedMs) {
+        clocks.push(() => { time.textContent = elapsed(job); });
+        row.append(button('action', icon('debug-stop'), () => action('stop'), 'Stop ' + job.command));
+      }
+      list.append(row);
+    }
+    if (jobsOpen && active) jobTimer = setInterval(() => clocks.forEach(update => update()), 1000);
+    box.replaceChildren(head, list);
+  }
+
   const todosBox = $('todos');
   let todosOpen = true;
   function renderTodos(list) {
@@ -2869,6 +2908,12 @@
       const close = button('tab-close', icon('close'), (e) => { e.stopPropagation(); closeTab(t.id); }, `Close ${t.title}`);
       close.tabIndex = -1;
       tab.append(mark, el('span', 'tab-title', t.title));
+      if (t.jobs) {
+        const count = el('span', 'todos-count', String(t.jobs));
+        count.title = t.jobs === 1 ? '1 background task' : `${t.jobs} background tasks`;
+        tab.title += ' · ' + count.title;
+        tab.append(count);
+      }
       // The running chat: its elapsed time, and Stop in place of Close.
       if (t.started) {
         const time = el('span', 'tab-time');
@@ -3701,7 +3746,7 @@
 
   // ---------- Messages from the extension ----------
   const TAB_SCOPED = new Set([
-    'history', 'item', 'delta', 'toolDone', 'svgImage', 'approval', 'approvalDone',
+    'jobs', 'history', 'item', 'delta', 'toolDone', 'svgImage', 'approval', 'approvalDone',
     'questions', 'questionsDone', 'laneUpdate', 'usage', 'tokens', 'contextUsage',
     'clearDraft', 'setInput', 'restorable',
   ]);
@@ -3775,7 +3820,7 @@
         for (let i = visibleTurns.length - 1; i >= 0; i--) {
           const it = visibleTurns[i].items.find((x) => x.kind === 'tool' && x.id === m.id);
           if (it) {
-            Object.assign(it, { ok: m.ok, output: m.output, outputCut: m.outputCut, tokens: m.tokens, svg: m.svg, image: m.image, ...(m.browser ? { browser: m.browser } : {}) });
+            Object.assign(it, { ok: m.ok, jobState: m.jobState, output: m.output, outputCut: m.outputCut, tokens: m.tokens, svg: m.svg, image: m.image, ...(m.browser ? { browser: m.browser } : {}) });
             break;
           }
         }
@@ -3790,7 +3835,7 @@
             const [owner, full] = rawTool.includes(' › ') ? rawTool.split(' › ') : [null, rawTool];
             const cleanTool = full.replace(/^mcp__task-x__/, '');
             const plain = TOOL_LABELS[cleanTool] || cleanTool.replace(/^mcp__([^_]+)__/, '$1: ');
-            labEl.textContent = (owner ? owner + ' › ' : '') + toolStateLabel(cleanTool, plain, m.ok ? 'ok' : 'fail');
+            labEl.textContent = ({ outdated: 'Outdated · ', timedOut: 'Timed out · ', cancelled: 'Stopped · ' }[m.jobState] || '') + (owner ? owner + ' › ' : '') + toolStateLabel(cleanTool, plain, m.ok ? 'ok' : 'fail');
           }
           if (m.browser && !row.querySelector('.browser-where')) row.querySelector('.label')?.after(browserChip(m.browser));
           attachOutput(row, m.id, row.querySelector('.label')?.dataset.tool || '', m.ok, m.output, m.outputCut);
@@ -3866,6 +3911,7 @@
         }
         break;
       }
+      case 'jobs': renderJobs(m.jobs); break;
       case 'todos':
         renderTodos(m.todos);
         break;
