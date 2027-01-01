@@ -102,7 +102,7 @@ export function registerVscodeFeatures(ctx: vscode.ExtensionContext, chat: ChatV
         const helper = usable(await helperProvider(ctx.secrets));
         const active = chat.activeEngine === 'anvil' ? usable(await providerConfig(ctx.secrets).catch(() => undefined)) : undefined;
         const provider = helper ?? active ?? usable(await providerConfig(ctx.secrets).catch(() => undefined));
-        const cliFallback = provider ? undefined : chat.cliFallback();
+        const cliFallback = provider ? undefined : await chat.cliFallback();
         if (!provider && !cliFallback) throw new Error('No model configured. Select a model or install Claude Code / Antigravity CLI.');
         const cut = diff.length > MAX_DIFF_CHARS ? `${diff.slice(0, MAX_DIFF_CHARS)}\n[diff cut at ${MAX_DIFF_CHARS} characters]` : diff;
         const r = await (await getClient()).request<{ text: string }>('provider/complete', {

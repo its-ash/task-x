@@ -182,7 +182,7 @@
   }
   // Every word of the query must appear in the model id, its provider, its size, or its capabilities.
   const hits = (query, m, g) => {
-    const hay = `${m.id} ${g.label} ${m.details} ${m.caps.join(' ')}`.toLowerCase();
+    const hay = `${m.id} ${m.displayName || ''} ${g.label} ${m.details} ${m.caps.join(' ')}`.toLowerCase();
     return query.split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
   };
   // The picker is refilled when the model lists, the query, or the provider page change.
@@ -229,7 +229,7 @@
     // The name gets the whole first line; size, context, and capabilities go on the line below it.
     const sub = [showProvider ? g.label : '', m.details].filter(Boolean).join(' · ');
     if (sub) meta.append(el('span', 'model-sub', sub));
-    b.append(icon('check', 'check'), el('span', 'title', m.id));
+    b.append(icon('check', 'check'), el('span', 'title', m.displayName || m.id));
     if (meta.childNodes.length) b.append(meta);
     b.title = [m.id, m.ctx && `${m.ctx} context`, m.caps.map((c) => CAPS[c]?.[1] ?? c).join(', '), m.details].filter(Boolean).join(' · ');
     b.addEventListener('click', () => { b.closest('.menu')?.hidePopover(); onSelect(); });
@@ -333,7 +333,7 @@
     // A model id the list does not have can still be set, for the open provider page or the current provider.
     const raw = q.value.trim();
     const base = all ? (current ?? state.active) : { kind: modelMenu.tab };
-    if (raw && base && groupAllowed(target, base.kind) && !menuGroups().some((g) => g.kind === base.kind && g.models.some((m) => sameModel(m.id, raw)))) {
+    if (raw && base && base.kind !== 'claudeCode' && groupAllowed(target, base.kind) && !menuGroups().some((g) => g.kind === base.kind && g.models.some((m) => sameModel(m.id, raw)))) {
       menuItem(list, { icon: 'add', title: `Use "${raw}"`, desc: `Set this model id for ${menuGroups().find((g) => g.kind === base.kind)?.label ?? 'the current provider'}.`, onSelect: () => pick(base.kind, raw) });
     }
     if (focused) q.focus();
@@ -2431,7 +2431,8 @@
   const fmtWindow = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
   function renderToolbar() {
     if (state.busy !== lastBusy) { lastBusy = state.busy; if (!state.busy) log.querySelectorAll('.tool-stop').forEach((b) => b.remove()); }
-    const model = state.active?.model || 'Pick a model';
+    const modelName = (choice) => state.modelGroups.find((g) => g.kind === choice?.kind)?.models.find((m) => m.id === choice.model)?.displayName || choice?.model;
+    const model = modelName(state.active) || 'Pick a model';
     const win = state.active?.window;
     const act = state.active;
     if (act?.model) tintBrand(modelBtn, act, act.model);
@@ -2446,7 +2447,7 @@
     // Loop Mode shows only its Think and Loop models in place of the chat model.
     nightPlanBtn.hidden = nightLoopBtn.hidden = !state.night;
     modelBtn.hidden = !!state.night;
-    nightPlanBtn.replaceChildren(icon('lightbulb'), el('span', 'text', `Think: ${state.nightPlanner?.model || 'none'}`), icon('chevron-down'));
+    nightPlanBtn.replaceChildren(icon('lightbulb'), el('span', 'text', `Think: ${modelName(state.nightPlanner) || 'none'}`), icon('chevron-down'));
     nightPlanBtn.title = `Loop Mode Think model: splits each request into a todo list in todo.md. None: the Loop model works on the whole request.`;
     nightLoopBtn.replaceChildren(icon('sync'), el('span', 'text', `Loop: ${state.nightWorker?.model || 'chat model'}`), icon('chevron-down'));
     nightLoopBtn.title = 'Loop Mode Loop model: works on one todo.md item per run, checks it off, and retries until each item is done. Unset: the chat model.';

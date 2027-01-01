@@ -112,7 +112,7 @@ export class BackgroundTasks implements vscode.Disposable {
           withTaskXHints: (text: string) => text, onStatusChanged: () => this.chat.refreshStatus(),
         };
         await adapter.beforeRun?.(context);
-        const params = adapter.buildParams({ ...context, prompt, taskId: task.id, cliPath, model, images: [] });
+        const params = await adapter.buildParams({ ...context, prompt, taskId: task.id, cliPath, model, images: [] });
         task.summary = await client.request<AgentSummary>(adapter.rpcMethod, params, { signal });
         if (adapter.refreshOnFinally) void adapter.refreshUsage(true);
         else adapter.recordRun(task.summary);

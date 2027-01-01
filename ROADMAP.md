@@ -96,7 +96,7 @@ This file records the state of the work between sessions. Mark an item done only
 
 | Phase | Status | Change |
 |---|---|---|
-| [60 Model selection](docs/shared-runtime.md#60-model-selection) | Tested locally | Profile default with workspace and chat overrides. |
+| [60 Model selection](docs/shared-runtime.md#60-model-selection) | Tested locally with Claude Code 2.1.358 and headless Chrome | Profile default with workspace and chat overrides. The Claude Code picker showed all 15 choices from the installed CLI and rejected unlisted IDs. |
 | [61 Local service](docs/shared-runtime.md#61-local-service) | Tested locally | One local coordinator per profile, private socket and standalone fallback. |
 | [62 Models and usage](docs/shared-runtime.md#62-models-and-usage) | Tested locally | Five clients share a lookup. Daily totals deduplicate reported runs. |
 | [63 Workspace isolation](docs/shared-runtime.md#63-workspace-isolation) | Tested locally | Separate window workers and scoped task stores. |

@@ -4,7 +4,7 @@
 import * as vscode from 'vscode';
 import { AGY_CONVERSATIONS_KEY, AGY_KIND, AGY_LABEL, type AgyCli, agyModel, agyPermissions, findAgy } from './agyCli.js';
 import { type LimitSummary, formatCredits, resetAt, resetIn } from './agyUsageFormat.js';
-import { CLAUDE_KIND, CLAUDE_LABEL, CLAUDE_SESSIONS_KEY, claudeAuth, claudeModel, claudePermissions, claudeSignIn, claudeSubagentModel, findClaude } from './claudeCode.js';
+import { CLAUDE_KIND, CLAUDE_LABEL, CLAUDE_SESSIONS_KEY, claudeAuth, claudeModel, claudePermissions, claudeSignIn, claudeSubagentModel, findClaude, onDidChangeClaudeAuth } from './claudeCode.js';
 import type { ClaudeUsage } from './claudeUsage.js';
 import { CODEX_KIND, CODEX_LABEL, CODEX_MODEL_INFO, CODEX_SESSIONS_KEY, codexModel, codexPermissions, findCodex } from './codexCli.js';
 import type { CodexUsage } from './codexUsage.js';
@@ -12,7 +12,8 @@ import { SECTION, effort, useTaskXTools, windowChoice } from './config.js';
 import { policy } from './runParams.js';
 import { GROK_FALLBACK_MODELS, GROK_KIND, GROK_LABEL, GROK_SESSIONS_KEY, type GrokCli, findGrok, grokModel, grokPermissions } from './grokCli.js';
 import { agyDisabledMcp, claudeDisabledMcp, claudeMcpServers } from './mcpSources.js';
-import { CLAUDE_MODEL_INFO } from './models.js';
+import { ClaudeModels } from './claudeModels.js';
+import { WorkspaceSync } from './workspace.js';
 import type { AgentSummary, ChatMode, CliLimitsSnapshot, ImageInput, ModelInfo } from './protocol.js';
 import { service } from './sharedRuntime.js';
 
@@ -104,7 +105,7 @@ export interface CliEngineAdapter {
   showUsage(): Promise<void>;
   beforeRun?(ctx: CliRunContext): Promise<void>;
   decoratePrompt?(prompt: string, ctx: CliRunContext): string;
-  buildParams(input: CliRunInput): Record<string, unknown>;
+  buildParams(input: CliRunInput): Record<string, unknown> | Promise<Record<string, unknown>>;
 }
 
 export function isCliEngineId(id: string | undefined): id is CliEngineId {
@@ -122,6 +123,7 @@ export async function setCliEnabled(id: CliEngineId, enabled: boolean): Promise<
 export class CliEngineRegistry implements vscode.Disposable {
   private readonly changedEmitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changedEmitter.event;
+  readonly claudeModels = new ClaudeModels(() => this.changedEmitter.fire());
   private readonly adapters: readonly CliEngineAdapter[];
   private readonly subs: vscode.Disposable[] = [];
 
@@ -145,10 +147,10 @@ export class CliEngineRegistry implements vscode.Disposable {
       isEnabled: () => isCliEnabled(CLAUDE_KIND),
       findPath: () => (isCliEnabled(CLAUDE_KIND) ? findClaude() : undefined),
       selectedModel: () => claudeModel(),
-      models: () => CLAUDE_MODEL_INFO,
+      models: () => this.claudeModels.list,
       limitSummary: () => (isCliEnabled(CLAUDE_KIND) ? claude.limitSummary : undefined),
       note: () => claude.note,
-      refreshModels: () => {},
+      refreshModels: (force) => this.claudeModels.refresh(claudeAdapter.findPath(), WorkspaceSync.root(), force),
       refreshUsage: (force = false) => (isCliEnabled(CLAUDE_KIND) && findClaude() ? claude.refreshUsage(force) : Promise.resolve()),
       limitGroups: () => {
         const rows: CliLimitRow[] = claude.allLimits().map((l) => ({
@@ -180,15 +182,16 @@ export class CliEngineRegistry implements vscode.Disposable {
         }
       },
       decoratePrompt: (prompt, { chromeOn, chromePromptNote }) => (chromeOn ? prompt + chromePromptNote() : prompt),
-      buildParams: ({ extensionCtx, prompt, taskId, cliPath, mode, model, sessionId, images, chromeOn }) => {
+      buildParams: async ({ extensionCtx, prompt, taskId, cliPath, mode, model, sessionId, images, chromeOn }) => {
+        await this.claudeModels.refresh(cliPath, WorkspaceSync.root());
         const budget = vscode.workspace.getConfiguration(SECTION).get<number>('claudeCode.maxBudgetUsd', 0);
         return {
           prompt,
           taskId,
           cliPath,
           chatMode: mode,
-          model: model === 'default' ? undefined : model,
-          subagentModel: claudeSubagentModel(),
+          model: this.claudeModels.override(model),
+          subagentModel: this.claudeModels.override(claudeSubagentModel()),
           sessionId,
           maxBudgetUsd: budget > 0 ? budget : undefined,
           useTaskTools: useTaskXTools(),
@@ -448,7 +451,9 @@ export class CliEngineRegistry implements vscode.Disposable {
       this.subs.push(a.onDidChange(() => this.changedEmitter.fire()));
     }
     this.subs.push(
+      onDidChangeClaudeAuth(() => claudeAdapter.refreshModels(true)),
       vscode.workspace.onDidChangeConfiguration((e) => {
+        if (e.affectsConfiguration('task-x.claudeCode.path') || e.affectsConfiguration('task-x.claudeCode.enabled')) claudeAdapter.refreshModels(true);
         const pathKeys = ['claudeCode.path', 'agy.path', 'codex.path', 'grok.path'];
         if ([...Object.values(CLI_ENABLED_KEYS), ...pathKeys].some((k) => e.affectsConfiguration(`${SECTION}.${k}`))) {
           void service.configureLimits(this.enabledPaths());

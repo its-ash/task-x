@@ -75,6 +75,8 @@ export interface ClaudeAuth {
   plan?: string;
 }
 
+const authChanged = new vscode.EventEmitter<void>();
+export const onDidChangeClaudeAuth = authChanged.event;
 const AUTH_TTL_MS = 30_000;
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
 const LOGIN_POLL_MS = 2_000;
@@ -97,7 +99,9 @@ export async function claudeAuth(fresh = false): Promise<ClaudeAuth> {
       // A non-zero exit means no login.
     }
   }
+  const previous = cached?.auth;
   cached = { at: Date.now(), auth };
+  if (previous ? previous.loggedIn !== auth.loggedIn || previous.email !== auth.email || previous.plan !== auth.plan : fresh) authChanged.fire();
   return auth;
 }
 

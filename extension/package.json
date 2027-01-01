@@ -1470,12 +1470,12 @@
         "task-x.claudeCode.model": {
           "type": "string",
           "default": "",
-          "description": "Model for Claude Code (for example sonnet or opus). Empty uses Claude Code's default."
+          "description": "Model ID from the installed Claude Code CLI. Empty or unavailable IDs use the CLI default."
         },
         "task-x.claudeCode.subagentModel": {
           "type": "string",
           "default": "sonnet",
-          "description": "Model for Claude Code's subagents (general-purpose, Explore, and custom agents), for example sonnet or haiku. A cheaper model here saves most of the cost of delegated searches. Empty uses the main model."
+          "description": "Model ID from the installed Claude Code CLI for subagents. Empty or unavailable IDs use the main model."
         },
         "task-x.claudeCode.maxBudgetUsd": {
           "type": "number",

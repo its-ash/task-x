@@ -1121,6 +1121,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   async chooseModel(kind: string, model: string, scope: unknown = 'global', tab = this.reviewTab() ?? this.chat): Promise<void> {
     if (!['workspace','chat','global'].includes(String(scope)) || this.runs.has(tab.id) || !model.trim() || model.length > 256) return;
+    if (kind === CLAUDE_KIND && !this.cliEngines.claudeModels.has(model)) return;
     const choice: Choice | undefined = isCliEngineId(kind) ? { engine:kind, model } :
       isProviderRef(kind) ? { engine:'anvil', provider:kind, model } : undefined;
     if (!choice) return;
@@ -1146,6 +1147,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return this.selection(tab)?.model ?? this.cliEngines.byId(this.tabEngine(tab))?.selectedModel() ?? modelFor(this.tabProviderRef(tab));
   }
 
+  private displayedModel(tab: ChatTab): string {
+    const model = this.tabModel(tab);
+    return this.tabEngine(tab) === CLAUDE_KIND ? this.cliEngines.claudeModels.find(model)?.id ?? 'default' : model;
+  }
+
   get currentSelection(): Choice {
     const tab = this.reviewTab() ?? this.chat;
     const engine = this.tabEngine(tab);
@@ -1160,8 +1166,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   get modelLabel(): string {
     const tab = this.reviewTab() ?? this.chat;
-    const label = this.cliEngines.byId(this.tabEngine(tab))?.label ?? refLabel(this.tabProviderRef(tab));
-    return [label, this.tabModel(tab)].filter(Boolean).join(' · ');
+    const engine = this.tabEngine(tab);
+    const label = this.cliEngines.byId(engine)?.label ?? refLabel(this.tabProviderRef(tab));
+    const model = this.displayedModel(tab);
+    const name = engine === CLAUDE_KIND ? this.cliEngines.claudeModels.find(model)?.displayName ?? model : model;
+    return [label, name].filter(Boolean).join(' · ');
   }
 
   readonly modelChanged = new vscode.EventEmitter<void>();
@@ -1179,13 +1188,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   /** CLI fallback for single-turn completions (`prompt/refine`, `provider/complete`) when no API-key provider is configured. */
-  cliFallback(): CliFallback | undefined {
+  async cliFallback(): Promise<CliFallback | undefined> {
     const tab = this.reviewTab() ?? this.chat;
     const eng = this.tabEngine(tab);
-    if (eng === 'claudeCode') {
-      const cliPath = this.cliEngines.byId('claudeCode')?.findPath();
-      const model = this.tabModel(tab);
-      if (cliPath) return { engine: 'claudeCode', cliPath, ...(model && model !== 'default' ? { model } : {}) };
+    const claudeFallback = async (cliPath: string, model: string): Promise<CliFallback> => {
+      await this.cliEngines.claudeModels.refresh(cliPath, WorkspaceSync.root());
+      return { engine: CLAUDE_KIND, cliPath, model: this.cliEngines.claudeModels.override(model) };
+    };
+    if (eng === CLAUDE_KIND) {
+      const cliPath = this.cliEngines.byId(CLAUDE_KIND)?.findPath();
+      if (cliPath) return claudeFallback(cliPath, this.tabModel(tab));
     }
     if (eng === AGY_KIND) {
       const cliPath = this.cliEngines.byId(AGY_KIND)?.findPath();
@@ -1197,12 +1209,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const m = agyModel();
       return { engine: 'antigravity', cliPath: agyPath, ...(m && m !== 'default' ? { model: m } : {}) };
     }
-    const claudePath = this.cliEngines.byId('claudeCode')?.findPath();
-    if (claudePath) {
-      const m = claudeModel();
-      return { engine: 'claudeCode', cliPath: claudePath, ...(m && m !== 'default' ? { model: m } : {}) };
-    }
-    return undefined;
+    const claudePath = this.cliEngines.byId(CLAUDE_KIND)?.findPath();
+    return claudePath ? claudeFallback(claudePath, claudeModel()) : undefined;
   }
 
   private isChromeOn(tab: ChatTab = this.chat): boolean {
@@ -1219,7 +1227,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const workspaceName = root ? path.basename(root) : '';
     if (this.view) this.view.description = workspaceName || undefined;
     const sharedTabs = this.sharedChromeTabs();
-    this.post({ type: 'status', workspaceName, provider: cliEng ? cliEng.label : refLabel(ref), model: this.tabModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightModels().planner ?? null, nightWorker: nightModels().worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), allowOutsideEdit: allowOutsideEdit(), ownsWorkspace: ownsWorkspace(), outsideEditWanted: outsideEditWanted(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null, cliEngines: this.cliEngines.toggles() });
+    const { planner, worker } = nightModels();
+    const nightPlanner = planner?.kind === CLAUDE_KIND ? { ...planner, model: this.cliEngines.claudeModels.find(planner.model)?.id ?? 'default' } : planner;
+    this.post({ type: 'status', workspaceName, provider: cliEng ? cliEng.label : refLabel(ref), model: this.displayedModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightPlanner ?? null, nightWorker: worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), allowOutsideEdit: allowOutsideEdit(), ownsWorkspace: ownsWorkspace(), outsideEditWanted: outsideEditWanted(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null, cliEngines: this.cliEngines.toggles() });
     void this.postModels();
   }
 
@@ -1423,7 +1433,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (cliPlanner) {
         const cliPath = cliPlanner.findPath();
         if (!cliPath) throw new Error(`${cliPlanner.label} not found or disabled in settings`);
-        const params = cliPlanner.buildParams({
+        const params = await cliPlanner.buildParams({
           extensionCtx: this.ctx,
           mode: 'plan',
           chromeOn: false,
@@ -1641,7 +1651,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       workspaceName,
       workspacePath,
       engine: this.tabEngine(),
-      model: this.tabModel() || 'default',
+      model: this.displayedModel(this.chat) || 'default',
       busy: this.runs.size > 0,
       pendingApprovals,
       pendingQuestions,
@@ -1663,7 +1673,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       tabId: target.id,
       busy: Boolean(run),
       engine: this.tabEngine(target),
-      model: this.tabModel(target) || 'default',
+      model: this.displayedModel(target) || 'default',
       agent: windowChoice().agent ?? null,
       effort: effort() ?? null,
       editMode: editMode(),
@@ -2132,7 +2142,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** Every provider's models with their context size and capabilities, plus Claude Code when its CLI is installed. */
   private async postModels(): Promise<void> {
     const active = activeRef();
-    const row = (m: ModelInfo) => ({ id: m.id, ctx: formatTokens(m.contextWindow), caps: m.capabilities, details: m.details ?? '' });
+    const row = (m: ModelInfo & { displayName?: string }) => ({ id: m.id, displayName: m.displayName, ctx: formatTokens(m.contextWindow), caps: m.capabilities, details: m.details ?? '' });
     const groups = [];
     for (const ref of await this.pickerRefs()) {
       const l = this.listed.get(ref);
@@ -2145,14 +2155,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const note = [l?.note, complete ? missingNote(l.models, modelFor(ref), local) : undefined].filter(Boolean).join(' ') || undefined;
       groups.push({ kind: ref, brand: refKind(ref), label: refLabel(ref), local, models, loading: this.listing.has(ref), note, error: l?.models.length ? undefined : l?.error });
     }
+    const claude = this.cliEngines.claudeModels;
     for (const cli of this.cliEngines.available()) {
+      const isClaude = cli.id === CLAUDE_KIND;
       groups.push({
         kind: cli.id,
         brand: cli.brand,
         label: cli.label,
         local: false,
-        models: withSaved(cli.models(), cli.selectedModel()).map(row),
-        loading: false,
+        models: (isClaude ? cli.models() : withSaved(cli.models(), cli.selectedModel())).map(row),
+        loading: isClaude && claude.loading,
+        error: isClaude && claude.unavailable ? 'Could not read the Claude Code model list. Using the CLI default. Refresh to retry.' : undefined,
         note: cli.note(),
         limit: cli.limitSummary(),
       });
@@ -2161,7 +2174,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const tab = this.reviewTab() ?? this.chat;
     const eng = this.tabEngine(tab);
     const tabRef = this.tabProviderRef(tab);
-    const chosenModel = this.tabModel(tab);
+    const chosenModel = this.displayedModel(tab);
     const activeCli = this.cliEngines.byId(eng);
     const current = activeCli
       ? { kind: activeCli.id, brand: activeCli.brand, model: chosenModel || 'default' }
@@ -2474,7 +2487,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'selectNightModel': {
         // Loop Mode's Think and Loop models, and the Refine and Helper models from the settings dialog.
         const model = typeof m.model === 'string' ? m.model.trim() : '';
-        const kindOk = isProviderRef(m.kind) || (m.role === 'planner' && (m.kind === CLAUDE_KIND || m.kind === AGY_KIND));
+        const kindOk = isProviderRef(m.kind) || (m.role === 'planner' && (m.kind === AGY_KIND ||
+          (m.kind === CLAUDE_KIND && this.cliEngines.claudeModels.has(model))));
         const key = ({ planner: 'nightPlanner', worker: 'nightWorker', refine: 'refineModel', helper: 'helperModel' } as const)[m.role as 'planner'];
         if (key && m.kind === '' && (m.role === 'refine' || m.role === 'helper')) await setWindowChoice({ [key]: undefined });
         else if (key && model && model.length <= 256 && kindOk) await setWindowChoice({ [key]: { kind: m.kind, model } });
@@ -3677,7 +3691,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const own = picked && isProviderRef(picked.kind) ? usable(await providerConfigWith(this.ctx.secrets, picked.kind, picked.model).catch(() => undefined)) : undefined;
       const active = this.tabEngine() === 'anvil' || windowChoice().provider ? usable(await providerConfig(this.ctx.secrets).catch(() => undefined)) : undefined;
       const provider = own ?? active;
-      const cliFallback = provider ? undefined : this.cliFallback();
+      const cliFallback = provider ? undefined : await this.cliFallback();
       const r = await client.request<RefineResult>('prompt/refine', {
         prompt: text,
         ...(provider ? { provider } : {}),
@@ -4557,7 +4571,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         }),
       ),
     );
-    const params = adapter.buildParams({
+    const params = await adapter.buildParams({
       ...runCtx,
       prompt,
       taskId,
