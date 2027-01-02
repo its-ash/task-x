@@ -9,7 +9,6 @@ import { qrSvg } from './qrSvg.js';
 
 const SECRET_KEY = 'cortex.remote.auth';
 const DEFAULT_RELAY_URL = 'https://cortex.itsash.in';
-const LEGACY_RELAY_URL = 'https://agent.itsash.in';
 
 interface StoredAuth {
   serverUrl: string;
@@ -150,7 +149,7 @@ export class RemoteBridge implements vscode.Disposable {
     this.enabled = cfg.inspect<boolean>('remote.enabled')?.globalValue ?? true;
     this.readOnly = cfg.inspect<boolean>('remote.readOnly')?.globalValue ?? false;
     this.auth = await this.loadAuth();
-    if (this.auth?.serverUrl === LEGACY_RELAY_URL && this.serverUrl() === DEFAULT_RELAY_URL) {
+    if (this.auth && this.auth.serverUrl !== this.serverUrl()) {
       await this.saveAuth(undefined);
     }
     if (this.enabled && this.auth) this.connect();
