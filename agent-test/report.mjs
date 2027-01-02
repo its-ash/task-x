@@ -1,11 +1,12 @@
 // Builds report/index.html from results.json + each run folder's checks.
 // Run after run.mjs finishes: node agent-test/report.mjs
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const RESULTS = JSON.parse(readFileSync(join(ROOT, 'results.json'), 'utf8'));
+mkdirSync(join(ROOT, 'report'), { recursive: true });
 
 const engineLabel = { agy: 'Antigravity CLI (agy)', claude: 'Claude Code CLI (claude)', codex: 'Codex CLI (codex)' };
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -32,7 +33,7 @@ const rows = RESULTS
   <td>${esc(status)}</td>
   <td>${badges}</td>
   <td>
-    <a href="../runs/${esc(r.run)}/index.html">open site</a> ·
+    <a href="../runs/${esc(r.run)}/${esc((c.pages ?? [])[0] ?? 'index.html')}">open site</a> ·
     <a href="../runs/${esc(r.run)}/">folder</a>
   </td>
 </tr>`;

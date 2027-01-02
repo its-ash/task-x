@@ -57,14 +57,20 @@ const html = (dir, name) => {
 
 function verify(dir) {
   const files = walk(dir, 4).map((f) => f.slice(dir.length + 1));
-  const pages = files.filter((f) => PAGES.includes(f));
+  // Pages count wherever the engine put them (root, public/, site/, ...): match on the basename.
+  const name = (f) => f.slice(f.lastIndexOf('/') + 1);
+  const pages = files.filter((f) => PAGES.includes(name(f)));
   const css = files.filter((f) => f.endsWith('.css'));
   const js = files.filter((f) => f.endsWith('.js'));
-  const idx = html(dir, 'index.html') ?? '';
-  const contact = html(dir, 'contact.html') ?? '';
-  const portfolio = html(dir, 'portfolio.html') ?? '';
-  const about = html(dir, 'about.html') ?? '';
-  const services = html(dir, 'services.html') ?? '';
+  const read = (pageName) => {
+    const f = files.find((x) => name(x) === pageName);
+    return f ? readFileSync(join(dir, f), 'utf8') : '';
+  };
+  const idx = read('index.html');
+  const contact = read('contact.html');
+  const portfolio = read('portfolio.html');
+  const about = read('about.html');
+  const services = read('services.html');
   const cssText = css.map((f) => readFileSync(join(dir, f), 'utf8')).join('\n');
   const images = (idx + contact + portfolio + about + services).match(/<img\b/g)?.length ?? 0;
   const nav = idx.includes('<nav');
@@ -163,6 +169,8 @@ async function runTaskxOver(run) {
     log: (line) => stderrLines.push(line),
     onExit: () => {},
   });
+  // The engines run the CLI with cwd = the run folder; the runtime needs its workspace opened first.
+  await runtime.client.request('workspace/open', { root: dir }, { timeoutMs: 120000 });
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
   // Nothing can approve prompts unattended: answer every approval/ask with an error so the run ends instead of hanging.
