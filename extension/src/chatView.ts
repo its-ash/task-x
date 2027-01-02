@@ -49,6 +49,7 @@ import { CodexUsage } from './codexUsage.js';
 import { GrokCli } from './grokCli.js';
 import { type CliEngineAdapter, type CliRunContext, CliEngineRegistry, isCliEngineId } from './cliEngines.js';
 import { type Listed, MODEL_LIST_TTL_MS, formatTokens, listModels, missingNote, withSaved } from './models.js';
+import { remoteItem } from './remoteItems.js';
 import { type JsonRpcClient, RpcError } from './rpc.js';
 import { diffStats, formatOutput } from './output.js';
 import { EXPORT_SIZES, PREVIEW_SIZE, exportedFiles, isWorkspaceSvg, svgPathFrom } from './vector.js';
@@ -1052,6 +1053,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** Draws the tab on screen: its transcript, context meter, waiting messages, and open cards. */
   private renderTab(): void {
     const tab = this.tabs.find((t) => t.id === this.activeTab) ?? this.chat;
+    this.flushDeltas(tab.id, false);
     const run = this.runs.get(tab.id);
     const live = tab.kind === 'subagent' ? tab.status === 'running' && !!tab.assistant : !!run;
     this.post({ type: 'history', tabId: tab.id, items: tab.items, streaming: live && tab.items.at(-1)?.kind === 'assistant' });
@@ -1069,6 +1071,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private renderChat(): void {
     this.flushDeltas(this.chat.id, false);
     if (this.activeTab === this.chat.id) this.renderTab();
+    else this.remoteSink?.({ type: 'history', tabId: this.chat.id });
   }
 
   /** Flushes buffered streaming text deltas to the webview (or drops them before a full redraw). */
@@ -1077,7 +1080,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const text = this.deltaBuf.get(tabId);
       if (text !== undefined) {
         this.deltaBuf.delete(tabId);
-        if (emit && this.activeTab === tabId) this.post({ type: 'delta', text, tabId });
+        if (emit) this.postTab(tabId, { type: 'delta', text });
       }
       if (!this.deltaBuf.size && this.deltaTimer) {
         clearTimeout(this.deltaTimer);
@@ -1090,25 +1093,32 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       this.deltaTimer = undefined;
     }
     for (const [id, text] of this.deltaBuf) {
-      if (emit && this.activeTab === id) this.post({ type: 'delta', text, tabId: id });
+      if (emit) this.postTab(id, { type: 'delta', text });
     }
     this.deltaBuf.clear();
   }
 
-  /** Buffers a streaming delta for the active chat tab and flushes within one frame (~20ms). */
+  /** Buffers a streaming delta for the chat tab and flushes within one frame (~20ms). */
   private postDelta(text: string): void {
     const id = this.chat.id;
-    if (this.activeTab !== id || !text) return;
+    if (!text) return;
     this.deltaBuf.set(id, (this.deltaBuf.get(id) ?? '') + text);
     if (!this.deltaTimer) {
       this.deltaTimer = setTimeout(() => this.flushDeltas(), 20);
     }
   }
 
-  /** Posts a message about the chat only while its tab is on screen; the tab's items draw it later. */
+  /** Posts a message about the chat; text still in the buffer goes first. */
   private postChat(msg: object): void {
     this.flushDeltas(this.chat.id);
-    if (this.activeTab === this.chat.id) this.post({ ...msg, tabId: this.chat.id });
+    this.postTab(this.chat.id, msg);
+  }
+
+  /** The webview gets a tab's message only while the tab is on screen (its items draw it later); a phone can show another tab. */
+  private postTab(tabId: string, msg: object): void {
+    const tagged = { ...msg, tabId };
+    if (this.activeTab === tabId) void this.view?.webview.postMessage(tagged);
+    this.remoteSink?.(tagged);
   }
 
   invalidateModels(): void {
@@ -1688,11 +1698,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     };
   }
 
+  getRemoteTool(tabId: string, id: string): object | undefined {
+    return this.tabs.find((t) => t.id === tabId)?.items.findLast((i) => i.kind === 'tool' && i.id === id);
+  }
+
+  isTabBusy(tabId: string): boolean {
+    return this.runs.has(tabId);
+  }
+
   getRemoteSnapshot(tabId?: string): Record<string, unknown> {
     const target = (tabId ? this.tabs.find((t) => t.id === tabId && t.kind === 'chat') : undefined) ?? this.chat;
+    this.flushDeltas(target.id);
     const run = this.runs.get(target.id);
     const cards = run ? [...run.cards.values()] : [];
-    const items = target.items.slice(-120);
+    const items = target.items.slice(-120).map(remoteItem);
     return {
       tabId: target.id,
       busy: Boolean(run),
@@ -2754,7 +2773,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   /** Adds one event of a subagent to its tab. Edits outside a worktree also go to the changed-files list. */
   private feedSubagent(tab: ChatTab, ev: AgentEvent): void {
-    const show = (msg: object) => this.activeTab === tab.id && this.post(msg);
+    const show = (msg: object) => this.activeTab === tab.id && this.post({ ...msg, tabId: tab.id });
     const push = (item: Item) => {
       tab.items.push(item);
       if (tab.items.length > MAX_ITEMS) tab.items.splice(0, tab.items.length - MAX_ITEMS);

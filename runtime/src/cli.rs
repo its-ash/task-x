@@ -774,8 +774,8 @@ impl Session {
             eprintln!("cortex: indexing {} ...", root.display());
         }
         let mut ws = tokio::task::spawn_blocking({
-            let root = root.clone();
-            move || Workspace::open(&root, &[])
+            let (root, data) = (root.clone(), data.clone());
+            move || Workspace::open_cached(&root, &[], &|_, _| {}, Some(&data))
         })
         .await
         .map_err(|e| e.to_string())??;

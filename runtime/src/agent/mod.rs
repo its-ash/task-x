@@ -2557,23 +2557,17 @@ impl Run {
             Some(g) => Some(globset::Glob::new(g).map_err(|e| tools::ToolError::invalid(format!("bad glob: {e}")))?.compile_matcher()),
             None => None,
         };
-        // Zero-API-cost BM25 fallback when no embedding model is configured: only chunk files matching `glob`.
+        // Zero-API-cost BM25 fallback when no embedding model is configured.
         if self.embeddings.is_none() {
-            let pieces = {
-                let ws = self.host.workspace.read().expect("workspace lock");
-                let w = ws.as_ref().ok_or_else(|| fail("no workspace is open".into()))?;
-                let mut pieces = Vec::new();
-                for f in w
-                    .index
-                    .files()
-                    .filter(|f| !crate::context::index::is_secret(&f.rel) && glob.as_ref().is_none_or(|g| g.is_match(&f.rel)))
-                {
-                    let Some(c) = f.content.as_deref() else { continue };
-                    pieces.extend(semantic::code_pieces(&f.rel, c));
-                }
-                pieces
-            };
-            let hits: Vec<Value> = semantic::bm25_search(&pieces, query, limit, |_| true)
+            let (ws, query) = (self.host.workspace.clone(), query.to_owned());
+            let found = tokio::task::spawn_blocking(move || {
+                let ws = ws.read().expect("workspace lock");
+                ws.as_ref().map(|w| semantic::bm25_search(&w.index, &query, limit, |p| glob.as_ref().is_none_or(|g| g.is_match(p))))
+            })
+            .await
+            .map_err(|e| fail(e.to_string()))?
+            .ok_or_else(|| fail("no workspace is open".into()))?;
+            let hits: Vec<Value> = found
                 .into_iter()
                 .map(|(score, p)| {
                     json!({

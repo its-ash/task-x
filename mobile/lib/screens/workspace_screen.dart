@@ -206,7 +206,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     final readOnly = session.readOnly || c.viewingCached;
     final runningProcs = c.procs.where((p) => p.status == 'running').toList();
     final showLiveBar = !c.viewingCached && (c.activeBusy || runningProcs.isNotEmpty || session.processes > 0);
-    final runningTool = c.items.reversed.where((i) => i.isRunningTool).firstOrNull;
+    final runningTool = c.activeBusy ? c.items.reversed.where((i) => i.isRunningTool).firstOrNull : null;
     final lastAssistantIndex = c.items.lastIndexWhere((i) => i.kind == 'assistant');
 
     return UiScaffold(
@@ -330,6 +330,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                         itemCount: c.items.length,
                         itemBuilder: (_, i) => _ChatItemBubble(
                           item: c.items[i],
+                          busy: c.activeBusy,
                           isStreaming: c.activeBusy && i == lastAssistantIndex,
                           onDocument: (path) => openMarkdown(context, c, path),
                           onTapTool: () => _openToolOutput(c.items[i]),
@@ -569,6 +570,7 @@ class _ToolOutputSheetState extends State<_ToolOutputSheet> {
 class _ChatItemBubble extends StatelessWidget {
   const _ChatItemBubble({
     required this.item,
+    required this.busy,
     required this.isStreaming,
     required this.onTapTool,
     required this.onTapFile,
@@ -577,6 +579,7 @@ class _ChatItemBubble extends StatelessWidget {
     required this.onStopSubagent,
   });
   final ChatItem item;
+  final bool busy;
   final bool isStreaming;
   final VoidCallback onTapTool;
   final VoidCallback onTapFile;
@@ -739,7 +742,8 @@ class _ChatItemBubble extends StatelessWidget {
       );
     }
     if (item.kind == 'tool') {
-      final running = item.isRunningTool;
+      final running = busy && item.isRunningTool;
+      final stopped = !busy && item.isRunningTool;
       final failed = item.ok == false;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
@@ -754,9 +758,9 @@ class _ChatItemBubble extends StatelessWidget {
                 const UiSpinner(size: 13)
               else
                 Icon(
-                  failed ? Icons.close_rounded : Icons.check_rounded,
+                  stopped ? Icons.remove_rounded : (failed ? Icons.close_rounded : Icons.check_rounded),
                   size: 15,
-                  color: failed ? colors.danger : colors.success,
+                  color: stopped ? colors.textMuted : (failed ? colors.danger : colors.success),
                 ),
               const UiGap(UiSpace.sm),
               Expanded(

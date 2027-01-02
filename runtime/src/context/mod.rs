@@ -1,6 +1,7 @@
 //! Workspace understanding: file index, project detection, instructions, and context retrieval.
 
 pub mod graph;
+pub mod ignores;
 pub mod index;
 pub mod instructions;
 pub mod project;
@@ -9,7 +10,7 @@ pub mod retrieve;
 pub mod semantic;
 pub mod symbols;
 
-use index::{Index, IndexStats};
+use index::{Changes, Index, IndexStats};
 use instructions::Instruction;
 use project::ProjectInfo;
 use serde::Serialize;
@@ -24,6 +25,19 @@ pub struct Workspace {
     graph: OnceLock<Arc<graph::ProjectGraph>>,
     /// Where the graph is saved between runs (`<dataDir>/graphs/<root hash>.json`); unset: not saved.
     pub graph_file: Option<PathBuf>,
+}
+
+/// Writes `bytes` through a temporary file of its own, so two writers never mix their output.
+fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -92,28 +106,47 @@ impl Workspace {
     /// Finds what changed on disk since the last scan (edits, new and deleted files) and indexes it.
     /// Returns the changed root-relative paths.
     pub fn rescan(&mut self) -> Vec<String> {
-        let paths = self.index.scan();
-        if paths.is_empty() {
+        let found = self.index.changes();
+        self.apply(&found)
+    }
+
+    /// Indexes what `Index::changes` found, which needs only a read lock on the workspace. Changes
+    /// of another root (a workspace opened in between) are dropped.
+    pub fn apply(&mut self, found: &Changes) -> Vec<String> {
+        if found.root != self.index.root() {
             return Vec::new();
         }
-        self.files_changed(&paths);
-        paths.iter().filter_map(|p| index::relative(self.index.root(), p)).collect()
+        if found.overflow {
+            self.refresh();
+            return found.paths.iter().filter_map(|p| index::relative(&found.root, p)).collect();
+        }
+        self.index.seen_dirs(found);
+        self.changed(&found.paths)
     }
 
     pub fn files_changed(&mut self, paths: &[PathBuf]) -> usize {
-        let n = self.index.update(paths);
-        if n > 0 {
-            self.graph = OnceLock::new();
+        self.changed(paths).len()
+    }
+
+    fn changed(&mut self, paths: &[PathBuf]) -> Vec<String> {
+        let changed = self.index.update(paths);
+        if changed.is_empty() {
+            return changed;
         }
-        let meta_changed = paths.iter().any(|p| {
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let any = |f: &dyn Fn(&str) -> bool| changed.iter().any(|p| f(p.rsplit('/').next().unwrap_or(p)));
+        // New ignore rules apply to files that did not change themselves.
+        if any(&ignores::is_ignore_file) {
+            self.refresh();
+            return changed;
+        }
+        self.graph = OnceLock::new();
+        if any(&|name| {
             instructions::INSTRUCTION_FILES.iter().any(|f| f.ends_with(name))
-                || matches!(name, "package.json" | "Cargo.toml" | "pyproject.toml" | "go.mod" | ".gitignore")
-        });
-        if meta_changed {
+                || matches!(name, "package.json" | "Cargo.toml" | "pyproject.toml" | "go.mod")
+        }) {
             self.reload_metadata();
         }
-        n
+        changed
     }
 
     pub fn summary(&self) -> Summary<'_> {

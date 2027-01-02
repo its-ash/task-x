@@ -40,7 +40,9 @@ interface Pending {
 /** JSON-RPC 2.0 client over newline-delimited JSON streams. */
 export class JsonRpcClient {
   private nextId = 1;
-  private buf = '';
+  /** The start of a message whose end has not arrived yet, in the pieces it came in. */
+  private parts: string[] = [];
+  private partsLength = 0;
   private closed: Error | undefined;
   private readonly pending = new Map<number, Pending>();
   private readonly handlers = new Map<string, Set<Handler>>();
@@ -151,20 +153,30 @@ export class JsonRpcClient {
       chunk = chunk.slice(nl + 1);
       if (!chunk) return;
     }
-    this.buf += chunk;
+    // Only the new chunk is searched, so a large message costs its size once and not once per chunk.
     let start = 0;
     let nl: number;
-    while ((nl = this.buf.indexOf('\n', start)) >= 0) {
-      const line = this.buf.slice(start, nl).trim();
+    while ((nl = chunk.indexOf('\n', start)) >= 0) {
+      const end = chunk.slice(start, nl);
+      const line = (this.parts.length ? this.takeParts() + end : end).trim();
       start = nl + 1;
       if (line) this.onLine(line);
     }
-    if (start > 0) this.buf = this.buf.slice(start);
-    if (this.buf.length > MAX_LINE_CHARS) {
-      this.buf = '';
+    if (start >= chunk.length) return;
+    this.parts.push(start ? chunk.slice(start) : chunk);
+    this.partsLength += chunk.length - start;
+    if (this.partsLength > MAX_LINE_CHARS) {
+      this.takeParts();
       this.discardingLine = true;
       this.onProtocolError('incoming message exceeded size limit');
     }
+  }
+
+  private takeParts(): string {
+    const text = this.parts.join('');
+    this.parts = [];
+    this.partsLength = 0;
+    return text;
   }
 
   private async answer(id: unknown, method: string, params: unknown): Promise<void> {

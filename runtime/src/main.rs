@@ -14,6 +14,7 @@ mod mcp;
 mod mcp_import;
 mod mcp_server;
 mod oauth;
+mod par;
 mod ports;
 mod procs;
 mod provider;

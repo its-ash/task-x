@@ -6,6 +6,7 @@ import os from 'node:os';
 import * as vscode from 'vscode';
 import { SECTION } from './config.js';
 import { qrSvg } from './qrSvg.js';
+import { RemoteViewers, remoteEvent } from './remoteItems.js';
 
 const SECRET_KEY = 'cortex.remote.auth';
 const DEFAULT_RELAY_URL = 'https://cortex.itsash.in';
@@ -20,6 +21,8 @@ interface StoredAuth {
 export interface RemoteHost {
   getRemoteSummary(): WindowSummary;
   getRemoteSnapshot(tabId?: string): Record<string, unknown>;
+  getRemoteTool(tabId: string, id: string): object | undefined;
+  isTabBusy(tabId: string): boolean;
   previewMarkdown(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   remoteCommand(action: string, payload: Record<string, unknown>): Promise<void>;
   setRemoteHooks(
@@ -56,6 +59,7 @@ export class RemoteBridge implements vscode.Disposable {
   private auth?: StoredAuth;
   private connected = false;
   private mobilesOnline = 0;
+  private readonly viewers = new RemoteViewers();
   private readOnly = false;
   private enabled = true;
   private reconnectAttempt = 0;
@@ -282,10 +286,12 @@ export class RemoteBridge implements vscode.Disposable {
         this.mobilesOnline = typeof msg.mobilesOnline === 'number' ? msg.mobilesOnline : 0;
         this.updateStatusBar();
         this.pushSummary();
+        this.viewers.trim(this.mobilesOnline);
         if(this.mobilesOnline>0) void this.host.remoteCommand('refreshUsage',{force:false});
         break;
       case 'mobilesOnline':
         this.mobilesOnline = typeof msg.count === 'number' ? msg.count : 0;
+        this.viewers.trim(this.mobilesOnline);
         if(this.mobilesOnline>0) void this.host.remoteCommand('refreshUsage',{force:false});
         this.updateStatusBar();
         break;
@@ -295,8 +301,7 @@ export class RemoteBridge implements vscode.Disposable {
       case 'subscribe': {
         const mobileId = typeof msg.mobileId === 'string' ? msg.mobileId : undefined;
         const tabId = typeof msg.tabId === 'string' ? msg.tabId : undefined;
-        const snap = this.host.getRemoteSnapshot(tabId);
-        this.send({ type: 'snapshot', mobileId, ...snap });
+        this.sendSnapshot(mobileId, tabId);
         break;
       }
       case 'cmd': {
@@ -309,13 +314,24 @@ export class RemoteBridge implements vscode.Disposable {
           return;
         }
         if (this.readOnly && action !== 'refreshUsage') return;
-        void this.host.remoteCommand(action, payload).catch((e) => {
+        void this.host.remoteCommand(action, payload).then(() => {
+          if (action === 'newTab' && typeof msg.mobileId === 'string') this.sendSnapshot(msg.mobileId);
+        }).catch(() => {
           this.log('Remote command failed.');
         });
         break;
       }
     }
 
+  }
+
+  private sendSnapshot(mobileId?: string, tabId?: string): void {
+    const snap = this.host.getRemoteSnapshot(tabId);
+    if (mobileId) {
+      this.viewers.show(mobileId, String(snap.tabId));
+      if (this.mobilesOnline > 0) this.viewers.trim(this.mobilesOnline);
+    }
+    this.send({ type: 'snapshot', mobileId, ...snap });
   }
 
   private send(msg: Record<string, unknown>): void {
@@ -327,13 +343,18 @@ export class RemoteBridge implements vscode.Disposable {
 
   private onChatEvent(msg: Record<string, unknown>): void {
     const t = String(msg.type ?? '');
-    if (this.connected && ['delta', 'laneUpdate', 'usage', 'item', 'itemUpdate', 'status', 'tabs', 'models', 'skills', 'approval', 'approvalDone', 'questions', 'questionsDone', 'changes', 'remoteData'].includes(t)) {
-      this.send({ type: 'event', event: msg });
+    const event = this.connected && this.mobilesOnline > 0 ? remoteEvent(msg, this.viewers, (tabId, id) => this.host.getRemoteTool(tabId, id)) : undefined;
+    if (event && t === 'history') {
+      const tabId = String(event.tabId);
+      for (const id of this.viewers.of(tabId)) this.sendSnapshot(id, tabId);
+    } else if (event) {
+      const shown = t === 'status' ? this.viewers.only : undefined;
+      this.send({ type: 'event', event: shown ? { ...event, busy: this.host.isTabBusy(shown) } : event });
     }
     if (this.connected && (t === 'approvalDone' || t === 'questionsDone') && typeof msg.callId === 'string') {
       this.send({ type: 'notifyDismiss', callId: msg.callId });
     }
-    if (['delta', 'itemUpdate', 'activityCount', 'laneUpdate', 'models', 'usage', 'item', 'status', 'tabs', 'approval', 'approvalDone', 'questions', 'questionsDone'].includes(t)) {
+    if (['delta', 'toolDone', 'activityCount', 'laneUpdate', 'models', 'usage', 'item', 'status', 'tabs', 'approval', 'approvalDone', 'questions', 'questionsDone'].includes(t)) {
       this.scheduleSummary();
     }
   }

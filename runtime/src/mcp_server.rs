@@ -164,7 +164,10 @@ impl McpServer {
         let (ws_slot, root, scanned) = (self.workspace.clone(), self.root.clone(), self.scanned.clone());
         tokio::task::spawn_blocking(move || {
             if ws_slot.read().expect("workspace lock").is_none() {
-                let ws = Workspace::open(&root, &[])?;
+                let data = std::env::var_os("HOME").filter(|_| !cfg!(test)).map(|h| PathBuf::from(h).join(".cortex"));
+                let mut ws = Workspace::open_cached(&root, &[], &|_, _| {}, data.as_deref())?;
+                let key = tools::fingerprint(&ws.index.root().to_string_lossy());
+                ws.graph_file = data.map(|d| d.join("graphs").join(format!("{key:016x}.json")));
                 let mut g = ws_slot.write().expect("workspace lock");
                 if g.is_none() {
                     *g = Some(ws);
@@ -227,19 +230,18 @@ impl McpServer {
                 },
                 None => None,
             };
-            let pieces = {
-                let ws = self.workspace.read().expect("workspace lock");
-                let mut pieces = Vec::new();
-                if let Some(w) = ws.as_ref() {
-                    for f in w.index.files().filter(|f| !crate::context::index::is_secret(&f.rel)) {
-                        if let Some(c) = f.content.as_deref() {
-                            pieces.extend(crate::context::semantic::code_pieces(&f.rel, c));
-                        }
-                    }
-                }
-                pieces
+            let (ws, query) = (self.workspace.clone(), query.to_owned());
+            let found = tokio::task::spawn_blocking(move || {
+                let ws = ws.read().expect("workspace lock");
+                let keep = |p: &str| glob.as_ref().is_none_or(|g| g.is_match(p));
+                ws.as_ref().map(|w| crate::context::semantic::bm25_search(&w.index, &query, limit, keep)).unwrap_or_default()
+            })
+            .await;
+            let found = match found {
+                Ok(f) => f,
+                Err(e) => return json!({ "content": [{ "type": "text", "text": format!("search failed: {e}") }], "isError": true }),
             };
-            let hits: Vec<Value> = crate::context::semantic::bm25_search(&pieces, query, limit, |src| glob.as_ref().is_none_or(|g| g.is_match(src)))
+            let hits: Vec<Value> = found
                 .into_iter()
                 .map(|(score, p)| json!({ "path": p.source, "startLine": p.start, "endLine": p.end, "score": (score * 100.0).round() / 100.0, "text": p.text.chars().take(1_500).collect::<String>() }))
                 .collect();

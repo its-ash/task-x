@@ -2,6 +2,8 @@
 //! docs (`docs_search`). Chunks are embedded once and kept by content hash, so a later update only
 //! embeds the chunks that changed. Saved as JSON under the runtime's data folder.
 
+use super::index::{FileEntry, Index, is_secret};
+use crate::par;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -57,84 +59,177 @@ pub struct Piece {
     pub text: String,
 }
 
-fn tokenize_bm25(s: &str) -> Vec<String> {
-    s.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| w.len() >= 2).map(str::to_ascii_lowercase).collect()
+/// Query terms one search uses.
+const MAX_TERMS: usize = 32;
+
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| w.len() >= 2)
 }
 
-/// Zero-API-cost Okapi BM25 fallback over code/doc pieces when no embedding model is configured.
-pub fn bm25_search<'a>(pieces: &'a [Piece], query: &str, limit: usize, filter: impl Fn(&str) -> bool) -> Vec<(f32, &'a Piece)> {
-    let q_terms: Vec<String> = tokenize_bm25(query);
-    if q_terms.is_empty() || pieces.is_empty() {
-        return Vec::new();
+/// Calls `f` with the parts of a compound name (`fileWatcher`, `file_watcher`, `HTTPServer`); not at
+/// all for a plain word.
+fn parts(word: &str, mut f: impl FnMut(&str)) {
+    let b = word.as_bytes();
+    let mut start = 0;
+    for i in 1..=b.len() {
+        let cut = i == b.len()
+            || b[i] == b'_'
+            || b[i - 1] == b'_'
+            || (b[i].is_ascii_uppercase()
+                && (b[i - 1].is_ascii_lowercase() || b[i - 1].is_ascii_digit() || b.get(i + 1).is_some_and(u8::is_ascii_lowercase)));
+        if cut {
+            if i - start >= 2 && i - start < b.len() {
+                f(&word[start..i]);
+            }
+            start = i;
+        }
     }
-    let mut docs: Vec<(&Piece, HashMap<String, usize>, usize)> = Vec::new();
-    let mut df: HashMap<String, usize> = HashMap::new();
-    let mut total_len = 0usize;
-    for p in pieces {
-        if !filter(&p.source) {
+}
+
+fn query_terms(query: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |t: &str| {
+        let t = t.to_ascii_lowercase();
+        if out.len() < MAX_TERMS && !out.contains(&t) {
+            out.push(t);
+        }
+    };
+    for w in words(query) {
+        add(w);
+        parts(w, &mut add);
+    }
+    out
+}
+
+/// Adds the query terms in `text` to `tf` and returns how many words it has.
+fn count_terms(text: &str, terms: &[String], tf: &mut [u32]) -> u32 {
+    let mut n = 0;
+    for w in words(text) {
+        n += 1;
+        let mut hit = |w: &str| {
+            if let Some(i) = terms.iter().position(|t| t.eq_ignore_ascii_case(w)) {
+                tf[i] += 1;
+            }
+        };
+        hit(w);
+        parts(w, &mut hit);
+    }
+    n
+}
+
+/// Overlapping windows over `n` lines, as 0-based half-open ranges.
+fn windows(n: usize) -> impl Iterator<Item = (usize, usize)> {
+    let mut next = (n > 0).then_some(0);
+    std::iter::from_fn(move || {
+        let start = next?;
+        let end = (start + CHUNK_LINES).min(n);
+        next = (end < n).then(|| end - OVERLAP_LINES);
+        Some((start, end))
+    })
+}
+
+fn searchable(content: &str) -> bool {
+    content.len() <= MAX_FILE_BYTES && !content.contains('\0')
+}
+
+/// The windows of one file for a query: how many, their words, and those with a query term.
+#[derive(Default)]
+struct Counted {
+    windows: usize,
+    words: u64,
+    hits: Vec<(usize, usize, u32, Vec<u32>)>,
+}
+
+fn count_windows(f: &FileEntry, terms: &[String]) -> Counted {
+    let Some(text) = f.content.as_deref().filter(|c| searchable(c)) else { return Counted::default() };
+    let k = terms.len();
+    let mut lens = Vec::new();
+    let mut tfs: Vec<u32> = Vec::new();
+    for line in text.lines() {
+        let at = tfs.len();
+        tfs.resize(at + k, 0);
+        lens.push(count_terms(line, terms, &mut tfs[at..]));
+    }
+    let mut path = vec![0; k];
+    count_terms(&f.rel, terms, &mut path);
+    let mut out = Counted::default();
+    for (start, end) in windows(lens.len()) {
+        let len: u32 = lens[start..end].iter().sum();
+        if len == 0 {
             continue;
         }
-        let mut tf: HashMap<String, usize> = HashMap::new();
-        let toks = tokenize_bm25(&p.text);
-        let len = toks.len();
-        total_len += len;
-        for t in toks {
-            *tf.entry(t).or_insert(0) += 1;
+        out.windows += 1;
+        out.words += u64::from(len);
+        let mut tf = vec![0; k];
+        for row in tfs[start * k..end * k].chunks_exact(k) {
+            tf.iter_mut().zip(row).for_each(|(a, b)| *a += b);
         }
-        for qt in &q_terms {
-            if tf.contains_key(qt) {
-                *df.entry(qt.clone()).or_insert(0) += 1;
-            }
+        // A file named after the query still shows its start; other windows need a hit of their own.
+        if start == 0 || tf.iter().any(|n| *n > 0) {
+            tf.iter_mut().zip(&path).for_each(|(a, b)| *a += b);
         }
-        docs.push((p, tf, len));
+        if tf.iter().any(|n| *n > 0) {
+            out.hits.push((start, end, len, tf));
+        }
     }
-    let n = docs.len() as f32;
-    if n == 0.0 {
+    out
+}
+
+/// Okapi BM25 over the indexed code, for `semantic_search` without an embedding model: the best
+/// windows first. Names also match by their parts, and the words of the path count. Secret files and
+/// paths that `keep` refuses are left out.
+pub fn bm25_search(index: &Index, query: &str, limit: usize, keep: impl Fn(&str) -> bool) -> Vec<(f32, Piece)> {
+    const K1: f32 = 1.5;
+    const B: f32 = 0.75;
+    let terms = query_terms(query);
+    if terms.is_empty() {
         return Vec::new();
     }
-    let avgdl = (total_len as f32 / n).max(1.0);
-    let (k1, b) = (1.5_f32, 0.75_f32);
-    let mut scored: Vec<(f32, &'a Piece)> = docs
-        .into_iter()
-        .filter_map(|(p, tf, dl)| {
-            let mut score = 0.0_f32;
-            for qt in &q_terms {
-                let f = *tf.get(qt).unwrap_or(&0) as f32;
-                if f == 0.0 {
-                    continue;
-                }
-                let d = *df.get(qt).unwrap_or(&0) as f32;
-                let idf = ((n - d + 0.5) / (d + 0.5) + 1.0).ln();
-                score += idf * (f * (k1 + 1.0)) / (f + k1 * (1.0 - b + b * (dl as f32 / avgdl)));
-            }
-            (score > 0.0).then_some((score, p))
-        })
-        .collect();
-    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-    scored.truncate(limit);
+    let files: Vec<&FileEntry> = index.files().filter(|f| !is_secret(&f.rel) && keep(&f.rel)).collect();
+    let counted = par::map(&files, |f| count_windows(f, &terms));
+    let n = counted.iter().map(|c| c.windows).sum::<usize>() as f32;
+    let avg = (counted.iter().map(|c| c.words).sum::<u64>() as f32 / n.max(1.0)).max(1.0);
+    let mut df = vec![0u32; terms.len()];
+    for (_, _, _, tf) in counted.iter().flat_map(|c| &c.hits) {
+        df.iter_mut().zip(tf).for_each(|(d, f)| *d += u32::from(*f > 0));
+    }
+    let idf: Vec<f32> = df.iter().map(|&d| ((n - d as f32 + 0.5) / (d as f32 + 0.5) + 1.0).ln()).collect();
+    let mut scored: Vec<(f32, usize, usize, usize)> = Vec::new();
+    for (i, c) in counted.iter().enumerate() {
+        for (start, end, len, tf) in &c.hits {
+            let norm = K1 * (1.0 - B + B * (*len as f32 / avg));
+            let score = tf.iter().zip(&idf).map(|(&f, idf)| idf * (f as f32 * (K1 + 1.0)) / (f as f32 + norm)).sum();
+            scored.push((score, i, *start, *end));
+        }
+    }
+    scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
     scored
+        .into_iter()
+        .take(limit)
+        .map(|(score, i, start, end)| {
+            let f = files[i];
+            let text = f.content.as_deref().unwrap_or_default().lines().skip(start).take(end - start).collect::<Vec<_>>().join("\n");
+            (score, Piece { source: f.rel.clone(), start: start + 1, end, title: String::new(), text })
+        })
+        .collect()
 }
 
 /// Code files in overlapping windows of lines; binary and very large files are skipped.
 pub fn code_pieces(rel: &str, content: &str) -> Vec<Piece> {
-    if content.len() > MAX_FILE_BYTES || content.contains('\0') {
+    if !searchable(content) {
         return Vec::new();
     }
     let lines: Vec<&str> = content.lines().collect();
-    let mut out = Vec::new();
-    let mut start = 0;
-    while start < lines.len() {
-        let end = (start + CHUNK_LINES).min(lines.len());
-        let text = lines[start..end].join("\n");
-        if !text.trim().is_empty() {
-            out.push(Piece { source: rel.to_owned(), start: start + 1, end, title: String::new(), text });
-        }
-        if end == lines.len() {
-            break;
-        }
-        start = end - OVERLAP_LINES;
-    }
-    out
+    windows(lines.len())
+        .map(|(start, end)| Piece {
+            source: rel.to_owned(),
+            start: start + 1,
+            end,
+            title: String::new(),
+            text: lines[start..end].join("\n"),
+        })
+        .filter(|p| !p.text.trim().is_empty())
+        .collect()
 }
 
 /// Docs page text in chunks of about `DOC_CHUNK_CHARS`, split at paragraph ends where it can.
@@ -184,12 +279,7 @@ impl Store {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(d) = path.parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec(self).map_err(std::io::Error::other)?)?;
-        std::fs::rename(tmp, path)
+        super::save(path, &serde_json::to_vec(self).map_err(std::io::Error::other)?)
     }
 
     /// The pieces that still need a vector, after keeping the vectors of unchanged ones. Chunks

@@ -135,6 +135,13 @@ The benchmark compared the previous local VSIX with the rebuilt runtime on 217 t
 - [x] Format the eight remaining Rust files. The runtime passed `cargo fmt --check`, Clippy and 397 tests.
 - [x] Run all 84 extension tests and verify that the VSIX contains the updated webviews and release runtime.
 
+## Phase 72 – Parallel index and live mobile tool rows
+
+- [x] Walk, load and scan files on all cores, cache the ignore rules, and hold the index write lock only to apply a change. In two benchmark runs on 272 files, the cold open fell from 787 and 680 ms to 219 and 229 ms. The reopen fell from 29 and 26 ms to 15 ms. Five-pattern search fell from 6.4 ms to 3.8 and 3.5 ms. Symbol lookups and repeated retrieval did not get faster.
+- [x] Compile the search patterns in multi-line mode, so that `^` and `$` match at each line. Clippy passed.
+- [x] Full test suites. All 383 Rust unit tests, 15 Rust integration tests, 84 extension tests and 4 Flutter tests passed.
+- [ ] Live tool rows in the mobile app. The bridge now sends the finished item (`extension/src/remoteItems.ts`), and a row spins only while its tab runs. The type check, the Dart analyzer and the Flutter tests passed. A phone check is open.
+
 ## What each phase delivers
 
 - **Team**:

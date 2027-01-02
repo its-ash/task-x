@@ -531,7 +531,9 @@ impl Server {
                 for _ in 0..5 {
                     let ws = this.workspace.clone();
                     let found = tokio::task::spawn_blocking(move || {
-                        ws.write().expect("workspace lock").as_mut().map(Workspace::rescan).unwrap_or_default()
+                        // Tools keep reading during the scan; only the update needs the write lock.
+                        let found = ws.read().expect("workspace lock").as_ref().map(|w| w.index.changes()).filter(|c| !c.is_empty());
+                        found.and_then(|c| ws.write().expect("workspace lock").as_mut().map(|w| w.apply(&c))).unwrap_or_default()
                     })
                     .await
                     .unwrap_or_default();

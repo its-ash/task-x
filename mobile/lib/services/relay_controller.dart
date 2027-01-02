@@ -629,10 +629,36 @@ class RelayController extends ChangeNotifier {
     }
   }
 
+  static const _busyStatuses = {'running', 'sleeping', 'attention'};
+
+  bool? get _tabBusy {
+    final own = activeTabs.where((t) => t.id == activeTabId).firstOrNull;
+    return own == null ? null : _busyStatuses.contains(own.status);
+  }
+
+  static const _tabEvents = {'item', 'itemUpdate', 'delta', 'approval', 'approvalDone', 'questions', 'questionsDone'};
+
+  void _upsert(ChatItem item) {
+    final idx = item.id == null ? -1 : items.lastIndexWhere((i) => i.id == item.id && i.kind == item.kind);
+    final next = [...items];
+    if (idx >= 0) {
+      next[idx] = item;
+    } else {
+      next.add(item);
+    }
+    items = next.length > 200 ? next.sublist(next.length - 200) : next;
+    final wsName = sessions.where((s) => s.windowId == activeWindowId).firstOrNull?.workspaceName;
+    if (wsName != null) unawaited(_saveCache(wsName));
+    _syncWidget();
+    notifyListeners();
+  }
+
   void _applyChatEvent(Map<String, dynamic> ev) {
+    final tab = ev['tabId']?.toString();
+    if (tab != null && activeTabId != null && tab != activeTabId && _tabEvents.contains(ev['type'])) return;
     switch (ev['type']) {
       case 'status':
-        _setBusy(ev['busy'] == true);
+        _setBusy(_tabBusy ?? ev['busy'] == true);
         if (ev['model'] != null) activeModel = ev['model'].toString();
         if (ev.containsKey('agent')) activeAgent = ev['agent']?.toString();
         if (ev.containsKey('effort')) activeEffort = ev['effort']?.toString();
@@ -649,6 +675,8 @@ class RelayController extends ChangeNotifier {
             .whereType<Map<String, dynamic>>()
             .map(ChatTabSummary.fromJson)
             .toList();
+        _setBusy(_tabBusy ?? activeBusy);
+        _syncWidget();
         notifyListeners();
         break;
       case 'models':
@@ -738,34 +766,18 @@ class RelayController extends ChangeNotifier {
         final raw = ev['item'];
         if (raw is Map<String, dynamic>) {
           final parsed = ChatItem.fromJson(raw);
-          items = [...items, parsed];
-          if (items.length > 200) items = items.sublist(items.length - 200);
+          _upsert(parsed);
           if (parsed.kind == 'tool' && (parsed.tool == 'run_command' || parsed.tool == 'Bash')) {
             requestProcs();
           }
           if (parsed.kind == 'file') {
             requestChanges();
           }
-          final wsName = sessions.where((s) => s.windowId == activeWindowId).firstOrNull?.workspaceName;
-          if (wsName != null) unawaited(_saveCache(wsName));
-          _syncWidget();
-          notifyListeners();
         }
         break;
       case 'itemUpdate':
         final raw = ev['item'];
-        if (raw is Map<String, dynamic>) {
-          final updated = ChatItem.fromJson(raw);
-          final idx = items.lastIndexWhere((i) => i.id != null && i.id == updated.id);
-          if (idx >= 0) {
-            final copy = [...items];
-            copy[idx] = updated;
-            items = copy;
-          } else {
-            items = [...items, updated];
-          }
-          notifyListeners();
-        }
+        if (raw is Map<String, dynamic>) _upsert(ChatItem.fromJson(raw));
         break;
       case 'delta':
         final chunk = (ev['text'] ?? '').toString();

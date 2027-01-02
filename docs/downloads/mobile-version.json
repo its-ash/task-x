@@ -1,8 +1,8 @@
 {
-  "version": "1.5.1",
-  "buildNumber": 7,
+  "version": "1.5.2",
+  "buildNumber": 8,
   "apkUrl": "https://cortex.itsash.in/downloads/cortex-mobile.apk",
   "releaseUrl": "https://github.com/its-ash/cortex/releases/latest",
-  "notes": "Fixed remaining CLI limit syncing across desktop, relay, mobile, and home screen widget with live sync controls, periodic auto-refresh, and formatted quota bars.",
-  "publishedAt": "2027-01-02T11:55:00Z"
+  "notes": "Fixed tool rows that kept loading after they finished. Each row now updates live, and it spins only while its agent runs. Update the VS Code extension to 1.0.4 as well.",
+  "publishedAt": "2027-01-02T18:00:00Z"
 }

@@ -3,8 +3,10 @@
 use super::fs::{large_file, read_text};
 use super::schema::{int, object, path};
 use super::{Permission, ToolCtx, ToolDef, ToolError, ToolErrorKind, ToolResult, json_in, normalize_input, parse, stream, tool};
-use crate::context::index::{MAX_FILE_BYTES, globset};
+use crate::context::Workspace;
+use crate::context::index::{FileEntry, MAX_FILE_BYTES, globset};
 use crate::context::retrieve;
+use crate::par;
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -272,6 +274,9 @@ pub(super) fn build_regex(pattern: &str, literal: bool, case_sensitive: bool) ->
     let p = if literal { regex::escape(pattern) } else { pattern.to_owned() };
     RegexBuilder::new(&p)
         .case_insensitive(!case_sensitive)
+        // `^` and `$` mean a line, also when the whole file is tested first.
+        .multi_line(true)
+        .crlf(true)
         .size_limit(1 << 22)
         .build()
         .map_err(|e| ToolError::invalid(format!("invalid regex: {e}")))
@@ -282,40 +287,58 @@ fn grep(c: &ToolCtx, re: &Regex, glob: Option<&str>, limit: usize, offset: usize
     grep_where(c, re, |rel| !filter.as_ref().is_some_and(|g| !g.is_match(rel)), limit, offset)
 }
 
-/// Matching lines in the indexed files whose path `keep` accepts. Files too large for the index
-/// hold no content there, so they are streamed from disk.
+/// Files searched together; between groups a search checks for cancellation and how many matches it
+/// still has to show.
+const SCAN_FILES: usize = 512;
+
+/// Every line of an indexed file with its number. Files too large for the index hold no content
+/// there, so they are streamed from disk.
+fn each_line(c: &ToolCtx, w: &Workspace, f: &FileEntry, mut visit: impl FnMut(usize, &str)) {
+    if let Some(text) = &f.content {
+        text.lines().enumerate().for_each(|(n, l)| visit(n + 1, l));
+    } else if f.size > MAX_FILE_BYTES && f.size <= stream::MAX_BYTES {
+        let abs = w.index.root().join(&f.rel);
+        if stream::is_text(&abs).unwrap_or(false) {
+            let _ = stream::each_line(&abs, &c.cancel, |n, l| {
+                visit(n, l);
+                true
+            });
+        }
+    }
+}
+
+/// Matching lines in the indexed files whose path `keep` accepts.
 pub(super) fn grep_where(c: &ToolCtx, re: &Regex, keep: impl Fn(&str) -> bool, limit: usize, offset: usize) -> ToolResult {
-    c.with_workspace(|w| {
-        let mut matches = Vec::new();
+    c.with_workspace(|w| -> ToolResult {
+        let files: Vec<&FileEntry> = w.index.files().filter(|f| keep(&f.rel)).collect();
+        let mut matches: Vec<Value> = Vec::new();
         let mut total = 0usize;
-        let mut add = |rel: &str, n: usize, line: &str| {
-            if let Some(m) = re.find(line) {
-                if total >= offset && matches.len() < limit {
-                    matches.push(json!({ "path": rel, "line": n, "excerpt": excerpt_at(line, m.start()) }));
+        for group in files.chunks(SCAN_FILES) {
+            let room = offset.saturating_add(limit).saturating_sub(total);
+            let found = par::map(group, |f| {
+                let (mut rows, mut n) = (Vec::new(), 0usize);
+                if !c.cancel.is_cancelled() && f.content.as_deref().is_none_or(|t| re.is_match(t)) {
+                    each_line(c, w, f, |line, text| {
+                        if let Some(m) = re.find(text) {
+                            if n < room {
+                                rows.push(json!({ "path": f.rel, "line": line, "excerpt": excerpt_at(text, m.start()) }));
+                            }
+                            n += 1;
+                        }
+                    });
                 }
-                total += 1;
-            }
-        };
-        for f in w.index.files() {
-            if !keep(&f.rel) {
-                continue;
-            }
-            match f.content.as_deref() {
-                Some(text) if re.is_match(text) => text.lines().enumerate().for_each(|(n, l)| add(&f.rel, n + 1, l)),
-                None if f.size > MAX_FILE_BYTES && f.size <= stream::MAX_BYTES => {
-                    let abs = w.index.root().join(&f.rel);
-                    if stream::is_text(&abs).unwrap_or(false) {
-                        let _ = stream::each_line(&abs, &c.cancel, |n, l| {
-                            add(&f.rel, n, l);
-                            true
-                        });
-                    }
-                }
-                _ => {}
+                (rows, n)
+            });
+            c.check_cancel()?;
+            for (rows, n) in found {
+                let left = limit - matches.len();
+                matches.extend(rows.into_iter().skip(offset.saturating_sub(total)).take(left));
+                total += n;
             }
         }
-        json!({ "matches": matches, "total": total, "offset": offset, "more": total > offset + matches.len() })
-    })
+        let more = total > offset.saturating_add(matches.len());
+        Ok(json!({ "matches": matches, "total": total, "offset": offset, "more": more }))
+    })?
 }
 
 fn run_search(c: &ToolCtx, input: Value, literal: bool) -> ToolResult {
@@ -399,44 +422,45 @@ fn multi_search(c: &ToolCtx, input: Value) -> ToolResult {
     }
     let mut totals = vec![0usize; results.len()];
     c.with_workspace(|w| -> ToolResult {
-        let mut active = Vec::with_capacity(plans.len());
-        for f in w.index.files() {
-            c.check_cancel()?;
-            active.clear();
-            active.extend(plans.iter().filter(|(_, re, glob)| {
-                glob.as_ref().is_none_or(|g| g.is_match(&f.rel)) && f.content.as_ref().is_none_or(|text| re.is_match(text))
-            }));
-            if active.is_empty() {
-                continue;
-            }
-            let mut add = |n: usize, line: &str| {
-                for &&(idx, ref re, _) in &active {
-                    if let Some(m) = re.find(line) {
-                        if totals[idx] < limit {
-                            results[idx]["matches"]
-                                .as_array_mut()
-                                .unwrap()
-                                .push(json!({"path":f.rel,"line":n,"excerpt":excerpt_at(line,m.start())}));
+        let files: Vec<&FileEntry> = w.index.files().collect();
+        let mut shown: Vec<Vec<Value>> = vec![Vec::new(); results.len()];
+        for group in files.chunks(SCAN_FILES) {
+            let found = par::map(group, |f| {
+                if c.cancel.is_cancelled() {
+                    return Vec::new();
+                }
+                let mut active: Vec<(usize, &Regex, Vec<Value>, usize)> = plans
+                    .iter()
+                    .filter(|(_, re, glob)| {
+                        glob.as_ref().is_none_or(|g| g.is_match(&f.rel)) && f.content.as_ref().is_none_or(|text| re.is_match(text))
+                    })
+                    .map(|(idx, re, _)| (*idx, re, Vec::new(), 0))
+                    .collect();
+                if !active.is_empty() {
+                    each_line(c, w, f, |n, line| {
+                        for (idx, re, rows, count) in &mut active {
+                            if let Some(m) = re.find(line) {
+                                if totals[*idx] + *count < limit {
+                                    rows.push(json!({"path":f.rel,"line":n,"excerpt":excerpt_at(line,m.start())}));
+                                }
+                                *count += 1;
+                            }
                         }
-                        totals[idx] += 1;
-                    }
+                    });
                 }
-                true
-            };
-            if let Some(text) = &f.content {
-                for (n, line) in text.lines().enumerate() {
-                    add(n + 1, line);
-                }
-            } else if f.size > MAX_FILE_BYTES && f.size <= stream::MAX_BYTES {
-                let abs = w.index.root().join(&f.rel);
-                if stream::is_text(&abs).unwrap_or(false) {
-                    let _ = stream::each_line(&abs, &c.cancel, add);
-                }
+                active
+            });
+            c.check_cancel()?;
+            for (idx, _, rows, count) in found.into_iter().flatten() {
+                let left = limit - shown[idx].len();
+                shown[idx].extend(rows.into_iter().take(left));
+                totals[idx] += count;
             }
         }
-        for (idx, _, _) in plans {
-            results[idx]["total"] = json!(totals[idx]);
-            results[idx]["more"] = json!(totals[idx] > limit);
+        for (idx, _, _) in &plans {
+            results[*idx]["matches"] = json!(std::mem::take(&mut shown[*idx]));
+            results[*idx]["total"] = json!(totals[*idx]);
+            results[*idx]["more"] = json!(totals[*idx] > limit);
         }
         Ok(json!({"results":results}))
     })?
@@ -622,13 +646,10 @@ fn search_files_by_content(c: &ToolCtx, input: Value) -> ToolResult {
     let filter = i.glob.as_deref().map(|g| globset([g]).map_err(ToolError::invalid)).transpose()?;
     let limit = i.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     c.with_workspace(|w| {
-        let mut files: Vec<(usize, &str)> = w
-            .index
-            .files()
-            .filter(|f| filter.as_ref().is_none_or(|g| g.is_match(&f.rel)))
-            .filter_map(|f| f.content.as_deref().map(|t| (re.find_iter(t).count(), f.rel.as_str())))
-            .filter(|(n, _)| *n > 0)
-            .collect();
+        let indexed: Vec<&FileEntry> = w.index.files().filter(|f| filter.as_ref().is_none_or(|g| g.is_match(&f.rel))).collect();
+        let counts = par::map(&indexed, |f| f.content.as_deref().map_or(0, |t| re.find_iter(t).count()));
+        let mut files: Vec<(usize, &str)> =
+            counts.into_iter().zip(&indexed).filter(|(n, _)| *n > 0).map(|(n, f)| (n, f.rel.as_str())).collect();
         files.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
         let total = files.len();
         json!({ "files": files.iter().take(limit).map(|(n, p)| json!({ "path": p, "matches": n })).collect::<Vec<_>>(), "total": total })

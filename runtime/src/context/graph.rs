@@ -7,8 +7,9 @@
 //! On top of the file graph:
 //! a directory (module) roll-up, hub files, orphans, and import cycles.
 
-use super::index::Index;
-use super::symbols::{Lang, Symbol, parser_lang};
+use super::index::{FileEntry, Index};
+use super::symbols::{Lang, parser_lang};
+use crate::par;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -128,22 +129,21 @@ fn family(rel: &str) -> Option<u8> {
     })
 }
 
-/// Whether a definition is visible to other files: `pub` in Rust, `export` in TypeScript and
-/// JavaScript, a capitalized name in Go, no leading underscore in Python.
-fn exported(index: &Index, path: &str, s: &Symbol) -> bool {
-    let line = index
-        .get(path)
-        .and_then(|f| f.content.as_deref())
-        .and_then(|c| c.lines().nth(s.start_line.saturating_sub(1) as usize))
-        .unwrap_or("")
-        .trim_start();
-    match parser_lang(Path::new(path)) {
-        Some(Lang::Rust) => line.starts_with("pub"),
-        Some(Lang::TypeScript | Lang::Tsx | Lang::JavaScript) => line.starts_with("export"),
-        Some(Lang::Go) => s.name.starts_with(|c: char| c.is_ascii_uppercase()),
-        Some(Lang::Python) => !s.name.starts_with('_'),
-        None => false,
-    }
+/// The names of a file's definitions, without methods, that other files can use: `pub` in Rust,
+/// `export` in TypeScript and JavaScript, a capitalized name in Go, no leading underscore in Python.
+fn exported(f: &FileEntry) -> Vec<&str> {
+    let Some(lang) = parser_lang(Path::new(&f.rel)) else { return Vec::new() };
+    let defs = f.symbols.definitions.iter().filter(|s| s.kind != "method" && s.name.len() >= MIN_NAME_LEN);
+    let prefix = match lang {
+        Lang::Rust => "pub",
+        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => "export",
+        Lang::Go => return defs.filter(|s| s.name.starts_with(|c: char| c.is_ascii_uppercase())).map(|s| s.name.as_str()).collect(),
+        Lang::Python => return defs.filter(|s| !s.name.starts_with('_')).map(|s| s.name.as_str()).collect(),
+    };
+    let lines: Vec<&str> = f.content.as_deref().unwrap_or_default().lines().collect();
+    defs.filter(|s| lines.get(s.start_line.saturating_sub(1) as usize).is_some_and(|l| l.trim_start().starts_with(prefix)))
+        .map(|s| s.name.as_str())
+        .collect()
 }
 
 fn dir_of(rel: &str) -> &str {
@@ -289,27 +289,36 @@ impl ProjectGraph {
             go_dirs.entry(dir_of(&f.rel).to_owned()).or_insert_with(|| f.rel.clone());
         }
         let has = |p: &str| ids.contains_key(p);
-        let mut merged: BTreeMap<(usize, usize), (EdgeKind, u32)> = BTreeMap::new();
-        for (i, f) in files.iter().enumerate() {
-            if let Some(c) = &f.content {
-                for t in imports(&f.rel, c, &has, &go_dirs) {
-                    merged.entry((i, ids[&t])).or_insert((EdgeKind::Import, 0)).1 += 1;
-                }
+        // (language family, exported name) → the one file that defines it; `None` when several do.
+        let mut targets: HashMap<(u8, &str), Option<usize>> = HashMap::new();
+        for (i, names) in par::map(&files, |f| exported(f)).into_iter().enumerate() {
+            let Some(fam) = family(&files[i].rel) else { continue };
+            for name in names {
+                targets.entry((fam, name)).and_modify(|t| *t = t.filter(|&t| t == i)).or_insert(Some(i));
             }
-            let fam = family(&f.rel);
-            for name in f.symbols.direct.iter().filter(|n| n.len() >= MIN_NAME_LEN) {
-                let defs = index.definitions(name);
-                if fam.is_none() || defs.iter().any(|(p, _)| *p == f.rel) {
-                    continue;
-                }
-                let files: HashSet<&str> = defs
+        }
+        let links = par::map(&files, |f| {
+            let mut to: Vec<(usize, EdgeKind)> = f
+                .content
+                .as_deref()
+                .map(|c| imports(&f.rel, c, &has, &go_dirs).iter().map(|t| (ids[t], EdgeKind::Import)).collect())
+                .unwrap_or_default();
+            let Some(fam) = family(&f.rel) else { return to };
+            let own: HashSet<&str> = f.symbols.definitions.iter().map(|s| s.name.as_str()).collect();
+            to.extend(
+                f.symbols
+                    .direct
                     .iter()
-                    .filter(|(p, s)| s.kind != "method" && family(p) == fam && exported(index, p, s))
-                    .map(|(p, _)| p.as_str())
-                    .collect();
-                if let [t] = files.into_iter().collect::<Vec<_>>()[..] {
-                    merged.entry((i, ids[t])).or_insert((EdgeKind::Reference, 0)).1 += 1;
-                }
+                    .filter(|n| n.len() >= MIN_NAME_LEN && !own.contains(n.as_str()))
+                    .filter_map(|n| *targets.get(&(fam, n.as_str()))?)
+                    .map(|t| (t, EdgeKind::Reference)),
+            );
+            to
+        });
+        let mut merged: BTreeMap<(usize, usize), (EdgeKind, u32)> = BTreeMap::new();
+        for (i, to) in links.into_iter().enumerate() {
+            for (t, kind) in to {
+                merged.entry((i, t)).or_insert((kind, 0)).1 += 1;
             }
         }
         let edges: Vec<Edge> = merged.into_iter().map(|((from, to), (kind, w))| Edge { from, to, kind, weight: w.max(1) }).collect();
@@ -348,13 +357,7 @@ impl ProjectGraph {
             cycles: self.cycles.clone(),
         };
         let Ok(bytes) = serde_json::to_vec(&saved) else { return };
-        if let Some(dir) = file.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(tmp, file);
-        }
+        let _ = super::save(file, &bytes);
     }
 
     fn load(index: &Index, file: &Path, fingerprint: u64) -> Option<Self> {
