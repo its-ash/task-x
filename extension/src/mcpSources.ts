@@ -5,7 +5,7 @@ import { SECTION } from './config.js';
 import { pluginMcpServers } from './catalog.js';
 import { IMPORT_SOURCES, type ImportSource, type Imported, type McpServer, forClaude, importServers } from './mcpImport.js';
 
-/** `task-x.mcp.disabled`: servers the user turned off in the chat's MCP chip. */
+/** `cortex.mcp.disabled`: servers the user turned off in the chat's MCP chip. */
 export const disabledMcp = (): string[] => vscode.workspace.getConfiguration(SECTION).get<string[]>('mcp.disabled', []).filter((s) => typeof s === 'string');
 
 export async function setMcpDisabled(name: string, off: boolean): Promise<void> {
@@ -21,12 +21,12 @@ const withDisabled = (servers: Record<string, McpServer>): Record<string, McpSer
   return Object.fromEntries(Object.entries(servers).map(([n, s]) => [n, off.has(n) ? { ...s, disabled: true } : s]));
 };
 
-/** The import sources the user left on in `task-x.mcp.import`, including an empty list. */
+/** The import sources the user left on in `cortex.mcp.import`, including an empty list. */
 export function mcpImportSources(): ImportSource[] {
   return vscode.workspace.getConfiguration(SECTION).get<string[]>('mcp.import', IMPORT_SOURCES).filter((s): s is ImportSource => (IMPORT_SOURCES as string[]).includes(s));
 }
 
-/** Servers imported from Claude and Copilot, per `task-x.mcp.import`. Workspace files need a trusted workspace. */
+/** Servers imported from Claude and Copilot, per `cortex.mcp.import`. Workspace files need a trusted workspace. */
 export function importedMcp(ctx: vscode.ExtensionContext): Imported {
   const sources = mcpImportSources();
   return importServers({
@@ -50,16 +50,16 @@ export function setExtensionServers(servers: Record<string, McpServer>): void {
   extensionServers = servers;
 }
 
-/** Servers for the task-x runtime: imported ones first, `task-x.mcpServers` overriding them by name. */
+/** Servers for the cortex runtime: imported ones first, `cortex.mcpServers` overriding them by name. */
 export function runtimeMcpServers(ctx: vscode.ExtensionContext): { servers: Record<string, McpServer>; notes: string[] } {
   const { servers, notes } = importedMcp(ctx);
   return { servers: withDisabled({ ...extensionServers, ...servers, ...vscode.workspace.getConfiguration(SECTION).get<Record<string, McpServer>>('mcpServers', {}) }), notes };
 }
 
-/** Where each server comes from, for the chat's MCP chip; `task-x.mcpServers` wins by name. */
+/** Where each server comes from, for the chat's MCP chip; `cortex.mcpServers` wins by name. */
 export function mcpOrigins(ctx: vscode.ExtensionContext): Record<string, string> {
   const own = Object.keys(vscode.workspace.getConfiguration(SECTION).get<Record<string, McpServer>>('mcpServers', {}));
-  return { ...Object.fromEntries(Object.keys(extensionServers).map((n) => [n, 'VS Code extensions'])), ...importedMcp(ctx).origins, ...Object.fromEntries(own.map((n) => [n, 'task-x settings'])) };
+  return { ...Object.fromEntries(Object.keys(extensionServers).map((n) => [n, 'VS Code extensions'])), ...importedMcp(ctx).origins, ...Object.fromEntries(own.map((n) => [n, 'cortex settings'])) };
 }
 
 function expandDisabledAliases(off: readonly string[], aliases: Record<string, string[]>): string[] {
@@ -100,7 +100,7 @@ export function agyDisabledMcp(ctx: vscode.ExtensionContext): string[] {
   return expandDisabledAliases(off, aliases).filter((n) => /^[\w.-]{1,64}$/.test(n));
 }
 
-/** Servers to add to a Claude Code run: Claude Code loads its own, so only the Copilot ones and `task-x.mcpServers`. */
+/** Servers to add to a Claude Code run: Claude Code loads its own, so only the Copilot ones and `cortex.mcpServers`. */
 export function claudeMcpServers(ctx: vscode.ExtensionContext): Record<string, McpServer> {
   const { nonClaude } = importedMcp(ctx);
   return forClaude(withDisabled({ ...extensionServers, ...nonClaude, ...vscode.workspace.getConfiguration(SECTION).get<Record<string, McpServer>>('mcpServers', {}) }));

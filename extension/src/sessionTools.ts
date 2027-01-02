@@ -23,7 +23,7 @@ async function guard(what: string, f: () => Promise<void>): Promise<void> {
   try {
     await f();
   } catch (e) {
-    void vscode.window.showErrorMessage(`task-x: ${what} failed: ${message(e)}`);
+    void vscode.window.showErrorMessage(`cortex: ${what} failed: ${message(e)}`);
   }
 }
 
@@ -40,21 +40,21 @@ export function exportHtml(client: Client, taskId: string): Promise<void> {
     if (turns.length > 1) {
       const items = (list: Turn[]) => list.map((t) => ({ label: `${t.n}`, description: firstLine(t.prompt) || '(no prompt)', detail: when(t.createdMs), n: t.n }));
       const all = { label: '$(list-flat) All turns', description: `1 to ${turns.length}`, n: 0 };
-      const start = await vscode.window.showQuickPick([all, ...items(turns)], { title: 'task-x: Export as HTML — start at which turn?', matchOnDescription: true });
+      const start = await vscode.window.showQuickPick([all, ...items(turns)], { title: 'cortex: Export as HTML — start at which turn?', matchOnDescription: true });
       if (!start) return;
       if (start.n) {
         from = start.n;
         const rest = turns.filter((t) => t.n >= start.n).reverse();
-        const end = rest.length > 1 ? await vscode.window.showQuickPick(items(rest), { title: `task-x: Export as HTML — end at which turn? (from ${start.n}; Esc: the last)`, matchOnDescription: true }) : undefined;
+        const end = rest.length > 1 ? await vscode.window.showQuickPick(items(rest), { title: `cortex: Export as HTML — end at which turn? (from ${start.n}; Esc: the last)`, matchOnDescription: true }) : undefined;
         to = end?.n ?? turns[turns.length - 1].n;
       }
     }
-    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'task-x: exporting the chat as HTML…' }, () =>
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'cortex: exporting the chat as HTML…' }, () =>
       c.request<ExportResult>('agent/export', { taskId, from, to }),
     );
     const uri = vscode.Uri.file(r.path);
     const span = r.from === r.to ? `turn ${r.from}` : `turns ${r.from}–${r.to}`;
-    const pick = await vscode.window.showInformationMessage(`task-x: exported ${span} to ${vscode.workspace.asRelativePath(uri)} (${Math.ceil(r.bytes / 1024)} KB).`, 'Open in Browser', 'Reveal File');
+    const pick = await vscode.window.showInformationMessage(`cortex: exported ${span} to ${vscode.workspace.asRelativePath(uri)} (${Math.ceil(r.bytes / 1024)} KB).`, 'Open in Browser', 'Reveal File');
     if (pick === 'Open in Browser') await vscode.env.openExternal(uri);
     else if (pick === 'Reveal File') await vscode.commands.executeCommand('revealFileInOS', uri);
   });
@@ -72,18 +72,18 @@ export function showTimeline(client: Client, taskId?: string, step?: number): Pr
     let id = taskId;
     if (!id) {
       const { tasks } = await c.request<{ tasks: TimelineTask[]; keep: number }>('timeline/tasks');
-      if (!tasks.length) return void vscode.window.showInformationMessage('task-x: no timeline yet. Each task leaves snapshots of the workspace as it works.');
+      if (!tasks.length) return void vscode.window.showInformationMessage('cortex: no timeline yet. Each task leaves snapshots of the workspace as it works.');
       const pick = await vscode.window.showQuickPick(
         tasks.map((t) => ({ label: firstLine(t.lastLabel) || t.taskId, description: `${t.snapshots} snapshot${t.snapshots === 1 ? '' : 's'}`, detail: `${when(t.lastMs)} · ${t.taskId}`, id: t.taskId })),
-        { title: 'task-x: Timeline — which task?' },
+        { title: 'cortex: Timeline — which task?' },
       );
       if (!pick) return;
       id = pick.id;
     }
     const { snapshots } = await c.request<{ snapshots: Snapshot[] }>('timeline/list', { taskId: id });
-    if (!snapshots.length) return void vscode.window.showInformationMessage('task-x: this task has no timeline (it made no snapshots, or it is older than the last 10 tasks).');
+    if (!snapshots.length) return void vscode.window.showInformationMessage('cortex: this task has no timeline (it made no snapshots, or it is older than the last 10 tasks).');
     let snap = step != null ? snapshots.find((s) => s.step === step) : undefined;
-    if (step != null && !snap) return void vscode.window.showWarningMessage(`task-x: no step ${step} in this timeline (0 to ${snapshots[snapshots.length - 1].step}).`);
+    if (step != null && !snap) return void vscode.window.showWarningMessage(`cortex: no step ${step} in this timeline (0 to ${snapshots[snapshots.length - 1].step}).`);
     if (!snap) {
       const pick = await vscode.window.showQuickPick(
         [...snapshots].reverse().map((s) => ({
@@ -92,7 +92,7 @@ export function showTimeline(client: Client, taskId?: string, step?: number): Pr
           detail: s.base ? `${when(s.timeMs)} · the workspace before the task` : `${when(s.timeMs)} · ${s.files.length ? s.files.slice(0, 6).map((f) => `${STATUS_ICON[f.status]} ${f.path}`).join(', ') + (s.files.length > 6 ? ` +${s.files.length - 6}` : '') : 'no changes'}`,
           snap: s,
         })),
-        { title: 'task-x: Timeline — pick a snapshot', matchOnDescription: true, matchOnDetail: true },
+        { title: 'cortex: Timeline — pick a snapshot', matchOnDescription: true, matchOnDetail: true },
       );
       if (!pick) return;
       snap = pick.snap;
@@ -103,7 +103,7 @@ export function showTimeline(client: Client, taskId?: string, step?: number): Pr
           { label: '$(diff) View changes', description: snap.base ? 'the first snapshot has none' : 'against the snapshot before it', id: 'diff' },
           { label: '$(history) Restore the workspace to this step', description: 'the current state is saved first, so this can be undone', id: 'restore' },
         ],
-        { title: `task-x: Step ${snap.step} · ${snap.label}` },
+        { title: `cortex: Step ${snap.step} · ${snap.label}` },
       )
     )?.id;
     if (action === 'diff') {
@@ -118,10 +118,10 @@ export function showTimeline(client: Client, taskId?: string, step?: number): Pr
       );
       if (ok !== 'Restore') return;
       const r = await c.request<RestoreResult>('timeline/restore', { taskId: id, snapshot: snap.id });
-      const back = await vscode.window.showInformationMessage(`task-x: restored step ${r.step}; ${r.files.length} file${r.files.length === 1 ? '' : 's'} changed.`, 'Undo Restore');
+      const back = await vscode.window.showInformationMessage(`cortex: restored step ${r.step}; ${r.files.length} file${r.files.length === 1 ? '' : 's'} changed.`, 'Undo Restore');
       if (back === 'Undo Restore') {
         await c.request<RestoreResult>('timeline/restore', { taskId: id, snapshot: r.backup });
-        void vscode.window.showInformationMessage('task-x: the workspace is back as it was before the restore.');
+        void vscode.window.showInformationMessage('cortex: the workspace is back as it was before the restore.');
       }
     }
   });
@@ -135,7 +135,7 @@ const CHOICES: { label: string; description: string; choice: ApprovalChoice }[] 
 const DECISION_ICON: Record<ApprovalChoice, string> = { allow: '$(check)', ask: '$(question)', deny: '$(circle-slash)' };
 const WHY: Record<ApprovalsResult['tools'][number]['why'], string> = { allowed: 'allow list', denied: 'deny list', session: 'allowed for this session', mode: 'edit mode' };
 
-/** Saves `task-x.agent.allowTools` / `denyTools` where they are set now (the workspace or the user settings). */
+/** Saves `cortex.agent.allowTools` / `denyTools` where they are set now (the workspace or the user settings). */
 async function saveLists(allow: string[], deny: string[]): Promise<void> {
   const cfg = vscode.workspace.getConfiguration(SECTION);
   for (const [key, value] of [['agent.allowTools', allow], ['agent.denyTools', deny]] as const) {
@@ -147,7 +147,7 @@ async function saveLists(allow: string[], deny: string[]): Promise<void> {
 
 /**
  * Tool approvals (`tools/approvals`, `tools/setApproval`): every tool and MCP server with what it does
- * now; picking one sets it to allow, ask, or deny, saved in `task-x.agent.allowTools` / `denyTools`.
+ * now; picking one sets it to allow, ask, or deny, saved in `cortex.agent.allowTools` / `denyTools`.
  */
 export function manageApprovals(client: Client): Promise<void> {
   return guard('approvals', async () => {
@@ -171,20 +171,20 @@ export function manageApprovals(client: Client): Promise<void> {
       for (const t of r.tools) {
         if ((t.server ?? undefined) !== server) {
           server = t.server ?? undefined;
-          items.push({ label: server ? `${server} tools` : 'task-x tools', kind: vscode.QuickPickItemKind.Separator });
+          items.push({ label: server ? `${server} tools` : 'cortex tools', kind: vscode.QuickPickItemKind.Separator });
         }
         items.push({ label: `${DECISION_ICON[t.decision]} ${t.name}`, description: `${t.decision} · ${WHY[t.why]}${t.rule && t.rule !== t.name ? ` (${t.rule})` : ''}`, detail: t.permission, target: t.name });
       }
-      const pick = await vscode.window.showQuickPick(items, { title: `task-x: Tool approvals (edit mode: ${p.editMode ?? 'ask'})`, placeHolder: 'Pick a tool or a server to set it to allow, ask, or deny', matchOnDescription: true });
+      const pick = await vscode.window.showQuickPick(items, { title: `cortex: Tool approvals (edit mode: ${p.editMode ?? 'ask'})`, placeHolder: 'Pick a tool or a server to set it to allow, ask, or deny', matchOnDescription: true });
       if (!pick?.target) return;
-      const choice = await vscode.window.showQuickPick(CHOICES, { title: `task-x: ${pick.target}` });
+      const choice = await vscode.window.showQuickPick(CHOICES, { title: `cortex: ${pick.target}` });
       if (!choice) continue;
       // Only the saved lists go back: tools switched off in the chat's Tools chip stay out of the settings.
       const cfg = vscode.workspace.getConfiguration(SECTION);
       const saved = (k: string) => cfg.get<string[]>(k, []).filter((x) => typeof x === 'string');
       const res = await c.request<SetApprovalResult>('tools/setApproval', { policy: { ...p, allow: saved('agent.allowTools'), deny: saved('agent.denyTools') }, tool: pick.target, choice: choice.choice });
       await saveLists(res.allow, res.deny);
-      if (res.coveredBy) void vscode.window.showWarningMessage(`task-x: ${pick.target} is set to ${choice.choice}, but ${res.coveredBy} still decides for it.`);
+      if (res.coveredBy) void vscode.window.showWarningMessage(`cortex: ${pick.target} is set to ${choice.choice}, but ${res.coveredBy} still decides for it.`);
     }
   });
 }
@@ -193,7 +193,7 @@ export function manageApprovals(client: Client): Promise<void> {
 export function showActiveAgents(client: Client, open?: (taskId: string) => unknown): Promise<void> {
   return guard('active agents', async () => {
     const { agents } = await (await client()).request<{ agents: AgentState[]; running: number }>('agent/active');
-    if (!agents.length) return void vscode.window.showInformationMessage('task-x: no agents in the last 10 minutes.');
+    if (!agents.length) return void vscode.window.showInformationMessage('cortex: no agents in the last 10 minutes.');
     const pick = await vscode.window.showQuickPick(
       agents.map((a) => ({
         label: `${'  '.repeat(a.depth)}${a.running ? '$(sync~spin)' : '$(circle-outline)'} ${a.name}${a.agent ? ` (${a.agent})` : a.role ? ` (${a.role})` : ''}`,
@@ -201,7 +201,7 @@ export function showActiveAgents(client: Client, open?: (taskId: string) => unkn
         detail: `${firstLine(a.title)} · ${a.model ?? ''} · turn ${a.iteration}, ${a.toolCalls} tools, ${a.tokens.toLocaleString()} tokens`,
         id: a.parentId ? undefined : a.taskId,
       })),
-      { title: 'task-x: Agents', matchOnDescription: true, matchOnDetail: true },
+      { title: 'cortex: Agents', matchOnDescription: true, matchOnDetail: true },
     );
     if (pick?.id && open) await open(pick.id);
   });

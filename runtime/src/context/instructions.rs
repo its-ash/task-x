@@ -1,6 +1,6 @@
 //! Loads the project instruction file.
 //!
-//! task-x sends one file: `CLAUDE.md` at the workspace root, else `.github/copilot-instructions.md`.
+//! cortex sends one file: `CLAUDE.md` at the workspace root, else `.github/copilot-instructions.md`.
 //! `CLAUDE.md` is usually a symlink to `.github/copilot-instructions.md`, so the two are the same
 //! guidance and never go to the model twice. No other instruction files are read.
 //! Instructions are guidance for the model; they never change permissions or security policy.

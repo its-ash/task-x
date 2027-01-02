@@ -48,7 +48,7 @@ jobs:
         run: |
           cargo build --manifest-path runtime/Cargo.toml
           mkdir -p extension/bin
-          cp runtime/target/debug/task-x-runtime extension/bin/task-x-runtime
+          cp runtime/target/debug/cortex-runtime extension/bin/cortex-runtime
       - name: Extension tests
         run: |
           npm --prefix extension ci

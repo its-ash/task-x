@@ -3,7 +3,7 @@ import { MODEL_LIST_TTL_MS } from './models.js';
 import type { ModelInfo } from './protocol.js';
 import { runtimeEnv } from './runtime.js';
 
-const REQUEST_ID = 'task-x-models';
+const REQUEST_ID = 'cortex-models';
 const REQUEST = JSON.stringify({ type: 'control_request', request_id: REQUEST_ID, request: { subtype: 'initialize' } });
 const ARGS = [
   '-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json',

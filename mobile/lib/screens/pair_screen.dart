@@ -89,7 +89,7 @@ class _PairScreenState extends State<PairScreen> {
             ),
             const UiGap(UiSpace.lg),
             Text(
-              'task-x',
+              'Cortex',
               textAlign: TextAlign.center,
               style: context.text.headlineMedium?.copyWith(color: colors.text),
             ),

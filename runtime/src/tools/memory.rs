@@ -1,4 +1,4 @@
-//! Project memory: `.task-x/memory.md`, short notes the agent keeps about the project (build and
+//! Project memory: `.cortex/memory.md`, short notes the agent keeps about the project (build and
 //! test commands, layout, conventions, known traps). Every new task starts with them, so the agent
 //! does not explore the repository again to learn the same facts.
 
@@ -7,11 +7,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-pub const MEMORY_FILE: &str = ".task-x/memory.md";
+pub const MEMORY_FILE: &str = ".cortex/memory.md";
 /// The whole file stays small: it is sent with every task.
 pub const MAX_MEMORY_CHARS: usize = 6_000;
 const MAX_NOTE_CHARS: usize = 800;
-const HEADER: &str = "# Project memory\n\nNotes task-x keeps about this project. Edit or delete them freely.\n";
+const HEADER: &str = "# Project memory\n\nNotes cortex keeps about this project. Edit or delete them freely.\n";
 
 pub fn tools() -> Vec<ToolDef> {
     vec![tool(
@@ -106,7 +106,7 @@ fn parse_note_items(input: Option<NoteInput>) -> (Vec<String>, bool) {
 fn strip_header(raw: &str) -> &str {
     let t = raw.trim();
     let without_title = t.strip_prefix("# Project memory").map_or(t, str::trim_start);
-    without_title.strip_prefix("Notes task-x keeps about this project. Edit or delete them freely.").map_or(without_title, str::trim_start)
+    without_title.strip_prefix("Notes cortex keeps about this project. Edit or delete them freely.").map_or(without_title, str::trim_start)
 }
 
 fn append_unique_notes(base: &str, notes: &[String]) -> (String, usize) {
@@ -159,9 +159,9 @@ fn remember(c: &ToolCtx, input: Value) -> ToolResult {
     };
     let (text, dropped) = fit(&text, MAX_MEMORY_CHARS);
     if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| ToolError::io(e, ".task-x"))?;
+        std::fs::create_dir_all(dir).map_err(|e| ToolError::io(e, ".cortex"))?;
         let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let tmp = dir.join(format!(".memory.task-x-{}-{seq}.tmp", std::process::id()));
+        let tmp = dir.join(format!(".memory.cortex-{}-{seq}.tmp", std::process::id()));
         let res = std::fs::write(&tmp, &text).and_then(|()| std::fs::rename(&tmp, &file));
         if let Err(e) = res {
             let _ = std::fs::remove_file(&tmp);

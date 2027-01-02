@@ -1,5 +1,5 @@
 /**
- * Synchronizes task-x MCP server definitions into Gemini (Antigravity / Gemini CLI), Claude Code,
+ * Synchronizes cortex MCP server definitions into Gemini (Antigravity / Gemini CLI), Claude Code,
  * and Copilot CLI configs, checks whether remote OAuth MCP servers are authenticated in each CLI,
  * and builds safe launch specifications for CLI-native authentication.
  */
@@ -32,7 +32,7 @@ export interface CliAuthLaunch {
 }
 
 const VALID_NAME = /^[\w.-]{1,64}$/;
-const SKIP_NAMES = new Set(['vscode', 'task-x']);
+const SKIP_NAMES = new Set(['vscode', 'cortex']);
 const AUTH_HEADER_RE = /^(authorization|x-api-key|api-key|x-auth-token)$/i;
 
 function normUrl(raw: unknown): string | undefined {
@@ -64,7 +64,7 @@ function readJson(file: string): Record<string, unknown> | undefined {
 
 function writeJsonAtomic(file: string, data: Record<string, unknown>): void {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.task-x.${process.pid}.tmp`;
+  const tmp = `${file}.cortex.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   renameSync(tmp, file);
 }
@@ -163,7 +163,7 @@ function syncIntoFile(
       if (sameServerDef(existingVal, desired)) continue;
       // If it matched only by URL under a different name, keep the user's existing config intact.
       if (existingKey.toLowerCase() !== name.toLowerCase()) continue;
-      // Preserve any existing headers/fields not overridden by task-x.
+      // Preserve any existing headers/fields not overridden by cortex.
       const prevObj = asObj(existingVal) ?? {};
       map[existingKey] = { ...prevObj, ...desired };
       addedOrUpdated.push(name);
@@ -187,7 +187,7 @@ function syncIntoFile(
 }
 
 /**
- * Injects user-configured `task-x.mcpServers` into Gemini (Antigravity `mcp_config.json` and
+ * Injects user-configured `cortex.mcpServers` into Gemini (Antigravity `mcp_config.json` and
  * Gemini CLI `settings.json`), Claude (`~/.claude.json`), and Copilot (`~/.copilot/mcp-config.json`)
  * whenever their config directories exist.
  */

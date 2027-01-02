@@ -1,4 +1,4 @@
-# Builds the task-x runtime for Windows, packages the extension with it, and installs it into VS Code.
+# Builds the Cortex runtime for Windows, packages the extension with it, and installs it into VS Code.
 # Run from the repository root:  .\scripts\install-windows.ps1  (add -Code code-insiders for Insiders)
 param([string]$Code = 'code')
 
@@ -23,14 +23,14 @@ Invoke-Step 'Build the runtime (release)' { cargo build --release --manifest-pat
 $bin = Join-Path $root 'extension\bin'
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 # Remove before copy: a running runtime keeps the old file locked otherwise.
-Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin 'task-x-runtime.exe'), (Join-Path $bin 'task-x-runtime')
-Copy-Item (Join-Path $root 'runtime\target\release\task-x-runtime.exe') $bin
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $bin 'cortex-runtime.exe'), (Join-Path $bin 'cortex-runtime')
+Copy-Item (Join-Path $root 'runtime\target\release\cortex-runtime.exe') $bin
 
 Invoke-Step 'Install extension packages' { npm --prefix extension ci --no-audit --no-fund }
 Get-ChildItem -Path (Join-Path $root 'extension') -Filter '*.vsix' | Remove-Item -Force
 Invoke-Step 'Package the extension' { npm --prefix extension run package }
 
-$vsix = Get-ChildItem -Path (Join-Path $root 'extension') -Filter 'task-x-*.vsix' | Select-Object -First 1
+$vsix = Get-ChildItem -Path (Join-Path $root 'extension') -Filter 'cortex-*.vsix' | Select-Object -First 1
 if (-not $vsix) { throw 'No .vsix was built.' }
 Invoke-Step "Install $($vsix.Name) into VS Code" { & $Code --install-extension $vsix.FullName --force }
 

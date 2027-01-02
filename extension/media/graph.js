@@ -1,4 +1,4 @@
-// task-x workspace index view: structured summary of indexed files, modules, symbols, and dependencies.
+// cortex workspace index view: structured summary of indexed files, modules, symbols, and dependencies.
 // Text is always inserted with textContent.
 (() => {
   const vscode = acquireVsCodeApi();

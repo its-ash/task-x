@@ -306,7 +306,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                           controller: _inputCtrl,
                           minLines: 1,
                           maxLines: 4,
-                          hint: c.activeBusy ? 'Steer running agent…' : 'Ask or tell task-x what to build…',
+                          hint: c.activeBusy ? 'Steer running agent…' : 'Ask or tell Cortex what to build…',
                           textInputAction: TextInputAction.send,
                           onSubmitted: (_) => _send(),
                         ),

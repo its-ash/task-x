@@ -17,7 +17,7 @@ export function portUrl(p: PortInfo): string {
 
 /** Who started it, in words. */
 export function portOrigin(p: PortInfo): string {
-  return p.origin === 'taskX' ? 'started by task-x' : 'runs in this workspace';
+  return p.origin === 'cortex' ? 'started by cortex' : 'runs in this workspace';
 }
 
 /** Status bar text: the port itself when one is taken, else how many. */

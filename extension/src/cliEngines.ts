@@ -8,7 +8,7 @@ import { CLAUDE_KIND, CLAUDE_LABEL, CLAUDE_SESSIONS_KEY, claudeAuth, claudeModel
 import type { ClaudeUsage } from './claudeUsage.js';
 import { CODEX_KIND, CODEX_LABEL, CODEX_MODEL_INFO, CODEX_SESSIONS_KEY, codexModel, codexPermissions, findCodex } from './codexCli.js';
 import type { CodexUsage } from './codexUsage.js';
-import { SECTION, effort, useTaskXTools, windowChoice } from './config.js';
+import { SECTION, effort, useCortexTools, windowChoice } from './config.js';
 import { policy } from './runParams.js';
 import { GROK_FALLBACK_MODELS, GROK_KIND, GROK_LABEL, GROK_SESSIONS_KEY, type GrokCli, findGrok, grokModel, grokPermissions } from './grokCli.js';
 import { agyDisabledMcp, claudeDisabledMcp, claudeMcpServers } from './mcpSources.js';
@@ -36,7 +36,7 @@ export interface CliLimitRow {
   resetIn?: string;
 }
 
-export type LimitBrand = 'claude' | 'gemini' | 'codex' | 'grok' | 'taskx';
+export type LimitBrand = 'claude' | 'gemini' | 'codex' | 'grok' | 'cortex';
 
 export interface CliLimitStat {
   label: string;
@@ -66,7 +66,7 @@ export interface CliRunContext {
   mode: ChatMode;
   chromeOn: boolean;
   chromePromptNote: () => string;
-  withTaskXHints: (prompt: string, opts: { useTaskTools: boolean; chrome: boolean }) => string;
+  withCortexHints: (prompt: string, opts: { useTaskTools: boolean; chrome: boolean }) => string;
   onStatusChanged: () => void;
 }
 
@@ -178,7 +178,7 @@ export class CliEngineRegistry implements vscode.Disposable {
       beforeRun: async ({ onStatusChanged }) => {
         if (!(await claudeAuth()).loggedIn) {
           void vscode.window.showWarningMessage('Sign in to your Anthropic account to use Claude Code.', 'Sign In').then((pick) => pick && claudeSignIn(onStatusChanged));
-          throw new Error('Not signed in to Anthropic. Run "task-x: Sign In with Anthropic".');
+          throw new Error('Not signed in to Anthropic. Run "cortex: Sign In with Anthropic".');
         }
       },
       decoratePrompt: (prompt, { chromeOn, chromePromptNote }) => (chromeOn ? prompt + chromePromptNote() : prompt),
@@ -194,10 +194,10 @@ export class CliEngineRegistry implements vscode.Disposable {
           subagentModel: this.claudeModels.override(claudeSubagentModel()),
           sessionId,
           maxBudgetUsd: budget > 0 ? budget : undefined,
-          useTaskTools: useTaskXTools(),
+          useTaskTools: useCortexTools(),
           images,
           mcpServers: claudeMcpServers(extensionCtx),
-          disabledMcp: [...claudeDisabledMcp(extensionCtx), ...(windowChoice().offTools ?? []).map((t) => `task-x__${t}`)],
+          disabledMcp: [...claudeDisabledMcp(extensionCtx), ...(windowChoice().offTools ?? []).map((t) => `cortex__${t}`)],
           effort: effort(),
           ...(chromeOn ? { chrome: true } : {}),
           ...claudePermissions(mode),
@@ -276,11 +276,11 @@ export class CliEngineRegistry implements vscode.Disposable {
         void agy.refreshUsage(true);
       },
       showUsage: () => agy.show(),
-      decoratePrompt: (prompt, { mode, chromeOn, withTaskXHints }) => {
+      decoratePrompt: (prompt, { mode, chromeOn, withCortexHints }) => {
         const perms = agyPermissions(mode);
         let out = prompt;
         if (perms.sandbox === false) out += '\n\n(Terminal sandbox is disabled for this session; run commands directly without passing BypassSandbox.)';
-        return withTaskXHints(out, { useTaskTools: useTaskXTools(), chrome: chromeOn });
+        return withCortexHints(out, { useTaskTools: useCortexTools(), chrome: chromeOn });
       },
       buildParams: ({ extensionCtx, prompt, taskId, cliPath, mode, model, sessionId, images, chromeOn }) => {
         const perms = agyPermissions(mode);
@@ -294,7 +294,7 @@ export class CliEngineRegistry implements vscode.Disposable {
           model: model === 'default' ? undefined : model,
           conversationId: sessionId,
           effort: effort(),
-          useTaskTools: useTaskXTools(),
+          useTaskTools: useCortexTools(),
           ...(offTools.length ? { disabledTools: offTools } : {}),
           ...(offMcp.length ? { disabledMcp: offMcp } : {}),
           ...(chromeOn ? { chrome: true } : {}),
@@ -453,7 +453,7 @@ export class CliEngineRegistry implements vscode.Disposable {
     this.subs.push(
       onDidChangeClaudeAuth(() => claudeAdapter.refreshModels(true)),
       vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration('task-x.claudeCode.path') || e.affectsConfiguration('task-x.claudeCode.enabled')) claudeAdapter.refreshModels(true);
+        if (e.affectsConfiguration('cortex.claudeCode.path') || e.affectsConfiguration('cortex.claudeCode.enabled')) claudeAdapter.refreshModels(true);
         const pathKeys = ['claudeCode.path', 'agy.path', 'codex.path', 'grok.path'];
         if ([...Object.values(CLI_ENABLED_KEYS), ...pathKeys].some((k) => e.affectsConfiguration(`${SECTION}.${k}`))) {
           void service.configureLimits(this.enabledPaths());

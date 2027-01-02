@@ -189,7 +189,7 @@ pub async fn search(
         None => list(data_dir).as_array().into_iter().flatten().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect(),
     };
     if names.is_empty() {
-        return Err("no docs are indexed yet: add a source with \"task-x: Add Docs…\" (a docs start URL)".into());
+        return Err("no docs are indexed yet: add a source with \"cortex: Add Docs…\" (a docs start URL)".into());
     }
     let mut hits: Vec<(f32, Value)> = Vec::new();
     let mut query_vec: Option<(String, Vec<f32>)> = None;
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn sources_are_listed_searched_and_removed() {
-        let dir = std::env::temp_dir().join(format!("task-x-docs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-docs-{}", std::process::id()));
         let mut store = Store::default();
         for p in
             semantic::doc_pieces("https://x.dev/a", "Client", "Build a client with Client::builder().\n\nTimeouts are set per request.")

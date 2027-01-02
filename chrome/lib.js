@@ -1,4 +1,4 @@
-// Pure helpers for the task-x Chrome extension: no `chrome.*` here, so Node can test them.
+// Pure helpers for the cortex Chrome extension: no `chrome.*` here, so Node can test them.
 
 /** CDP methods the runtime actually sends. Anything else is refused. */
 export const CDP_METHODS = ['Page.enable', 'Page.navigate', 'Page.captureScreenshot', 'Runtime.evaluate', 'Input.insertText', 'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent'];
@@ -55,13 +55,13 @@ export function resolveTarget({ requested, lastTab, activeTab, exists, allowed }
   if (requested !== null && requested !== undefined) {
     if (!exists(requested)) throw new Error(`no tab ${requested}; list them with the tabs action`);
     if (!allowed(requested)) {
-      throw new Error(`tab ${requested} is not shared with task-x; open a page with the open action, or the user can share the tab from the task-x side panel`);
+      throw new Error(`tab ${requested} is not shared with cortex; open a page with the open action, or the user can share the tab from the cortex side panel`);
     }
     return requested;
   }
   if (lastTab !== null && lastTab !== undefined && exists(lastTab) && allowed(lastTab)) return lastTab;
   if (activeTab !== null && activeTab !== undefined && allowed(activeTab)) return activeTab;
-  throw new Error('no task-x tab yet; use the open action with a url, or the user can share a tab from the task-x side panel');
+  throw new Error('no cortex tab yet; use the open action with a url, or the user can share a tab from the cortex side panel');
 }
 
 /** What the activity log shows for one request: the method and a short detail, never page content. */
@@ -86,7 +86,7 @@ export function pushLog(log, entry, max = 200) {
   return log;
 }
 
-/** Icon colours: green while task-x is connected and active, grey otherwise. */
+/** Icon colours: green while cortex is connected and active, grey otherwise. */
 export const ICON_ACTIVE = '#16a34a';
 export const ICON_INACTIVE = '#9ca3af';
 

@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
-use task_x_relay::server::{AppState, router};
+use cortex_relay::server::{AppState, router};
 
 #[tokio::main]
 async fn main() {
@@ -39,7 +39,7 @@ async fn main() {
         .await
         .expect("failed to bind listener");
     println!(
-        "task-x-relay listening on http://{addr} (db: {}, static: {})",
+        "cortex-relay listening on http://{addr} (db: {}, static: {})",
         db_path.display(),
         static_dir.display()
     );

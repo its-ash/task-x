@@ -1,5 +1,5 @@
-name: task_x_mobile
-description: "task-x mobile companion to monitor and control VS Code agent sessions."
+name: cortex_mobile
+description: "Cortex mobile companion to monitor and control VS Code agent sessions."
 publish_to: 'none'
 version: 1.2.0+3
 

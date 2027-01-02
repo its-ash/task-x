@@ -1,6 +1,6 @@
-# task-x — project instructions
+# Cortex — project instructions
 
-task-x is a model-agnostic coding agent. `runtime/` is the Rust agent runtime (Tokio, JSON-RPC over stdio). `extension/` is the VS Code extension (TypeScript, CommonJS output).
+Cortex is a model-agnostic coding agent. `runtime/` is the Rust agent runtime (Tokio, JSON-RPC over stdio). `extension/` is the VS Code extension (TypeScript, CommonJS output).
 
 ## Rules
 
@@ -13,7 +13,7 @@ task-x is a model-agnostic coding agent. `runtime/` is the Rust agent runtime (T
 
 ## Commands
 
-- `make run` — debug build plus a terminal chat session (`task-x-runtime chat`)
+- `make run` — debug build plus a terminal chat session (`cortex-runtime chat`)
 - `make build` — release runtime
 - `make install` — release runtime and extension: runtime into `~/.local/bin`, `.vsix` into VS Code
 - `make ext-run` — debug runtime plus Extension Development Host

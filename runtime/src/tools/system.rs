@@ -10,7 +10,7 @@ pub fn tools() -> Vec<ToolDef> {
     vec![
         tool(
             "list_ports",
-            "List TCP ports currently listened on by processes started by task-x or running in this workspace.",
+            "List TCP ports currently listened on by processes started by cortex or running in this workspace.",
             Read,
             || object(json!({}), &[]),
             list_ports,

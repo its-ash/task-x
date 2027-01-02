@@ -5,7 +5,7 @@ import { EFFORTS, type EditMode, type Effort, PROVIDER_KINDS, PROVIDER_LABELS, t
 
 export { DEFAULT_BASE_URLS, requiresApiKey } from './protocol.js';
 
-export const SECTION = 'task-x';
+export const SECTION = 'cortex';
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_TOKENS = 4_096;
 const CUSTOM = 'custom:';
@@ -104,7 +104,7 @@ export interface NightModel {
   kind: string;
   model: string;
 }
-const CHOICE_KEY = 'task-x.windowChoice';
+const CHOICE_KEY = 'cortex.windowChoice';
 let choice: WindowChoice = {};
 let store: vscode.Memento | undefined;
 
@@ -127,16 +127,16 @@ export const chosenCodexModel = (): string | undefined => choice.codexModel;
 export const chosenGrokModel = (): string | undefined => choice.grokModel;
 export const nightModels = (): { planner?: NightModel; worker?: NightModel } => ({ planner: choice.nightPlanner, worker: choice.nightWorker });
 export const toolModels = (): { refine?: NightModel; helper?: NightModel } => ({ refine: choice.refineModel, helper: choice.helperModel });
-/** `task-x.sandbox.enabled`: commands run in the OS sandbox (default on). */
+/** `cortex.sandbox.enabled`: commands run in the OS sandbox (default on). */
 export const sandboxOn = (): boolean => cfg().get<boolean>('sandbox.enabled', true) !== false;
-/** `task-x.useTaskXTools`: give every CLI engine (Claude, Antigravity/Gemini, etc.) task-x's Rust MCP tools (default on). */
-export const useTaskXTools = (): boolean => {
+/** `cortex.useCortexTools`: give every CLI engine (Claude, Antigravity/Gemini, etc.) cortex's Rust MCP tools (default on). */
+export const useCortexTools = (): boolean => {
   const c = cfg();
-  const ins = c.inspect<boolean>('useTaskXTools');
+  const ins = c.inspect<boolean>('useCortexTools');
   if (ins?.workspaceFolderValue !== undefined) return ins.workspaceFolderValue;
   if (ins?.workspaceValue !== undefined) return ins.workspaceValue;
   if (ins?.globalValue !== undefined) return ins.globalValue;
-  return c.get<boolean>('claudeCode.useTaskXTools', true) !== false;
+  return c.get<boolean>('claudeCode.useCortexTools', true) !== false;
 };
 export async function setSandbox(on: boolean): Promise<void> {
   const c = cfg();
@@ -184,7 +184,7 @@ function cfg() {
 export type { EditMode } from './protocol.js';
 export const EDIT_MODES: readonly EditMode[] = ['auto', 'safe', 'ask'];
 
-/** `task-x.agent.editMode`; before it was set, `agent.approveAll: false` meant reviewing calls (safe). */
+/** `cortex.agent.editMode`; before it was set, `agent.approveAll: false` meant reviewing calls (safe). */
 export function editMode(): EditMode {
   const set = cfg().inspect<string>('agent.editMode');
   const v = set?.workspaceFolderValue ?? set?.workspaceValue ?? set?.globalValue;
@@ -213,7 +213,7 @@ export function outsideEditWanted(): boolean {
   return cfg().get<boolean>('agent.allowOutsideEdit', false) === true;
 }
 
-/** `task-x.agent.allowOutsideEdit`, and only in Auto when the user owns the workspace. */
+/** `cortex.agent.allowOutsideEdit`, and only in Auto when the user owns the workspace. */
 export function allowOutsideEdit(): boolean {
   return editMode() === 'auto' && outsideEditWanted() && ownsWorkspace();
 }
@@ -255,7 +255,7 @@ export function settings() {
 /** `fallbackModel` stands in when no model is set yet (for listing models). */
 export async function providerConfig(secrets: vscode.SecretStorage, ref: ProviderRef = activeRef(), fallbackModel?: string): Promise<ProviderConfig> {
   const model = modelFor(ref) || fallbackModel;
-  if (!model) throw new Error(`No model configured for ${refLabel(ref)}. Run "task-x: Select Provider and Model".`);
+  if (!model) throw new Error(`No model configured for ${refLabel(ref)}. Run "cortex: Select Provider and Model".`);
   return providerConfigWith(secrets, ref, model);
 }
 
@@ -275,12 +275,12 @@ export const deleteApiKey = (s: vscode.SecretStorage, ref: ProviderRef) => s.del
 export const getApiKey = async (s: vscode.SecretStorage, ref: ProviderRef) => (await s.get(secretKey(ref))) || undefined;
 export const hasApiKey = async (s: vscode.SecretStorage, ref: ProviderRef) => Boolean(await s.get(secretKey(ref)));
 
-/** Settings moved from `task-x.*` to `task-x.*` when the extension was renamed. */
+/** Settings moved from `cortex.*` to `cortex.*` when the extension was renamed. */
 const OLD_SECTION = 'anvil';
 
 /**
- * Copies settings saved under the old `task-x.` prefix to `task-x.` (user and workspace), unless the
- * new key is already set there, and removes the old keys. `engine: "anvil"` becomes `"task-x"`.
+ * Copies settings saved under the old `cortex.` prefix to `cortex.` (user and workspace), unless the
+ * new key is already set there, and removes the old keys. `engine: "anvil"` becomes `"cortex"`.
  */
 export async function migrateSettings(keys: string[]): Promise<number> {
   const root = vscode.workspace.getConfiguration();

@@ -1,4 +1,4 @@
-// task-x chat webview. Text is always inserted with textContent; model output is never parsed as HTML.
+// cortex chat webview. Text is always inserted with textContent; model output is never parsed as HTML.
 (() => {
   const vscode = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);
@@ -82,7 +82,7 @@
     return svg;
   };
   const icon = (name, extra = '') => {
-    const cls = name === 'task-x' ? `tx-mark${extra ? ' ' + extra : ''}` : `codicon codicon-${name}${extra ? ' ' + extra : ''}`;
+    const cls = name === 'cortex' ? `tx-mark${extra ? ' ' + extra : ''}` : `codicon codicon-${name}${extra ? ' ' + extra : ''}`;
     const i = el('span', cls);
     i.setAttribute('aria-hidden', 'true');
     return i;
@@ -281,7 +281,7 @@
     if ((target === 'refine' || target === 'helper') && all && !query) {
       menuItem(list, {
         icon: 'discard', title: target === 'refine' ? 'Routed or chat model (default)' : 'Chat model (default)',
-        desc: target === 'refine' ? 'Refine with the task-x.routing model for the prompt, else the chat model.' : 'Summaries and research subagents use the chat model.',
+        desc: target === 'refine' ? 'Refine with the cortex.routing model for the prompt, else the chat model.' : 'Summaries and research subagents use the chat model.',
         checked: !current, onSelect: () => vscode.postMessage({ type: 'selectNightModel', role: target, kind: '', model: '' }),
       });
     }
@@ -399,7 +399,7 @@
     const hit = (a) => !s || [a.name, a.description, a.source, a.model].some((x) => String(x || '').toLowerCase().includes(s));
     const found = agents.filter(hit);
     list.replaceChildren();
-    if (!s) menuItem(list, { icon: 'task-x', title: 'Default', desc: 'task-x leads the task and picks subagents itself.', checked: !state.agent, onSelect: () => pickAgent(null) });
+    if (!s) menuItem(list, { icon: 'cortex', title: 'Default', desc: 'cortex leads the task and picks subagents itself.', checked: !state.agent, onSelect: () => pickAgent(null) });
     for (const a of found) menuItem(list, { icon: a.writes === false ? 'eye' : 'person', title: a.name, desc: agentDesc(a), checked: state.agent === a.name, onSelect: () => pickAgent(a.name) });
     if (!agents.length) list.append(el('div', 'menu-empty', 'No custom agents. Add one as .claude/agents/<name>.md.'));
     else if (!found.length) list.append(el('div', 'menu-empty', `No agent matches “${q.value.trim()}”.`));
@@ -557,13 +557,13 @@
     const acts = el('span', 'mcp-head-tools');
     acts.append(
       button('action', icon('refresh'), () => { mcpServers = null; fillCaps(); vscode.postMessage({ type: 'mcpAction', action: 'reload' }); }, 'Reload: read Claude, its plugins, VS Code, and Copilot again'),
-      button('action', icon('add'), () => vscode.postMessage({ type: 'mcpAction', action: 'add' }), 'Add a server in task-x.mcpServers'),
+      button('action', icon('add'), () => vscode.postMessage({ type: 'mcpAction', action: 'add' }), 'Add a server in cortex.mcpServers'),
       button('action', icon('list-tree'), () => vscode.postMessage({ type: 'mcpAction', action: 'details' }), 'Show every server with its tools'),
     );
     head.append(acts);
     pane.append(head);
     if (!mcpServers) return void pane.append(el('div', 'menu-empty', 'Loading servers…'));
-    if (!mcpServers.length) return void pane.append(el('div', 'menu-empty', 'No MCP servers found in Claude Code, Claude Desktop, VS Code, Copilot CLI, or task-x.mcpServers.'));
+    if (!mcpServers.length) return void pane.append(el('div', 'menu-empty', 'No MCP servers found in Claude Code, Claude Desktop, VS Code, Copilot CLI, or cortex.mcpServers.'));
     // One group per place the servers came from.
     const groups = new Map();
     for (const s of mcpServers.filter((x) => capsHit(x.name, x.origin, x.error))) groups.set(s.origin, [...(groups.get(s.origin) || []), s]);
@@ -1013,7 +1013,7 @@
         }
         const code = body.join('\n');
         const lang = fence[2].trim().split(/\s/)[0] || '';
-        if (/^(?:task-x|anvil)-findings$/.test(fence[2].trim())) { frag.append(findingsChip(code)); continue; }
+        if (/^(?:cortex|anvil)-findings$/.test(fence[2].trim())) { frag.append(findingsChip(code)); continue; }
         if (isDiagramBlock(lang, code)) {
           out.append(diagramCard(code, closed));
           continue;
@@ -1850,8 +1850,8 @@
         const st = it.ok === undefined ? 'run' : it.ok ? 'ok' : 'fail';
         row.dataset.state = st;
         const [owner, full] = it.tool.includes(' › ') ? it.tool.split(' › ') : [null, it.tool];
-        // The task-x tools that Claude Code calls over MCP show like the built-in ones.
-        const tool = full.replace(/^mcp__task-x__/, '');
+        // The cortex tools that Claude Code calls over MCP show like the built-in ones.
+        const tool = full.replace(/^mcp__cortex__/, '');
         const plain = TOOL_LABELS[tool] || tool.replace(/^mcp__([^_]+)__/, '$1: ');
         if (tool === 'browser') row.classList.add('browser');
         const label = ({ outdated: 'Outdated · ', timedOut: 'Timed out · ', cancelled: 'Stopped · ' }[it.jobState] || '') + (owner ? owner + ' › ' : '') + toolStateLabel(tool, plain, st);
@@ -1930,7 +1930,7 @@
         }
         const acts = el('div', 'summary-actions');
         if (it.signIn) acts.append(button('btn small', [icon('sign-in'), 'Sign in with Anthropic'], () => vscode.postMessage({ type: 'signIn' })));
-        if (it.raiseLimit) acts.append(button('btn small secondary', [icon('settings-gear'), 'Raise limit'], () => vscode.postMessage({ type: 'openSettings', query: 'task-x.agent.maxIterations' }), 'Change the turn limit'));
+        if (it.raiseLimit) acts.append(button('btn small secondary', [icon('settings-gear'), 'Raise limit'], () => vscode.postMessage({ type: 'openSettings', query: 'cortex.agent.maxIterations' }), 'Change the turn limit'));
         if (it.canContinue) {
           acts.append(button('btn small secondary', [icon('debug-continue'), 'Continue'], () => {
             if (it.status === 'interrupted') vscode.postMessage({ type: 'resume' });
@@ -2023,7 +2023,7 @@
     card.setAttribute('aria-label', `Subagent ${it.name}`);
     const head = el('div', 'lane-head');
     const role = el('span', 'lane-role');
-    role.append(icon(it.agent ? 'task-x' : ROLE_ICONS[it.role] || 'person'), el('span', null, [it.step, it.agent || it.role].filter(Boolean).join(' · ')));
+    role.append(icon(it.agent ? 'cortex' : ROLE_ICONS[it.role] || 'person'), el('span', null, [it.step, it.agent || it.role].filter(Boolean).join(' · ')));
     head.append(role, el('span', 'lane-model', it.model), el('span', 'spacer'), el('span', 'lane-status', LANE_STATUS[it.status] || it.status));
     const open = () => vscode.postMessage({ type: 'openSubagent', taskId: it.taskId });
     head.append(button('action', icon('open-preview'), open, 'Open this subagent’s activity in a tab'));
@@ -2405,7 +2405,7 @@
     const more = button('btn', icon('chevron-down'), () => openMenu(more, (menu) => {
       menuItem(menu, { icon: 'check', title: 'Allow once', onSelect: () => decide('allow') });
       menuItem(menu, { icon: 'clock', title: 'Allow for this session', desc: `Don't ask again for ${m.tool} until VS Code restarts.`, onSelect: () => decide('allowSession') });
-      menuItem(menu, { icon: 'check-all', title: `Always allow ${m.tool}`, desc: 'Adds it to task-x.agent.allowTools.', onSelect: () => decide('always') });
+      menuItem(menu, { icon: 'check-all', title: `Always allow ${m.tool}`, desc: 'Adds it to cortex.agent.allowTools.', onSelect: () => decide('always') });
     }), 'More allow options');
     more.setAttribute('aria-haspopup', 'menu');
     split.append(button('btn', 'Allow', () => decide('allow')), more);
@@ -2952,7 +2952,7 @@
       tab.title = t.status ? `${what} · ${TAB_STATUS[t.status] || t.status}${until}` : what;
       const mark = t.status === 'running' ? icon('loading', 'codicon-modifier-spin tab-icon')
         : t.status === 'sleeping' ? icon('clock', 'tab-icon tab-sleeping')
-        : icon(t.kind === 'subagent' ? ROLE_ICONS[t.role] || 'person' : 'task-x', 'tab-icon');
+        : icon(t.kind === 'subagent' ? ROLE_ICONS[t.role] || 'person' : 'cortex', 'tab-icon');
       const close = button('tab-close', icon('close'), (e) => { e.stopPropagation(); closeTab(t.id); }, `Close ${t.title}`);
       close.tabIndex = -1;
       tab.append(mark, el('span', 'tab-title', t.title));
@@ -3403,7 +3403,7 @@
     { name: 'restore', description: 'Put the workspace back to a timeline step (the current state is saved first)', hint: '<step>', source: 'session' },
     { name: 'approvals', description: 'Every tool and MCP server: set it to allow, ask, or deny', source: 'session' },
     { name: 'agents-active', description: 'The agents and subagents at work, with what each is doing', source: 'session' },
-    { name: 'ports', description: 'Ports in use by what task-x started: open one in the browser or stop it', source: 'session' },
+    { name: 'ports', description: 'Ports in use by what cortex started: open one in the browser or stop it', source: 'session' },
   ];
   function closeSlash() {
     slashOpen = false;
@@ -3495,7 +3495,7 @@
       const parent = s.path.slice(0, s.path.length - name.length).replace(/\/$/, '');
       const head = el('div', 'slash-head');
       if (s.agent) {
-        head.append(icon('task-x'), el('span', 'slash-name', `@${s.agent.name}`), el('span', 'slash-params', s.agent.writes === false ? 'Agent · read-only' : 'Agent'));
+        head.append(icon('cortex'), el('span', 'slash-name', `@${s.agent.name}`), el('span', 'slash-params', s.agent.writes === false ? 'Agent · read-only' : 'Agent'));
         o.append(head);
         if (s.agent.description) o.append(el('div', 'slash-desc', s.agent.description));
         o.addEventListener('mousedown', (e) => { e.preventDefault(); acceptSlash(i); });
@@ -3563,7 +3563,7 @@
       { kind: 'action', action: 'newSkill', name: 'New skill…', description: 'Create .claude/skills/<name>/SKILL.md in this project.', ic: 'add' },
       { kind: 'action', action: 'newCommand', name: 'New command…', description: 'Create .claude/commands/<name>.md in this project. Use $ARGUMENTS for what follows /name.', ic: 'terminal' },
       { kind: 'action', action: 'newAgent', name: 'New agent…', description: 'Create .claude/agents/<name>.md in this project.', ic: 'person-add' },
-      { kind: 'action', action: 'installPlugin', name: 'Install plugin…', description: 'From a marketplace (task-x or Claude Code), a git URL, owner/repo, or a folder. No Claude CLI needed.', ic: 'extensions' },
+      { kind: 'action', action: 'installPlugin', name: 'Install plugin…', description: 'From a marketplace (cortex or Claude Code), a git URL, owner/repo, or a folder. No Claude CLI needed.', ic: 'extensions' },
     ];
     const groups = [
       ['Commands', match([...SESSION_COMMANDS, ...commands].map((c) => ({ ...c, kind: 'command' })), (c) => c.name)],
@@ -3582,7 +3582,7 @@
     slash.replaceChildren();
     if (!skills) slash.append(el('div', 'slash-empty', 'Loading skills, agents, and plugins…'));
     else if (!slashItems.length) slash.append(el('div', 'slash-empty', `Nothing matches "/${q}".`));
-    const ICONS = { skill: 'symbol-event', command: 'terminal', agent: 'task-x', plugin: 'extensions', mode: 'circle-large-outline' };
+    const ICONS = { skill: 'symbol-event', command: 'terminal', agent: 'cortex', plugin: 'extensions', mode: 'circle-large-outline' };
     let i = 0;
     for (const [title, list] of groups) {
       slash.append(el('div', 'slash-group', title));
@@ -3880,7 +3880,7 @@
           if (labEl) {
             const rawTool = labEl.dataset.tool || '';
             const [owner, full] = rawTool.includes(' › ') ? rawTool.split(' › ') : [null, rawTool];
-            const cleanTool = full.replace(/^mcp__task-x__/, '');
+            const cleanTool = full.replace(/^mcp__cortex__/, '');
             const plain = TOOL_LABELS[cleanTool] || cleanTool.replace(/^mcp__([^_]+)__/, '$1: ');
             labEl.textContent = ({ outdated: 'Outdated · ', timedOut: 'Timed out · ', cancelled: 'Stopped · ' }[m.jobState] || '') + (owner ? owner + ' › ' : '') + toolStateLabel(cleanTool, plain, m.ok ? 'ok' : 'fail');
           }

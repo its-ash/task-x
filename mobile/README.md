@@ -1,4 +1,4 @@
-# task_x_mobile
+# cortex_mobile
 
 A new Flutter project.
 

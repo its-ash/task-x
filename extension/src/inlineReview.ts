@@ -105,10 +105,10 @@ export class InlineReview implements vscode.CodeLensProvider, vscode.Disposable 
           }, 120);
         }
       }),
-      vscode.commands.registerCommand('task-x.review.keep', (rel: string) => this.actions.keep(rel)),
-      vscode.commands.registerCommand('task-x.review.undoFile', (rel: string) => this.actions.undoFile(rel)),
-      vscode.commands.registerCommand('task-x.review.diff', (rel: string) => this.actions.diff(rel)),
-      vscode.commands.registerCommand('task-x.review.undoHunk', (uri: vscode.Uri, h: Hunk, version?: number) => this.undoHunk(uri, h, version)),
+      vscode.commands.registerCommand('cortex.review.keep', (rel: string) => this.actions.keep(rel)),
+      vscode.commands.registerCommand('cortex.review.undoFile', (rel: string) => this.actions.undoFile(rel)),
+      vscode.commands.registerCommand('cortex.review.diff', (rel: string) => this.actions.diff(rel)),
+      vscode.commands.registerCommand('cortex.review.undoHunk', (uri: vscode.Uri, h: Hunk, version?: number) => this.undoHunk(uri, h, version)),
       this.added,
       this.removed,
       this.changed,
@@ -148,7 +148,7 @@ export class InlineReview implements vscode.CodeLensProvider, vscode.Disposable 
       // A change that only removed lines shows as a red line where they were.
       ed.setDecorations(this.removed, hs.filter((h) => !h.count && h.before.length).map((h) => {
         const line = Math.min(last, h.start);
-        return { range: new vscode.Range(line, 0, line, 0), hoverMessage: `task-x removed ${h.before.length} line${h.before.length > 1 ? 's' : ''}` };
+        return { range: new vscode.Range(line, 0, line, 0), hoverMessage: `cortex removed ${h.before.length} line${h.before.length > 1 ? 's' : ''}` };
       }));
     }
   }
@@ -158,15 +158,15 @@ export class InlineReview implements vscode.CodeLensProvider, vscode.Disposable 
     if (!rel) return [];
     const top = new vscode.Range(0, 0, 0, 0);
     const lenses = [
-      new vscode.CodeLens(top, { title: '$(check) Keep file', command: 'task-x.review.keep', arguments: [rel], tooltip: 'Keep every task-x change in this file' }),
-      new vscode.CodeLens(top, { title: '$(discard) Undo file', command: 'task-x.review.undoFile', arguments: [rel], tooltip: 'Put back the file as it was before task-x' }),
-      new vscode.CodeLens(top, { title: '$(diff) Diff', command: 'task-x.review.diff', arguments: [rel] }),
+      new vscode.CodeLens(top, { title: '$(check) Keep file', command: 'cortex.review.keep', arguments: [rel], tooltip: 'Keep every cortex change in this file' }),
+      new vscode.CodeLens(top, { title: '$(discard) Undo file', command: 'cortex.review.undoFile', arguments: [rel], tooltip: 'Put back the file as it was before cortex' }),
+      new vscode.CodeLens(top, { title: '$(diff) Diff', command: 'cortex.review.diff', arguments: [rel] }),
     ];
     const hs = this.hunksOf(doc);
     for (const h of hs ?? []) {
       const r = new vscode.Range(Math.min(h.start, Math.max(0, doc.lineCount - 1)), 0, Math.min(h.start, Math.max(0, doc.lineCount - 1)), 0);
       const what = h.count && h.before.length ? `changed ${h.count} line${h.count > 1 ? 's' : ''}` : h.count ? `added ${h.count} line${h.count > 1 ? 's' : ''}` : `removed ${h.before.length} line${h.before.length > 1 ? 's' : ''}`;
-      lenses.push(new vscode.CodeLens(r, { title: `$(discard) Undo change (${what})`, command: 'task-x.review.undoHunk', arguments: [doc.uri, h, doc.version], tooltip: 'Put back the original lines of this change only' }));
+      lenses.push(new vscode.CodeLens(r, { title: `$(discard) Undo change (${what})`, command: 'cortex.review.undoHunk', arguments: [doc.uri, h, doc.version], tooltip: 'Put back the original lines of this change only' }));
     }
     return lenses;
   }
@@ -177,7 +177,7 @@ export class InlineReview implements vscode.CodeLensProvider, vscode.Disposable 
     if (version !== undefined && doc.version !== version) {
       this.decorate();
       this.changed.fire();
-      void vscode.window.showInformationMessage('task-x: file changed since this diff was computed; click Undo change again.');
+      void vscode.window.showInformationMessage('cortex: file changed since this diff was computed; click Undo change again.');
       return;
     }
     const eol = doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';

@@ -32,11 +32,11 @@ test('the default tab is the last one used, then the active one, and only when a
   const allowed = (id) => shared.has(id);
   const pick = (o) => resolveTarget({ exists, allowed, lastTab: null, activeTab: null, requested: null, ...o });
   assert.equal(pick({ requested: 2 }), 2);
-  assert.throws(() => pick({ requested: 3 }), /not shared with task-x/);
+  assert.throws(() => pick({ requested: 3 }), /not shared with cortex/);
   assert.throws(() => pick({ requested: 9 }), /no tab 9/);
   assert.equal(pick({ lastTab: 1, activeTab: 2 }), 1);
   assert.equal(pick({ lastTab: 9, activeTab: 2 }), 2, 'a closed last tab falls back to the active one');
-  assert.throws(() => pick({ activeTab: 3 }), /no task-x tab yet/, 'an active tab nobody shared is not used');
+  assert.throws(() => pick({ activeTab: 3 }), /no cortex tab yet/, 'an active tab nobody shared is not used');
 });
 
 test('only the CDP methods the runtime sends are allowed', () => {

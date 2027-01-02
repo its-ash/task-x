@@ -39,7 +39,7 @@ export class BackgroundTasks implements vscode.Disposable {
     private readonly chat: ChatViewProvider,
     private readonly log: (level: 'info' | 'warn' | 'error', msg: string) => void,
   ) {
-    this.status.command = 'task-x.showTasks';
+    this.status.command = 'cortex.showTasks';
     this.render();
   }
 
@@ -75,13 +75,13 @@ export class BackgroundTasks implements vscode.Disposable {
   private render(): void {
     const n = this.running.length + this.owners.size + (this.chatBusy ? 1 : 0);
     if (!n) return void this.status.hide();
-    this.status.text = `$(sync~spin) task-x ${n}`;
-    this.status.tooltip = `task-x: ${n} task${n > 1 ? 's' : ''} running. Click to see tasks.`;
+    this.status.text = `$(sync~spin) cortex ${n}`;
+    this.status.tooltip = `cortex: ${n} task${n > 1 ? 's' : ''} running. Click to see tasks.`;
     this.status.show();
   }
 
   async start(initial?: string): Promise<void> {
-    const prompt = await vscode.window.showInputBox({ title: 'task-x: Run in Background', prompt: 'The task. You can keep working; task-x tells you when it is done.', value: initial, ignoreFocusOut: true });
+    const prompt = await vscode.window.showInputBox({ title: 'cortex: Run in Background', prompt: 'The task. You can keep working; cortex tells you when it is done.', value: initial, ignoreFocusOut: true });
     if (!prompt?.trim()) return;
     await this.run(prompt.trim(), 'agent');
   }
@@ -109,7 +109,7 @@ export class BackgroundTasks implements vscode.Disposable {
         if (!adapter || !cliPath) throw new Error('The selected CLI is missing or disabled.');
         const context = {
           extensionCtx: this.ctx, mode, chromeOn: false, chromePromptNote: () => '',
-          withTaskXHints: (text: string) => text, onStatusChanged: () => this.chat.refreshStatus(),
+          withCortexHints: (text: string) => text, onStatusChanged: () => this.chat.refreshStatus(),
         };
         await adapter.beforeRun?.(context);
         const params = await adapter.buildParams({ ...context, prompt, taskId: task.id, cliPath, model, images: [] });
@@ -131,7 +131,7 @@ export class BackgroundTasks implements vscode.Disposable {
     const s = task.summary;
     const ok = s?.status === 'completed';
     const detail = s ? [s.changedFiles.length ? `${s.changedFiles.length} file(s) changed` : '', formatCost(s.metrics?.costUsd)].filter(Boolean).join(' · ') : task.error;
-    const msg = `task-x background task ${ok ? 'done' : s ? `stopped (${s.status})` : 'failed'}: ${task.title}${detail ? ` · ${detail}` : ''}`;
+    const msg = `cortex background task ${ok ? 'done' : s ? `stopped (${s.status})` : 'failed'}: ${task.title}${detail ? ` · ${detail}` : ''}`;
     if (vscode.workspace.getConfiguration(SECTION).get<string>('notifications', 'whenHidden') === 'off') return;
     const pick = await (ok ? vscode.window.showInformationMessage : vscode.window.showWarningMessage)(msg, ...(s ? ['Open in Chat'] : []));
     if (pick) await this.open(task.id);
@@ -146,7 +146,7 @@ export class BackgroundTasks implements vscode.Disposable {
     try {
       await this.chat.openTask(id);
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex: ${describeError(e)}`);
     }
   }
 
@@ -161,9 +161,9 @@ export class BackgroundTasks implements vscode.Disposable {
       items.push({ label: `${icon} ${t.title}`, description: `${t.mode} · ${state}`, detail: t.error, task: t });
     }
     items.push({ label: '$(add) Run a new background task…' });
-    const pick = await vscode.window.showQuickPick(items, { title: 'task-x: Tasks' });
+    const pick = await vscode.window.showQuickPick(items, { title: 'cortex: Tasks' });
     if (!pick) return;
-    if (pick.chat) return void vscode.commands.executeCommand('task-x.chat.focus');
+    if (pick.chat) return void vscode.commands.executeCommand('cortex.chat.focus');
     if (!pick.task) return pick.label.includes('new background') ? this.start() : undefined;
     if (pick.task.abort) {
       const stop = await vscode.window.showWarningMessage(`Stop "${pick.task.title}"?`, 'Stop');
@@ -178,7 +178,7 @@ export class BackgroundTasks implements vscode.Disposable {
     if (!task && !owner) return Promise.resolve({ decision: 'deny' });
     const what = typeof req.preview === 'string' && req.preview ? req.preview.split('\n')[0].slice(0, 160) : req.tool;
     return Promise.resolve(
-      vscode.window.showWarningMessage(`task-x (${task?.title ?? owner}) wants to use ${req.tool} (${req.permission}): ${what}`, 'Allow', 'Allow for Session', 'Deny'),
+      vscode.window.showWarningMessage(`cortex (${task?.title ?? owner}) wants to use ${req.tool} (${req.permission}): ${what}`, 'Allow', 'Allow for Session', 'Deny'),
     ).then((pick) => ({ decision: pick === 'Allow' ? 'allow' : pick === 'Allow for Session' ? 'allowSession' : 'deny' }));
   }
 }

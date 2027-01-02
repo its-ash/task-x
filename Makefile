@@ -1,23 +1,23 @@
 RUNTIME := runtime
-BIN := task-x-runtime
+BIN := cortex-runtime
 # The version is the runtime's: `version` in the [package] table of runtime/Cargo.toml.
 VERSION = $(shell grep -m1 '^version = ' $(RUNTIME)/Cargo.toml | cut -d'"' -f2)
 # GitHub repository for releases.
-REPO ?= its-ash/task-x
-# The release asset for this machine, e.g. task-x-runtime-darwin-arm64. `make deploy` uploads the
+REPO ?= its-ash/cortex
+# The release asset for this machine, e.g. cortex-runtime-darwin-arm64. `make deploy` uploads the
 # one it builds; `make add` downloads the one for the machine it runs on.
 OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
 ARCH := $(shell uname -m)
 ASSET := $(BIN)-$(OS)-$(ARCH)
-# Where `make install` and `make add` put the runtime: $(PREFIX)/bin/task-x-runtime.
+# Where `make install` and `make add` put the runtime: $(PREFIX)/bin/cortex-runtime.
 PREFIX ?= $(HOME)/.local
 
 EXT := extension
 CODE ?= code
 EXT_VERSION = $(shell node -p "require('./$(EXT)/package.json').version")
-VSIX = $(EXT)/task-x-$(EXT_VERSION).vsix
+VSIX = $(EXT)/cortex-$(EXT_VERSION).vsix
 
-.PHONY: run build deploy install add bump link-vscode ext ext-install install-vsix ext-run chrome-install chrome-test
+.PHONY: run build deploy install add bump link-vscode ext ext-install install-vsix ext-run chrome-install chrome-test bench-publish bench-rsync bench-deploy
 
 # Debug build, then an interactive session in this folder.
 run:
@@ -46,11 +46,11 @@ install: ext
 	@$(MAKE) --no-print-directory link-vscode
 	@$(PREFIX)/bin/$(BIN) chrome-install --path $(PREFIX)/bin/$(BIN) || echo "Could not register the Chrome extension's host; run make chrome-install."
 
-# Installed task-x VS Code extensions run the runtime in their own bin/ folder, which no update
+# Installed Cortex VS Code extensions run the runtime in their own bin/ folder, which no update
 # reaches. Each one's copy becomes a link to $(PREFIX)/bin/$(BIN), so every install (and its MCP
 # tools) is what VS Code runs after a window reload. Running processes keep their old binary.
 link-vscode:
-	@for d in $(HOME)/.vscode/extensions/its-ash.task-x-* $(HOME)/.vscode-insiders/extensions/its-ash.task-x-* $(HOME)/.cursor/extensions/its-ash.task-x-*; do \
+	@for d in $(HOME)/.vscode/extensions/its-ash.cortex-* $(HOME)/.vscode-insiders/extensions/its-ash.cortex-* $(HOME)/.cursor/extensions/its-ash.cortex-*; do \
 		[ -d "$$d" ] || continue; \
 		mkdir -p "$$d/bin"; \
 		rm -f "$$d/bin/$(BIN)"; \
@@ -88,7 +88,7 @@ ext-run:
 	$(CODE) --extensionDevelopmentPath="$(CURDIR)/$(EXT)"
 
 # Installs the release runtime as $(PREFIX)/bin/$(BIN) and registers it as the native messaging
-# host of the task-x Chrome extension in every installed Chromium browser. Then load chrome/ in
+# host of the Cortex Chrome extension in every installed Chromium browser. Then load chrome/ in
 # chrome://extensions (Developer mode, Load unpacked).
 chrome-install: build
 	mkdir -p $(PREFIX)/bin
@@ -110,31 +110,49 @@ bump:
 		echo "Version $(VERSION) is released; now $$v"; \
 	fi
 
+# Fills docs/index.html's benchmark table and the local report from results.json.
+# Run after a finished benchmark: node agent-test/run.mjs && make bench-publish
+bench-publish:
+	node agent-test/report.mjs
+	node agent-test/publish.mjs
+
+# SITE_HOST and SITE_DIR mirror the relay server: the landing page (docs/) is served at the
+# domain root and each generated run site under /bench/. Needs ssh access to the host.
+SITE_HOST ?= ash
+SITE_DIR ?= /home/cortex-relay/public
+bench-rsync:
+	rsync -az --delete --exclude '.DS_Store' docs/ $(SITE_HOST):$(SITE_DIR)/
+	rsync -az --delete agent-test/runs/ $(SITE_HOST):$(SITE_DIR)/bench/
+
+# The full benchmark ship: sync the run sites to the relay server, then a GitHub deploy
+# (bump, release build, commit, push, release with the binary and the .vsix).
+bench-deploy: bench-rsync deploy
+
 # Raises the version (bump), builds the runtime and extension, pushes main, and publishes both the
 # binary for this machine and the VS Code extension (.vsix) on a new GitHub release v<version>.
 deploy: bump ext
 	cp $(RUNTIME)/target/release/$(BIN) $(RUNTIME)/target/release/$(ASSET)
-	cp $(VSIX) $(EXT)/task-x.vsix
+	cp $(VSIX) $(EXT)/cortex.vsix
 	git checkout main
 	git add -A
 	git diff --cached --quiet || { msg="$$(node scripts/commit-msg.mjs)" && git commit -m "$$msg"; }
 	git push origin main
-	gh release create v$(VERSION) $(RUNTIME)/target/release/$(ASSET) $(EXT)/task-x.vsix --repo $(REPO) --target main --title "task-x $(VERSION)" --latest \
-		--notes "Download $(ASSET) and task-x.vsix, or in a clone of the repository run: make add"
-	rm -f $(EXT)/task-x.vsix
+	gh release create v$(VERSION) $(RUNTIME)/target/release/$(ASSET) $(EXT)/cortex.vsix --repo $(REPO) --target main --title "Cortex $(VERSION)" --latest \
+		--notes "Download $(ASSET) and cortex.vsix, or in a clone of the repository run: make add"
+	rm -f $(EXT)/cortex.vsix
 	@echo "Published https://github.com/$(REPO)/releases/tag/v$(VERSION)"
 
 # Downloads the runtime and VS Code extension (.vsix) from the latest GitHub release and installs
 # both. Uses gh when it is installed (works for private repositories), else curl.
 add:
 	@set -e; tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
-	echo "Downloading $(ASSET) and task-x.vsix from the latest release of $(REPO)"; \
+	echo "Downloading $(ASSET) and cortex.vsix from the latest release of $(REPO)"; \
 	if command -v gh >/dev/null 2>&1; then \
 		gh release download --repo $(REPO) --pattern $(ASSET) --dir "$$tmp"; \
 		gh release download --repo $(REPO) --pattern '*.vsix' --dir "$$tmp" 2>/dev/null || true; \
 	else \
 		curl -fSL --progress-bar -o "$$tmp/$(ASSET)" "https://github.com/$(REPO)/releases/latest/download/$(ASSET)"; \
-		curl -fSL -o "$$tmp/task-x.vsix" "https://github.com/$(REPO)/releases/latest/download/task-x.vsix" 2>/dev/null || rm -f "$$tmp/task-x.vsix"; \
+		curl -fSL -o "$$tmp/cortex.vsix" "https://github.com/$(REPO)/releases/latest/download/cortex.vsix" 2>/dev/null || rm -f "$$tmp/cortex.vsix"; \
 	fi; \
 	mkdir -p $(PREFIX)/bin; \
 	rm -f $(PREFIX)/bin/$(BIN); \

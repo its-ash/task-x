@@ -72,28 +72,28 @@ pub struct Params {
     /// `--sandbox=true` / `--sandbox=false`: syncs agy's terminal restrictions with the extension setting.
     #[serde(default)]
     pub sandbox: Option<bool>,
-    /// Use task-x's Rust MCP server tools (workspace index, graph, memory, safe edits).
+    /// Use cortex's Rust MCP server tools (workspace index, graph, memory, safe edits).
     #[serde(default = "default_true")]
     pub use_task_tools: bool,
     /// Task-x tool names disabled in the Tools chip for this window.
     #[serde(default)]
     pub disabled_tools: Vec<String>,
-    /// MCP server names turned off in `task-x.mcp.disabled` (synced to Antigravity's `mcp_config.json`).
+    /// MCP server names turned off in `cortex.mcp.disabled` (synced to Antigravity's `mcp_config.json`).
     #[serde(default)]
     pub disabled_mcp: Vec<String>,
-    /// Chrome mode: drive the user's Chrome via the task-x `browser` MCP tool.
+    /// Chrome mode: drive the user's Chrome via the cortex `browser` MCP tool.
     #[serde(default)]
     pub chrome: bool,
     /// Images attached to the prompt; saved to a per-run temp dir passed via `--add-dir`.
     #[serde(default)]
     pub images: Vec<crate::provider::types::ImageInput>,
-    /// `task-x.agent.denyTools`. A non-empty list turns off `--dangerously-skip-permissions`.
+    /// `cortex.agent.denyTools`. A non-empty list turns off `--dangerously-skip-permissions`.
     #[serde(default)]
     pub deny_tools: Vec<String>,
-    /// `task-x.agent.allowTools`: matching task-x tools never ask on the approval bridge.
+    /// `cortex.agent.allowTools`: matching cortex tools never ask on the approval bridge.
     #[serde(default)]
     pub allow_tools: Vec<String>,
-    /// Auto mode: task-x edit tools may write files outside the workspace that the user owns.
+    /// Auto mode: cortex edit tools may write files outside the workspace that the user owns.
     #[serde(default)]
     pub allow_outside_edit: bool,
 }
@@ -746,7 +746,7 @@ fn save_attached_images(images: &[crate::provider::types::ImageInput]) -> Result
         return Ok(None);
     }
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("task-x-agy-img-{}-{seq}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cortex-agy-img-{}-{seq}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create image temp dir: {e}"))?;
     let guard = TempDirGuard(dir.clone());
     let mut paths = Vec::with_capacity(images.len());
@@ -762,7 +762,7 @@ fn save_attached_images(images: &[crate::provider::types::ImageInput]) -> Result
 pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Value, String> {
     validate(&p)?;
     if !p.cli_path.is_file() {
-        return Err(format!("Antigravity CLI not found at {}; install it or set task-x.agy.path", p.cli_path.display()));
+        return Err(format!("Antigravity CLI not found at {}; install it or set cortex.agy.path", p.cli_path.display()));
     }
     let root: PathBuf = host
         .workspace
@@ -814,7 +814,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     .await
     {
         Ok(b) => Some(b),
-        Err(e) => return Err(format!("could not start the task-x tool bridge: {e}")),
+        Err(e) => return Err(format!("could not start the cortex tool bridge: {e}")),
     };
     let mut mapper = Mapper::default();
     let mut proc_tracker = ProcTracker::new(&p.task_id, &root);
@@ -845,14 +845,14 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
             cmd.env(crate::claude_cli::APPROVAL_ENV, &b.env_value);
         }
         if p.sandbox == Some(false) {
-            cmd.env("TASK_X_SANDBOX", "0");
+            cmd.env("CORTEX_SANDBOX", "0");
         }
         if p.chrome {
-            cmd.env("TASK_X_CHROME", "1");
-            cmd.env("TASK_X_BROWSER", "chrome");
+            cmd.env("CORTEX_CHROME", "1");
+            cmd.env("CORTEX_BROWSER", "chrome");
         }
         if !p.use_task_tools {
-            cmd.env("TASK_X_TOOLS", "0");
+            cmd.env("CORTEX_TOOLS", "0");
         }
         if !p.disabled_tools.is_empty() {
             cmd.env(crate::mcp_server::DISABLED_TOOLS_ENV, p.disabled_tools.join(","));
@@ -913,7 +913,7 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
                     if closed_at.is_some_and(|t| t.elapsed() > EXIT_GRACE) {
                         closed_at = None;
                         stopped_after_end = true;
-                        (host.emit)(&p.task_id, json!({ "type": "warning", "message": "Antigravity did not exit after the task ended; task-x stopped it." }));
+                        (host.emit)(&p.task_id, json!({ "type": "warning", "message": "Antigravity did not exit after the task ended; cortex stopped it." }));
                         if let Some(pid) = pid {
                             crate::tools::exec::kill_pid_tree(pid);
                         }
@@ -1094,7 +1094,7 @@ async fn query(cli: &Path, args: &[&str], cwd: Option<&Path>) -> Result<String, 
         return Err("cliPath must be an absolute path".into());
     }
     let mut cmd = Command::new(cli);
-    cmd.args(args).env("TASK_X_TOOLS", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.args(args).env("CORTEX_TOOLS", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     if let Some(h) = crate::cli_common::agy_toolless_home() {
         cmd.env("HOME", h);
     }
@@ -1352,7 +1352,7 @@ mod tests {
 
     #[test]
     fn subagent_log_polling_waits_for_tool_response_before_finishing() {
-        let dir = std::env::temp_dir().join(format!("task-x-agy-sublog-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-agy-sublog-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let log_file = dir.join("transcript.jsonl");
         let log_uri = url::Url::from_file_path(&log_file).unwrap().to_string();

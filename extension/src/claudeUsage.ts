@@ -9,7 +9,7 @@ import { SECTION } from './config.js';
 import type { AgentSummary, ClaudeRateLimitInfo, CliLimitEntry } from './protocol.js';
 import { runtimeEnv } from './runtime.js';
 
-const STORAGE_KEY = 'task-x.claudeDailyUsage';
+const STORAGE_KEY = 'cortex.claudeDailyUsage';
 const USAGE_TTL_MS = 5 * 60_000;
 const USAGE_TIMEOUT_MS = 30_000;
 
@@ -327,7 +327,7 @@ export class ClaudeUsage implements vscode.Disposable {
 
   async show(): Promise<void> {
     if (!findClaude()) {
-      void vscode.window.showErrorMessage('Claude Code CLI (claude) not found. Install it, or set task-x.claudeCode.path.');
+      void vscode.window.showErrorMessage('Claude Code CLI (claude) not found. Install it, or set cortex.claudeCode.path.');
       return;
     }
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Claude Code limits' }, () => this.refreshUsage(true));

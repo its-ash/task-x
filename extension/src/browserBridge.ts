@@ -1,7 +1,7 @@
 /**
  * Bridge between VS Code and the agent's `browser` tool (Chrome DevTools Protocol).
  *
- * The runtime tool (runtime/src/tools/browser.rs) finds its browser at `TASK_X_CDP_ENDPOINT`,
+ * The runtime tool (runtime/src/tools/browser.rs) finds its browser at `CORTEX_CDP_ENDPOINT`,
  * default http://127.0.0.1:9222. VS Code does not need to own the browser: the user starts Chrome
  * or Edge with --remote-debugging-port (or starts VS Code with it, to drive its Simple Browser
  * views), and this module only (a) passes the setting into the runtime's environment and (b) can
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 export const DEFAULT_CDP_ENDPOINT = 'http://127.0.0.1:9222';
-export const CDP_ENV = 'TASK_X_CDP_ENDPOINT';
+export const CDP_ENV = 'CORTEX_CDP_ENDPOINT';
 
 /** Chrome/Edge binaries, in preference order per platform. */
 const CHROME_CANDIDATES: Partial<Record<NodeJS.Platform, string[]>> = {
@@ -42,7 +42,7 @@ export function normalizeCdpEndpoint(raw: string): string {
 export function launchBrowser(chromePath: string, port = 9222): { endpoint: string; child: ChildProcess } {
   const p = typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : NaN;
   if (Number.isNaN(p)) throw new Error(`Invalid debugging port "${port}"`);
-  const profile = path.join(tmpdir(), 'taskx-cdp-profile');
+  const profile = path.join(tmpdir(), 'cortex-cdp-profile');
   const args = [
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profile}`,

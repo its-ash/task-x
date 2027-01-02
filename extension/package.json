@@ -1,8 +1,8 @@
 {
-  "name": "task-x",
-  "displayName": "task-x",
-  "description": "Model-agnostic AI coding agent with a Rust runtime. Works with Claude, OpenAI, Ollama, and OpenAI-compatible endpoints.",
-  "version": "0.1.33",
+  "name": "cortex",
+  "displayName": "cortex",
+  "description": "Cortex: model-agnostic AI coding agent with a Rust runtime. Works with Claude, OpenAI, Ollama, and OpenAI-compatible endpoints.",
+  "version": "1.0.0",
   "publisher": "its-ash",
   "license": "MIT",
   "private": true,
@@ -25,10 +25,10 @@
   ],
   "contributes": {
     "icons": {
-      "task-x": {
-        "description": "task-x icon",
+      "cortex": {
+        "description": "cortex icon",
         "default": {
-          "fontPath": "media/task-x-icon.woff",
+          "fontPath": "media/cortex-icon.woff",
           "fontCharacter": "\\E001"
         }
       }
@@ -36,1004 +36,1004 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "task-x",
-          "title": "task-x",
+          "id": "cortex",
+          "title": "cortex",
           "icon": "media/logo-mono.svg"
         },
         {
-          "id": "task-x-agents",
-          "title": "task-x Agents",
+          "id": "cortex-agents",
+          "title": "cortex Agents",
           "icon": "media/agents.svg"
         },
         {
-          "id": "task-x-terminals",
-          "title": "task-x Terminals",
+          "id": "cortex-terminals",
+          "title": "cortex Terminals",
           "icon": "media/terminals.svg"
         },
         {
-          "id": "task-x-limits",
-          "title": "task-x Limits",
+          "id": "cortex-limits",
+          "title": "cortex Limits",
           "icon": "media/limits.svg"
         }
       ],
       "panel": [
         {
-          "id": "task-x-logs",
-          "title": "task-x Logs",
+          "id": "cortex-logs",
+          "title": "cortex Logs",
           "icon": "media/logs.svg"
         }
       ]
     },
     "views": {
-      "task-x": [
+      "cortex": [
         {
           "type": "webview",
-          "id": "task-x.chat",
+          "id": "cortex.chat",
           "name": "Chat"
         }
       ],
-      "task-x-agents": [
+      "cortex-agents": [
         {
           "type": "tree",
-          "id": "task-x.agents",
+          "id": "cortex.agents",
           "name": "Agents",
           "icon": "$(organization)"
         },
-        { "type": "tree", "id": "task-x.runtime", "name": "Runtime", "visibility": "collapsed" }
+        { "type": "tree", "id": "cortex.runtime", "name": "Runtime", "visibility": "collapsed" }
       ],
-      "task-x-terminals": [
+      "cortex-terminals": [
         {
           "type": "tree",
-          "id": "task-x.terminals",
+          "id": "cortex.terminals",
           "name": "Terminals",
           "icon": "$(terminal)"
         }
       ],
-      "task-x-limits": [
+      "cortex-limits": [
         {
           "type": "webview",
-          "id": "task-x.limits",
+          "id": "cortex.limits",
           "name": "Limits",
           "icon": "$(pulse)"
         }
       ],
-      "task-x-logs": [
+      "cortex-logs": [
         {
           "type": "webview",
-          "id": "task-x.logs",
+          "id": "cortex.logs",
           "name": "Logs"
         }
       ]
     },
     "viewsWelcome": [
       {
-        "view": "task-x.agents",
+        "view": "cortex.agents",
         "contents": "No active agents yet. Every running chat agent and spawned subagent appears here live — click any agent to jump straight to its conversation."
       },
       {
-        "view": "task-x.terminals",
+        "view": "cortex.terminals",
         "contents": "No commands yet. Every command the agent runs (run_command, run_tests, check_build, ...) shows here live. Select one to open its live terminal; Ctrl+C or Stop ends it."
       }
     ],
     "commands": [
       {
-        "command": "task-x.openActivity",
+        "command": "cortex.openActivity",
         "title": "Show Agents & Terminals",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(terminal)"
       },
       {
-        "command": "task-x.agents.showChat",
+        "command": "cortex.agents.showChat",
         "title": "Show Chat",
-        "category": "task-x Agents",
-        "icon": "$(task-x)"
+        "category": "cortex Agents",
+        "icon": "$(cortex)"
       },
       {
-        "command": "task-x.agents.refresh",
+        "command": "cortex.agents.refresh",
         "title": "Refresh",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(refresh)"
       },
       {
-        "command": "task-x.agents.stopAll",
+        "command": "cortex.agents.stopAll",
         "title": "Stop All Subtasks",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(debug-stop)"
       },
       {
-        "command": "task-x.agents.show",
+        "command": "cortex.agents.show",
         "title": "Show in Chat",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(go-to-file)"
       },
       {
-        "command": "task-x.agents.open",
+        "command": "cortex.agents.open",
         "title": "Open Activity",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(open-preview)"
       },
       {
-        "command": "task-x.agents.message",
+        "command": "cortex.agents.message",
         "title": "Send a Message…",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(comment)"
       },
       {
-        "command": "task-x.agents.stop",
+        "command": "cortex.agents.stop",
         "title": "Stop",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(debug-stop)"
       },
       {
-        "command": "task-x.agents.retry",
+        "command": "cortex.agents.retry",
         "title": "Retry",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(refresh)"
       },
       {
-        "command": "task-x.agents.apply",
+        "command": "cortex.agents.apply",
         "title": "Apply Worktree",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(check)"
       },
       {
-        "command": "task-x.agents.discard",
+        "command": "cortex.agents.discard",
         "title": "Discard Worktree",
-        "category": "task-x Agents",
+        "category": "cortex Agents",
         "icon": "$(trash)"
       },
       {
-        "command": "task-x.openChat",
+        "command": "cortex.openChat",
         "title": "Open Chat",
-        "category": "task-x",
-        "icon": "$(task-x)"
+        "category": "cortex",
+        "icon": "$(cortex)"
       },
       {
-        "command": "task-x.generateCommitMessage",
+        "command": "cortex.generateCommitMessage",
         "title": "Write Commit Message",
-        "category": "task-x",
-        "icon": "$(task-x)"
+        "category": "cortex",
+        "icon": "$(cortex)"
       },
       {
-        "command": "task-x.explainTerminal",
+        "command": "cortex.explainTerminal",
         "title": "Explain Last Terminal Command",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.fixTerminal",
+        "command": "cortex.fixTerminal",
         "title": "Fix Last Terminal Command",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.fixTest",
-        "title": "Fix with task-x",
-        "category": "task-x",
-        "icon": "$(task-x)"
+        "command": "cortex.fixTest",
+        "title": "Fix with cortex",
+        "category": "cortex",
+        "icon": "$(cortex)"
       },
       {
-        "command": "task-x.fixProblem",
+        "command": "cortex.fixProblem",
         "title": "Fix Problem",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.review.applyFix",
+        "command": "cortex.review.applyFix",
         "title": "Apply Fix",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(wand)"
       },
       {
-        "command": "task-x.review.dismiss",
+        "command": "cortex.review.dismiss",
         "title": "Dismiss",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(close)"
       },
       {
-        "command": "task-x.review.dismissAll",
+        "command": "cortex.review.dismissAll",
         "title": "Dismiss All Review Comments",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.review.keep",
+        "command": "cortex.review.keep",
         "title": "Keep File Changes",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.review.undoFile",
+        "command": "cortex.review.undoFile",
         "title": "Undo File Changes",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.review.diff",
+        "command": "cortex.review.diff",
         "title": "Show File Changes",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.review.undoHunk",
+        "command": "cortex.review.undoHunk",
         "title": "Undo Change",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.fromIssue",
+        "command": "cortex.fromIssue",
         "title": "Work on GitHub Issue…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(issues)"
       },
       {
-        "command": "task-x.openPullRequest",
+        "command": "cortex.openPullRequest",
         "title": "Open Pull Request",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(git-pull-request-create)"
       },
       {
-        "command": "task-x.reloadMcp",
+        "command": "cortex.reloadMcp",
         "title": "Reload MCP Servers",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.exportChat",
+        "command": "cortex.exportChat",
         "title": "Export Chat (HTML or Markdown)…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(export)"
       },
       {
-        "command": "task-x.exportHtml",
+        "command": "cortex.exportHtml",
         "title": "Export Chat as HTML…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(globe)"
       },
       {
-        "command": "task-x.showTimeline",
+        "command": "cortex.showTimeline",
         "title": "Timeline: View or Restore Workspace Snapshots…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(history)"
       },
       {
-        "command": "task-x.manageApprovals",
+        "command": "cortex.manageApprovals",
         "title": "Tool Approvals…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(shield)"
       },
       {
-        "command": "task-x.showActiveAgents",
+        "command": "cortex.showActiveAgents",
         "title": "Show Active Agents",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(organization)"
       },
       {
-        "command": "task-x.addDocs",
+        "command": "cortex.addDocs",
         "title": "Add Docs…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(book)"
       },
       {
-        "command": "task-x.removeDocs",
+        "command": "cortex.removeDocs",
         "title": "Remove Docs…",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.addProvider",
+        "command": "cortex.addProvider",
         "title": "Add LLM Provider…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(plug)"
       },
       {
-        "command": "task-x.selectProvider",
+        "command": "cortex.selectProvider",
         "title": "Select Provider and Model",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.signIn",
+        "command": "cortex.signIn",
         "title": "Sign In with Anthropic",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(account)"
       },
       {
-        "command": "task-x.signOut",
+        "command": "cortex.signOut",
         "title": "Sign Out of Anthropic",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.showLogs",
+        "command": "cortex.showLogs",
         "title": "Show Logs",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(output)"
       },
       {
-        "command": "task-x.clearLogs",
+        "command": "cortex.clearLogs",
         "title": "Clear Logs",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(clear-all)"
       },
       {
-        "command": "task-x.copySelection",
+        "command": "cortex.copySelection",
         "title": "Copy",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.setApiKey",
+        "command": "cortex.setApiKey",
         "title": "Set API Key",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.clearApiKey",
+        "command": "cortex.clearApiKey",
         "title": "Clear API Key",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.testConnection",
+        "command": "cortex.testConnection",
         "title": "Test Model Connection",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.cancel",
+        "command": "cortex.cancel",
         "title": "Cancel Request",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(debug-stop)"
       },
       {
-        "command": "task-x.clearChat",
+        "command": "cortex.clearChat",
         "title": "Clear Conversation",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(clear-all)"
       },
       {
-        "command": "task-x.restartRuntime",
+        "command": "cortex.restartRuntime",
         "title": "Restart Runtime",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.openBrowser",
+        "command": "cortex.openBrowser",
         "title": "Start Browser with Debug Port",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.inspectContext",
+        "command": "cortex.inspectContext",
         "title": "Inspect Workspace Context",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.previewContext",
+        "command": "cortex.previewContext",
         "title": "Preview Context for a Request…",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.reindex",
+        "command": "cortex.reindex",
         "title": "Rebuild Workspace Index",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.undoLast",
+        "command": "cortex.undoLast",
         "title": "Undo Last Agent Edit",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.newChat",
+        "command": "cortex.newChat",
         "title": "New Chat",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(add)"
       },
       {
-        "command": "task-x.askAgent",
+        "command": "cortex.askAgent",
         "title": "Ask Agent…",
-        "category": "task-x",
-        "icon": "$(task-x)"
+        "category": "cortex",
+        "icon": "$(cortex)"
       },
       {
-        "command": "task-x.explainSelection",
+        "command": "cortex.explainSelection",
         "title": "Explain Selection",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.fixSelection",
+        "command": "cortex.fixSelection",
         "title": "Fix Selected Code",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.refactorSelection",
+        "command": "cortex.refactorSelection",
         "title": "Refactor Selection…",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.generateTests",
+        "command": "cortex.generateTests",
         "title": "Generate Tests",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.reviewChanges",
+        "command": "cortex.reviewChanges",
         "title": "Review Changes",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.explainError",
+        "command": "cortex.explainError",
         "title": "Explain Error",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.continueTask",
+        "command": "cortex.continueTask",
         "title": "Continue Task",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.openTask",
+        "command": "cortex.openTask",
         "title": "Open Task History…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(history)"
       },
       {
-        "command": "task-x.keepAll",
+        "command": "cortex.keepAll",
         "title": "Keep All Agent Changes",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.undoAll",
+        "command": "cortex.undoAll",
         "title": "Undo All Agent Changes",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.mcpStatus",
+        "command": "cortex.mcpStatus",
         "title": "Show MCP Servers",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.listSkills",
+        "command": "cortex.listSkills",
         "title": "List Skills",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.mcpSignIn",
+        "command": "cortex.mcpSignIn",
         "title": "Sign In to MCP Server…",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.mcpSignOut",
+        "command": "cortex.mcpSignOut",
         "title": "Sign Out of MCP Server…",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.installPlugin",
+        "command": "cortex.installPlugin",
         "title": "Install Plugin…",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.addMarketplace",
+        "command": "cortex.addMarketplace",
         "title": "Add Plugin Marketplace…",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.searchMemory",
+        "command": "cortex.searchMemory",
         "title": "Search Memory of Earlier Tasks…",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.runInBackground",
+        "command": "cortex.runInBackground",
         "title": "Run Task in Background…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(run-all)"
       },
       {
-        "command": "task-x.showTasks",
+        "command": "cortex.showTasks",
         "title": "Show Running Tasks",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(tasklist)"
       },
       {
-        "command": "task-x.terminals.open",
+        "command": "cortex.terminals.open",
         "title": "Open Terminal",
-        "category": "task-x Terminals",
+        "category": "cortex Terminals",
         "icon": "$(terminal)"
       },
       {
-        "command": "task-x.terminals.stop",
+        "command": "cortex.terminals.stop",
         "title": "Stop",
-        "category": "task-x Terminals",
+        "category": "cortex Terminals",
         "icon": "$(debug-stop)"
       },
       {
-        "command": "task-x.terminals.copyCommand",
+        "command": "cortex.terminals.copyCommand",
         "title": "Copy Command",
-        "category": "task-x Terminals",
+        "category": "cortex Terminals",
         "icon": "$(copy)"
       },
       {
-        "command": "task-x.terminals.stopAll",
+        "command": "cortex.terminals.stopAll",
         "title": "Stop All Commands",
-        "category": "task-x Terminals",
+        "category": "cortex Terminals",
         "icon": "$(debug-stop)"
       },
       {
-        "command": "task-x.terminals.clear",
+        "command": "cortex.terminals.clear",
         "title": "Clear Ended Commands",
-        "category": "task-x Terminals",
+        "category": "cortex Terminals",
         "icon": "$(clear-all)"
       },
       {
-        "command": "task-x.terminals.refresh",
+        "command": "cortex.terminals.refresh",
         "title": "Refresh",
-        "category": "task-x Terminals",
+        "category": "cortex Terminals",
         "icon": "$(refresh)"
       },
       {
-        "command": "task-x.showPorts",
+        "command": "cortex.showPorts",
         "title": "Show Ports in Use",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(radio-tower)"
       },
       {
-        "command": "task-x.agyUsage",
+        "command": "cortex.agyUsage",
         "title": "Show Antigravity CLI Limits",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(pulse)"
       },
       {
-        "command": "task-x.claudeUsage",
+        "command": "cortex.claudeUsage",
         "title": "Show Claude Code Limits",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(pulse)"
       },
       {
-        "command": "task-x.codexUsage",
+        "command": "cortex.codexUsage",
         "title": "Show Codex CLI Limits",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(pulse)"
       },
       {
-        "command": "task-x.grokUsage",
+        "command": "cortex.grokUsage",
         "title": "Show Grok CLI Limits",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(pulse)"
       },
       {
-        "command": "task-x.bestOf",
+        "command": "cortex.bestOf",
         "title": "Best of N: Compare Models on a Task…",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(versions)"
       },
       {
-        "command": "task-x.clearFindings",
+        "command": "cortex.clearFindings",
         "title": "Clear Review Findings",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.showGraph",
+        "command": "cortex.showGraph",
         "title": "Show Project Graph",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(type-hierarchy)"
       },
       {
-        "command": "task-x.showFileGraph",
+        "command": "cortex.showFileGraph",
         "title": "Show in Project Graph",
-        "category": "task-x"
+        "category": "cortex"
       },
       {
-        "command": "task-x.openDiagram",
+        "command": "cortex.openDiagram",
         "title": "Open Flow Diagram Editor",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(type-hierarchy-sub)"
       },
       {
-        "command": "task-x.generateFlow",
+        "command": "cortex.generateFlow",
         "title": "Auto-Generate Flow Diagram",
-        "category": "task-x",
-        "icon": "$(task-x)"
+        "category": "cortex",
+        "icon": "$(cortex)"
       },
-      { "command": "task-x.joinMachine", "title": "Join Another Machine’s Pairing Group", "category": "task-x" },
-      { "command": "task-x.backgroundReviews", "title": "Background Reviews", "category": "task-x" },
+      { "command": "cortex.joinMachine", "title": "Join Another Machine’s Pairing Group", "category": "cortex" },
+      { "command": "cortex.backgroundReviews", "title": "Background Reviews", "category": "cortex" },
       {
-        "command": "task-x.remotePair",
+        "command": "cortex.remotePair",
         "title": "Pair Mobile App / Manage Remote Devices",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(device-mobile)"
       },
       {
-        "command": "task-x.remoteToggle",
+        "command": "cortex.remoteToggle",
         "title": "Toggle Mobile Remote Mode",
-        "category": "task-x",
+        "category": "cortex",
         "icon": "$(device-mobile)"
       }
     ],
     "menus": {
       "view/title": [
         {
-          "command": "task-x.newChat",
-          "when": "view == task-x.chat",
+          "command": "cortex.newChat",
+          "when": "view == cortex.chat",
           "group": "navigation@1"
         },
         {
-          "command": "task-x.openTask",
-          "when": "view == task-x.chat",
+          "command": "cortex.openTask",
+          "when": "view == cortex.chat",
           "group": "navigation@2"
         },
         {
-          "command": "task-x.showGraph",
-          "when": "view == task-x.chat",
+          "command": "cortex.showGraph",
+          "when": "view == cortex.chat",
           "group": "navigation@3"
         },
         {
-          "command": "task-x.addProvider",
-          "when": "view == task-x.chat",
+          "command": "cortex.addProvider",
+          "when": "view == cortex.chat",
           "group": "navigation@4"
         },
         {
-          "command": "task-x.clearChat",
-          "when": "view == task-x.chat",
+          "command": "cortex.clearChat",
+          "when": "view == cortex.chat",
           "group": "1_session@1"
         },
         {
-          "command": "task-x.continueTask",
-          "when": "view == task-x.chat",
+          "command": "cortex.continueTask",
+          "when": "view == cortex.chat",
           "group": "1_session@2"
         },
         {
-          "command": "task-x.undoLast",
-          "when": "view == task-x.chat",
+          "command": "cortex.undoLast",
+          "when": "view == cortex.chat",
           "group": "1_session@3"
         },
         {
-          "command": "task-x.exportChat",
-          "when": "view == task-x.chat",
+          "command": "cortex.exportChat",
+          "when": "view == cortex.chat",
           "group": "1_session@4"
         },
         {
-          "command": "task-x.runInBackground",
-          "when": "view == task-x.chat",
+          "command": "cortex.runInBackground",
+          "when": "view == cortex.chat",
           "group": "2_tasks@1"
         },
         {
-          "command": "task-x.bestOf",
-          "when": "view == task-x.chat",
+          "command": "cortex.bestOf",
+          "when": "view == cortex.chat",
           "group": "2_tasks@2"
         },
         {
-          "command": "task-x.showTasks",
-          "when": "view == task-x.chat",
+          "command": "cortex.showTasks",
+          "when": "view == cortex.chat",
           "group": "2_tasks@3"
         },
         {
-          "command": "task-x.showActiveAgents",
-          "when": "view == task-x.chat",
+          "command": "cortex.showActiveAgents",
+          "when": "view == cortex.chat",
           "group": "2_tasks@4"
         },
         {
-          "command": "task-x.showPorts",
-          "when": "view == task-x.chat",
+          "command": "cortex.showPorts",
+          "when": "view == cortex.chat",
           "group": "2_tasks@5"
         },
         {
-          "command": "task-x.addDocs",
-          "when": "view == task-x.chat",
+          "command": "cortex.addDocs",
+          "when": "view == cortex.chat",
           "group": "3_workspace@1"
         },
         {
-          "command": "task-x.showTimeline",
-          "when": "view == task-x.chat",
+          "command": "cortex.showTimeline",
+          "when": "view == cortex.chat",
           "group": "3_workspace@2"
         },
         {
-          "command": "task-x.openDiagram",
-          "when": "view == task-x.chat",
+          "command": "cortex.openDiagram",
+          "when": "view == cortex.chat",
           "group": "3_workspace@3"
         },
         {
-          "command": "task-x.manageApprovals",
-          "when": "view == task-x.chat",
+          "command": "cortex.manageApprovals",
+          "when": "view == cortex.chat",
           "group": "4_manage@1"
         },
         {
-          "command": "task-x.agents.stopAll",
-          "when": "view == task-x.agents && task-x.agentsRunning",
+          "command": "cortex.agents.stopAll",
+          "when": "view == cortex.agents && cortex.agentsRunning",
           "group": "navigation@1"
         },
         {
-          "command": "task-x.agents.refresh",
-          "when": "view == task-x.agents",
+          "command": "cortex.agents.refresh",
+          "when": "view == cortex.agents",
           "group": "navigation@2"
         },
         {
-          "command": "task-x.terminals.stopAll",
-          "when": "view == task-x.terminals && task-x.terminalsRunning",
+          "command": "cortex.terminals.stopAll",
+          "when": "view == cortex.terminals && cortex.terminalsRunning",
           "group": "navigation@1"
         },
         {
-          "command": "task-x.terminals.clear",
-          "when": "view == task-x.terminals",
+          "command": "cortex.terminals.clear",
+          "when": "view == cortex.terminals",
           "group": "navigation@2"
         },
         {
-          "command": "task-x.terminals.refresh",
-          "when": "view == task-x.terminals",
+          "command": "cortex.terminals.refresh",
+          "when": "view == cortex.terminals",
           "group": "navigation@3"
         }
       ],
       "view/item/context": [
         {
-          "command": "task-x.terminals.stop",
-          "when": "view == task-x.terminals && viewItem == 'proc:run'",
+          "command": "cortex.terminals.stop",
+          "when": "view == cortex.terminals && viewItem == 'proc:run'",
           "group": "inline@1"
         },
         {
-          "command": "task-x.terminals.open",
-          "when": "view == task-x.terminals && viewItem =~ /^proc/",
+          "command": "cortex.terminals.open",
+          "when": "view == cortex.terminals && viewItem =~ /^proc/",
           "group": "inline@2"
         },
         {
-          "command": "task-x.terminals.open",
-          "when": "view == task-x.terminals && viewItem =~ /^proc/",
+          "command": "cortex.terminals.open",
+          "when": "view == cortex.terminals && viewItem =~ /^proc/",
           "group": "1_open@1"
         },
         {
-          "command": "task-x.terminals.copyCommand",
-          "when": "view == task-x.terminals && viewItem =~ /^proc/",
+          "command": "cortex.terminals.copyCommand",
+          "when": "view == cortex.terminals && viewItem =~ /^proc/",
           "group": "2_copy@1"
         },
         {
-          "command": "task-x.terminals.stop",
-          "when": "view == task-x.terminals && viewItem == 'proc:run'",
+          "command": "cortex.terminals.stop",
+          "when": "view == cortex.terminals && viewItem == 'proc:run'",
           "group": "3_stop@1"
         },
         {
-          "command": "task-x.agents.message",
-          "when": "view == task-x.agents && viewItem =~ /:msg/",
+          "command": "cortex.agents.message",
+          "when": "view == cortex.agents && viewItem =~ /:msg/",
           "group": "inline@1"
         },
         {
-          "command": "task-x.agents.stop",
-          "when": "view == task-x.agents && (viewItem =~ /:stop/ || viewItem == 'chat:run')",
+          "command": "cortex.agents.stop",
+          "when": "view == cortex.agents && (viewItem =~ /:stop/ || viewItem == 'chat:run')",
           "group": "inline@2"
         },
         {
-          "command": "task-x.agents.retry",
-          "when": "view == task-x.agents && viewItem =~ /:retry/",
+          "command": "cortex.agents.retry",
+          "when": "view == cortex.agents && viewItem =~ /:retry/",
           "group": "inline@3"
         },
         {
-          "command": "task-x.agents.apply",
-          "when": "view == task-x.agents && viewItem =~ /:merge/",
+          "command": "cortex.agents.apply",
+          "when": "view == cortex.agents && viewItem =~ /:merge/",
           "group": "inline@4"
         },
         {
-          "command": "task-x.agents.discard",
-          "when": "view == task-x.agents && viewItem =~ /:merge/",
+          "command": "cortex.agents.discard",
+          "when": "view == cortex.agents && viewItem =~ /:merge/",
           "group": "inline@5"
         },
         {
-          "command": "task-x.agents.open",
-          "when": "view == task-x.agents && viewItem =~ /^lane/",
+          "command": "cortex.agents.open",
+          "when": "view == cortex.agents && viewItem =~ /^lane/",
           "group": "inline@6"
         },
         {
-          "command": "task-x.agents.show",
-          "when": "view == task-x.agents && viewItem =~ /^lane/",
+          "command": "cortex.agents.show",
+          "when": "view == cortex.agents && viewItem =~ /^lane/",
           "group": "1_open@1"
         },
         {
-          "command": "task-x.agents.open",
-          "when": "view == task-x.agents && viewItem =~ /^lane/",
+          "command": "cortex.agents.open",
+          "when": "view == cortex.agents && viewItem =~ /^lane/",
           "group": "1_open@2"
         },
         {
-          "command": "task-x.agents.message",
-          "when": "view == task-x.agents && viewItem =~ /:msg/",
+          "command": "cortex.agents.message",
+          "when": "view == cortex.agents && viewItem =~ /:msg/",
           "group": "2_act@1"
         },
         {
-          "command": "task-x.agents.stop",
-          "when": "view == task-x.agents && (viewItem =~ /:stop/ || viewItem == 'chat:run')",
+          "command": "cortex.agents.stop",
+          "when": "view == cortex.agents && (viewItem =~ /:stop/ || viewItem == 'chat:run')",
           "group": "2_act@2"
         },
         {
-          "command": "task-x.agents.retry",
-          "when": "view == task-x.agents && viewItem =~ /:retry/",
+          "command": "cortex.agents.retry",
+          "when": "view == cortex.agents && viewItem =~ /:retry/",
           "group": "2_act@3"
         },
         {
-          "command": "task-x.agents.apply",
-          "when": "view == task-x.agents && viewItem =~ /:merge/",
+          "command": "cortex.agents.apply",
+          "when": "view == cortex.agents && viewItem =~ /:merge/",
           "group": "3_merge@1"
         },
         {
-          "command": "task-x.agents.discard",
-          "when": "view == task-x.agents && viewItem =~ /:merge/",
+          "command": "cortex.agents.discard",
+          "when": "view == cortex.agents && viewItem =~ /:merge/",
           "group": "3_merge@2"
         }
       ],
       "webview/context": [
         {
-          "command": "task-x.copySelection",
-          "when": "webviewId == 'task-x.chat'",
+          "command": "cortex.copySelection",
+          "when": "webviewId == 'cortex.chat'",
           "group": "9_cutcopypaste"
         }
       ],
       "commandPalette": [
         {
-          "command": "task-x.terminals.open",
+          "command": "cortex.terminals.open",
           "when": "false"
         },
         {
-          "command": "task-x.terminals.stop",
+          "command": "cortex.terminals.stop",
           "when": "false"
         },
         {
-          "command": "task-x.terminals.copyCommand",
+          "command": "cortex.terminals.copyCommand",
           "when": "false"
         },
         {
-          "command": "task-x.copySelection",
+          "command": "cortex.copySelection",
           "when": "false"
         },
         {
-          "command": "task-x.agents.show",
+          "command": "cortex.agents.show",
           "when": "false"
         },
         {
-          "command": "task-x.agents.open",
+          "command": "cortex.agents.open",
           "when": "false"
         },
         {
-          "command": "task-x.agents.message",
+          "command": "cortex.agents.message",
           "when": "false"
         },
         {
-          "command": "task-x.agents.stop",
+          "command": "cortex.agents.stop",
           "when": "false"
         },
         {
-          "command": "task-x.agents.retry",
+          "command": "cortex.agents.retry",
           "when": "false"
         },
         {
-          "command": "task-x.agents.apply",
+          "command": "cortex.agents.apply",
           "when": "false"
         },
         {
-          "command": "task-x.agents.discard",
+          "command": "cortex.agents.discard",
           "when": "false"
         },
         {
-          "command": "task-x.fixTest",
+          "command": "cortex.fixTest",
           "when": "false"
         },
         {
-          "command": "task-x.fixProblem",
+          "command": "cortex.fixProblem",
           "when": "false"
         },
         {
-          "command": "task-x.review.applyFix",
+          "command": "cortex.review.applyFix",
           "when": "false"
         },
         {
-          "command": "task-x.review.dismiss",
+          "command": "cortex.review.dismiss",
           "when": "false"
         },
         {
-          "command": "task-x.review.keep",
+          "command": "cortex.review.keep",
           "when": "false"
         },
         {
-          "command": "task-x.review.undoFile",
+          "command": "cortex.review.undoFile",
           "when": "false"
         },
         {
-          "command": "task-x.review.diff",
+          "command": "cortex.review.diff",
           "when": "false"
         },
         {
-          "command": "task-x.review.undoHunk",
+          "command": "cortex.review.undoHunk",
           "when": "false"
         }
       ],
       "scm/title": [
         {
-          "command": "task-x.generateCommitMessage",
+          "command": "cortex.generateCommitMessage",
           "when": "scmProvider == git",
           "group": "navigation@1"
         }
       ],
       "testing/item/context": [
         {
-          "command": "task-x.fixTest",
+          "command": "cortex.fixTest",
           "group": "inline@9"
         },
         {
-          "command": "task-x.fixTest",
-          "group": "task-x@1"
+          "command": "cortex.fixTest",
+          "group": "cortex@1"
         }
       ],
       "comments/commentThread/title": [
         {
-          "command": "task-x.review.applyFix",
-          "when": "commentController == task-x-review && commentThread == finding",
+          "command": "cortex.review.applyFix",
+          "when": "commentController == cortex-review && commentThread == finding",
           "group": "navigation@1"
         },
         {
-          "command": "task-x.review.dismiss",
-          "when": "commentController == task-x-review",
+          "command": "cortex.review.dismiss",
+          "when": "commentController == cortex-review",
           "group": "navigation@2"
         }
       ],
       "terminal/context": [
         {
-          "command": "task-x.explainTerminal",
-          "group": "task-x@1"
+          "command": "cortex.explainTerminal",
+          "group": "cortex@1"
         },
         {
-          "command": "task-x.fixTerminal",
-          "group": "task-x@2"
+          "command": "cortex.fixTerminal",
+          "group": "cortex@2"
         }
       ],
       "editor/context": [
         {
-          "submenu": "task-x.editor",
-          "group": "1_taskx@1"
+          "submenu": "cortex.editor",
+          "group": "1_cortex@1"
         }
       ],
-      "task-x.editor": [
+      "cortex.editor": [
         {
-          "command": "task-x.askAgent",
+          "command": "cortex.askAgent",
           "group": "1@1"
         },
         {
-          "command": "task-x.explainSelection",
+          "command": "cortex.explainSelection",
           "when": "editorHasSelection",
           "group": "1@2"
         },
         {
-          "command": "task-x.fixSelection",
+          "command": "cortex.fixSelection",
           "group": "2@1"
         },
         {
-          "command": "task-x.refactorSelection",
+          "command": "cortex.refactorSelection",
           "when": "editorHasSelection",
           "group": "2@2"
         },
         {
-          "command": "task-x.generateTests",
+          "command": "cortex.generateTests",
           "group": "2@3"
         },
         {
-          "command": "task-x.explainError",
+          "command": "cortex.explainError",
           "group": "3@1"
         },
         {
-          "command": "task-x.reviewChanges",
+          "command": "cortex.reviewChanges",
           "group": "3@2"
         },
         {
-          "command": "task-x.showFileGraph",
+          "command": "cortex.showFileGraph",
           "group": "3@3"
         }
       ],
       "editor/title": [
         {
-          "command": "task-x.openDiagram",
+          "command": "cortex.openDiagram",
           "when": "resourceExtname == .mmd || resourceExtname == .mermaid",
           "group": "navigation@1"
         }
       ],
       "explorer/context": [
         {
-          "command": "task-x.showFileGraph",
+          "command": "cortex.showFileGraph",
           "group": "navigation@9"
         },
         {
-          "command": "task-x.openDiagram",
+          "command": "cortex.openDiagram",
           "when": "resourceExtname == .mmd || resourceExtname == .mermaid",
           "group": "navigation@10"
         }
       ]
     },
     "configuration": {
-      "title": "task-x",
+      "title": "cortex",
       "properties": {
-        "task-x.provider": {
+        "cortex.provider": {
           "type": "string",
           "pattern": "^(anthropic|openai|ollama|custom:[\\w-]{1,40})$",
           "default": "ollama",
-          "markdownDescription": "Active model provider: `anthropic`, `openai`, `ollama`, or `custom:<id>` for an entry in `#task-x.customProviders#` (OpenAI-compatible servers are added there)."
+          "markdownDescription": "Active model provider: `anthropic`, `openai`, `ollama`, or `custom:<id>` for an entry in `#cortex.customProviders#` (OpenAI-compatible servers are added there)."
         },
-        "task-x.customProviders": {
+        "cortex.customProviders": {
           "type": "array",
           "default": [],
-          "markdownDescription": "Named endpoints added with \"task-x: Add LLM Provider…\", for example more than one OpenAI-compatible server. API keys are in SecretStorage, not here.",
+          "markdownDescription": "Named endpoints added with \"cortex: Add LLM Provider…\", for example more than one OpenAI-compatible server. API keys are in SecretStorage, not here.",
           "items": {
             "type": "object",
             "required": [
@@ -1067,86 +1067,86 @@
             }
           }
         },
-        "task-x.anthropic.model": {
+        "cortex.anthropic.model": {
           "type": "string",
           "default": "claude-sonnet-5-5",
           "description": "Claude model id."
         },
-        "task-x.anthropic.baseUrl": {
+        "cortex.anthropic.baseUrl": {
           "type": "string",
           "default": "",
           "description": "Override the Anthropic API base URL. Empty uses https://api.anthropic.com."
         },
-        "task-x.openai.model": {
+        "cortex.openai.model": {
           "type": "string",
           "default": "gpt-5",
           "description": "OpenAI model id."
         },
-        "task-x.openai.baseUrl": {
+        "cortex.openai.baseUrl": {
           "type": "string",
           "default": "",
           "description": "Override the OpenAI API base URL. Empty uses https://api.openai.com/v1."
         },
-        "task-x.ollama.model": {
+        "cortex.ollama.model": {
           "type": "string",
           "default": "",
           "description": "Ollama model name, such as qwen3:8b. Empty: pick an installed model in the model picker."
         },
-        "task-x.ollama.baseUrl": {
+        "cortex.ollama.baseUrl": {
           "type": "string",
           "default": "",
           "description": "Override the Ollama base URL. Empty uses http://127.0.0.1:11434."
         },
-        "task-x.ollama.contextWindow": {
+        "cortex.ollama.contextWindow": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "maximum": 10000000,
           "description": "Context window size in tokens for Ollama (num_ctx). 0 uses the model's reported context length (or 32768 when unavailable)."
         },
-        "task-x.requestTimeoutMs": {
+        "cortex.requestTimeoutMs": {
           "type": "number",
           "default": 120000,
           "minimum": 1000,
           "maximum": 600000,
           "description": "Timeout for response headers and for each idle gap in a streamed response."
         },
-        "task-x.maxTokens": {
+        "cortex.maxTokens": {
           "type": "number",
           "default": 4096,
           "minimum": 1,
           "description": "Maximum output tokens per response."
         },
-        "task-x.systemPrompt": {
+        "cortex.systemPrompt": {
           "type": "string",
-          "default": "You are task-x, a precise coding assistant inside VS Code.",
+          "default": "You are cortex, a precise coding assistant inside VS Code.",
           "editPresentation": "multilineText",
           "description": "System prompt sent with each chat request."
         },
-        "task-x.embeddings.provider": {
+        "cortex.embeddings.provider": {
           "type": "string",
           "default": "",
           "markdownDescription": "Provider for embeddings, used by semantic code search and `@docs`: `ollama`, `openai`, or a custom provider ref (`custom:<id>`). Anthropic has no embeddings API. Empty: no semantic search; docs use keyword search."
         },
-        "task-x.embeddings.model": {
+        "cortex.embeddings.model": {
           "type": "string",
           "default": "",
           "markdownDescription": "Embedding model, for example `nomic-embed-text` (Ollama: run `ollama pull nomic-embed-text`) or `text-embedding-3-small` (OpenAI)."
         },
-        "task-x.mcp.disabled": {
+        "cortex.mcp.disabled": {
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": [],
-          "description": "MCP servers task-x does not start, by name. The MCP chip in the chat turns them on and off."
+          "description": "MCP servers cortex does not start, by name. The MCP chip in the chat turns them on and off."
         },
-        "task-x.sandbox.enabled": {
+        "cortex.sandbox.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Run the agent's commands (builds, tests, `curl` and other HTTP fetches, scripts) in the OS sandbox: they can write only inside the workspace, temp folders, and build caches. Network stays allowed. Off: commands can write anywhere your user can, and in the Safe edit mode each command asks first. Applies to the task-x engine and to Claude Code."
+          "markdownDescription": "Run the agent's commands (builds, tests, `curl` and other HTTP fetches, scripts) in the OS sandbox: they can write only inside the workspace, temp folders, and build caches. Network stays allowed. Off: commands can write anywhere your user can, and in the Safe edit mode each command asks first. Applies to the cortex engine and to Claude Code."
         },
-        "task-x.agent.editMode": {
+        "cortex.agent.editMode": {
           "type": "string",
           "enum": [
             "auto",
@@ -1159,46 +1159,46 @@
             "Asks before every edit, delete, and command."
           ],
           "default": "auto",
-          "markdownDescription": "How much the agent does without asking. Change it from the settings button in the chat toolbar. `task-x.agent.denyTools` always refuses a tool, and `task-x.agent.allowTools` never asks."
+          "markdownDescription": "How much the agent does without asking. Change it from the settings button in the chat toolbar. `cortex.agent.denyTools` always refuses a tool, and `cortex.agent.allowTools` never asks."
         },
-        "task-x.agent.allowOutsideEdit": {
+        "cortex.agent.allowOutsideEdit": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "In Auto edit mode, let edit tools change files outside the workspace when you own the workspace and the file. `.git` folders and system paths stay closed. Commands still run in the sandbox. The chat settings dialog shows this switch under Auto."
         },
-        "task-x.agent.subagentDepth": {
+        "cortex.agent.subagentDepth": {
           "type": "integer",
           "default": 2,
           "minimum": 1,
           "maximum": 3,
           "markdownDescription": "Levels of subagents. 1: only the lead agent delegates. 2 (default): a writing subagent may hand a part of its work to its own subagent. Subagents run in parallel and can run in the background (`run_subagent` with `background: true`)."
         },
-        "task-x.context.excerptTokens": {
+        "cortex.context.excerptTokens": {
           "type": "integer",
           "default": 3000,
           "minimum": 500,
           "maximum": 100000,
           "description": "Estimated token budget for automatic code excerpts with built-in providers. Subagents use at most 1600."
         },
-        "task-x.context.repoMapTokens": {
+        "cortex.context.repoMapTokens": {
           "type": "integer",
           "default": 1000,
           "minimum": 0,
           "maximum": 8000,
           "markdownDescription": "Tokens of the repository map each task starts with: the files the most code depends on (ranked over the import and reference graph, leaning towards the files of the request), with their main definitions. 0 turns it off. The agent can ask for a larger map with `repo_map`."
         },
-        "task-x.agent.lazyTools": {
+        "cortex.agent.lazyTools": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Send the model a core set of tools, and load the others (git history, the browser, MCP tools, and more) when it first asks for them with `find_tool` or calls one by name. The full tool list is sent again on every turn, so this saves tokens. Turn off for a model that does not cope with a changing tool list."
         },
-        "task-x.agent.approveAll": {
+        "cortex.agent.approveAll": {
           "type": "boolean",
           "default": true,
-          "markdownDeprecationMessage": "Use `task-x.agent.editMode` instead. It is read only while `task-x.agent.editMode` is not set: `false` means `safe`.",
-          "description": "Let the model use every tool with no approval prompt: edits, commands, deletes, installs, network, git writes, and all MCP tools (Figma, Chrome DevTools, and others; offered in every chat mode). Only task-x.agent.denyTools refuses a tool. Commands still run in the sandbox. Turn off to review deletes, installs, network, git writes, and MCP calls one by one."
+          "markdownDeprecationMessage": "Use `cortex.agent.editMode` instead. It is read only while `cortex.agent.editMode` is not set: `false` means `safe`.",
+          "description": "Let the model use every tool with no approval prompt: edits, commands, deletes, installs, network, git writes, and all MCP tools (Figma, Chrome DevTools, and others; offered in every chat mode). Only cortex.agent.denyTools refuses a tool. Commands still run in the sandbox. Turn off to review deletes, installs, network, git writes, and MCP calls one by one."
         },
-        "task-x.agent.allowTools": {
+        "cortex.agent.allowTools": {
           "type": "array",
           "items": {
             "type": "string"
@@ -1206,7 +1206,7 @@
           "default": [],
           "description": "Tools that never need approval. Edits and sandboxed commands in the workspace never ask; list tools here for deletes, installs, network, or git writes (for example \"delete_file\"). Cannot lift the deny list."
         },
-        "task-x.agent.denyTools": {
+        "cortex.agent.denyTools": {
           "type": "array",
           "items": {
             "type": "string"
@@ -1214,42 +1214,42 @@
           "default": [],
           "description": "Tools the agent may never use."
         },
-        "task-x.agent.maxIterations": {
+        "cortex.agent.maxIterations": {
           "type": "number",
           "default": 100,
           "minimum": 1,
           "maximum": 500,
-          "description": "Maximum model turns (one response plus its tool calls) per request. At the limit, the task continues automatically (task-x.agent.autoContinue times), then pauses with a Continue button."
+          "description": "Maximum model turns (one response plus its tool calls) per request. At the limit, the task continues automatically (cortex.agent.autoContinue times), then pauses with a Continue button."
         },
-        "task-x.agent.autoContinue": {
+        "cortex.agent.autoContinue": {
           "type": "number",
           "default": 2,
           "minimum": 0,
           "maximum": 5,
           "description": "How many times a task continues on its own when it reaches the turn limit. 0 pauses at the limit."
         },
-        "task-x.session.stallMinutes": {
+        "cortex.session.stallMinutes": {
           "type": "number",
           "default": 60,
           "minimum": 0,
           "maximum": 1440,
           "description": "Stop a request that makes no progress for this many minutes (waiting for your answer, or sleeping until a wake-up or wait_until check, does not count). 0 never stops it."
         },
-        "task-x.session.loopMaxHours": {
+        "cortex.session.loopMaxHours": {
           "type": "number",
           "default": 4,
           "minimum": 0,
           "maximum": 72,
           "description": "Loop Mode stops retrying a request after this many hours. 0 has no limit."
         },
-        "task-x.runtime.idleStopMinutes": {
+        "cortex.runtime.idleStopMinutes": {
           "type": "number",
           "default": 30,
           "minimum": 0,
           "maximum": 1440,
-          "description": "Stop the task-x runtime, its MCP servers, and its model sessions after this many minutes with no task. The next request starts it again. 0 keeps it running."
+          "description": "Stop the cortex runtime, its MCP servers, and its model sessions after this many minutes with no task. The next request starts it again. 0 keeps it running."
         },
-        "task-x.index.exclude": {
+        "cortex.index.exclude": {
           "type": "array",
           "items": {
             "type": "string"
@@ -1257,25 +1257,25 @@
           "default": [],
           "description": "Extra glob patterns (relative to the workspace root) to leave out of the index, for example \"docs/generated/**\". .gitignore and .anvilignore are always respected, and secret files are always excluded."
         },
-        "task-x.runtimePath": {
+        "cortex.runtimePath": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Absolute path to the task-x-runtime binary. Empty uses the bundled or locally built runtime."
+          "description": "Absolute path to the cortex-runtime binary. Empty uses the bundled or locally built runtime."
         },
-        "task-x.cdpEndpoint": {
+        "cortex.cdpEndpoint": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "DevTools endpoint of the browser the agent drives (browser tool). Default http://127.0.0.1:9222. Start Chrome or Edge with --remote-debugging-port=9222, or run task-x: Start Browser with Debug Port. Must be http on localhost."
+          "description": "DevTools endpoint of the browser the agent drives (browser tool). Default http://127.0.0.1:9222. Start Chrome or Edge with --remote-debugging-port=9222, or run cortex: Start Browser with Debug Port. Must be http on localhost."
         },
-        "task-x.mcpServers": {
+        "cortex.mcpServers": {
           "type": "object",
           "default": {},
-          "markdownDescription": "MCP servers to start, keyed by name. A local server: `{ \"chrome-devtools\": { \"command\": \"npx\", \"args\": [\"-y\", \"chrome-devtools-mcp@latest\"] } }`. A remote server: `{ \"figma\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:3845/mcp\" } }` (`type` is `stdio`, `http`, or `sse`; `headers` sets HTTP headers such as `Authorization`). These override servers of the same name from `task-x.mcp.import`. Their tools appear as `mcp__<server>__<tool>`. With `task-x.agent.editMode` set to `auto` (the default) the model uses them with no prompt; otherwise they need approval unless listed in `task-x.agent.allowTools`. A trusted workspace can add servers in `.task-x/mcp.json`.",
+          "markdownDescription": "MCP servers to start, keyed by name. A local server: `{ \"chrome-devtools\": { \"command\": \"npx\", \"args\": [\"-y\", \"chrome-devtools-mcp@latest\"] } }`. A remote server: `{ \"figma\": { \"type\": \"http\", \"url\": \"http://127.0.0.1:3845/mcp\" } }` (`type` is `stdio`, `http`, or `sse`; `headers` sets HTTP headers such as `Authorization`). These override servers of the same name from `cortex.mcp.import`. Their tools appear as `mcp__<server>__<tool>`. With `cortex.agent.editMode` set to `auto` (the default) the model uses them with no prompt; otherwise they need approval unless listed in `cortex.agent.allowTools`. A trusted workspace can add servers in `.cortex/mcp.json`.",
           "scope": "machine-overridable"
         },
-        "task-x.mcp.import": {
+        "cortex.mcp.import": {
           "type": "array",
           "items": {
             "type": "string",
@@ -1294,19 +1294,19 @@
             "copilotCli",
             "gemini"
           ],
-          "markdownDescription": "Use the MCP servers you already set up in other tools. `claude`: Claude Desktop, Claude Code (`~/.claude.json`), and the workspace `.mcp.json`. `vscode`: GitHub Copilot in VS Code (the user `mcp.json`, the `mcp.servers` setting, and the workspace `.vscode/mcp.json`). `copilotCli`: `~/.copilot/mcp-config.json`. Workspace files are read only in a trusted workspace. With the Claude Code engine, Claude loads its own servers, so task-x adds only the others.",
+          "markdownDescription": "Use the MCP servers you already set up in other tools. `claude`: Claude Desktop, Claude Code (`~/.claude.json`), and the workspace `.mcp.json`. `vscode`: GitHub Copilot in VS Code (the user `mcp.json`, the `mcp.servers` setting, and the workspace `.vscode/mcp.json`). `copilotCli`: `~/.copilot/mcp-config.json`. Workspace files are read only in a trusted workspace. With the Claude Code engine, Claude loads its own servers, so cortex adds only the others.",
           "scope": "machine-overridable"
         },
-        "task-x.plugins.dirs": {
+        "cortex.plugins.dirs": {
           "type": "array",
           "items": {
             "type": "string"
           },
           "default": [],
-          "markdownDescription": "Extra plugin folders (absolute paths) in the Claude Code plugin layout: `skills/`, `agents/`, `commands/`, and `.mcp.json`. task-x also reads the plugins Claude Code installed, `~/.task-x/plugins/`, and `.task-x/plugins/` in the workspace.",
+          "markdownDescription": "Extra plugin folders (absolute paths) in the Claude Code plugin layout: `skills/`, `agents/`, `commands/`, and `.mcp.json`. cortex also reads the plugins Claude Code installed, `~/.cortex/plugins/`, and `.cortex/plugins/` in the workspace.",
           "scope": "machine-overridable"
         },
-        "task-x.plugins.disabled": {
+        "cortex.plugins.disabled": {
           "type": "array",
           "items": {
             "type": "string"
@@ -1315,13 +1315,13 @@
           "markdownDescription": "Plugins to turn off, by name or id (`name@marketplace`). Their skills, agents, and commands are not loaded.",
           "scope": "machine-overridable"
         },
-        "task-x.hooks": {
+        "cortex.hooks": {
           "type": "array",
           "default": [],
-          "markdownDescription": "Lifecycle hooks: `[{ \"event\": \"beforeTool\", \"command\": [\"./check.sh\"], \"matcher\": \"^run_\" }]`. Events: beforeTask, afterTask, userPromptSubmit, beforeTool, afterTool, beforeEdit, afterEdit, beforeValidation, afterValidation, stop, subagentStop, preCompact, notification (Claude Code's names such as `PreToolUse` work too). A failing `before*`, `userPromptSubmit`, or `stop` hook blocks. JSON output can block with a reason, add context, rewrite a tool's input, or approve a call (only hooks in these settings may approve). A trusted workspace can add hooks in `.task-x/hooks.json`, and plugins in `hooks/hooks.json`.",
+          "markdownDescription": "Lifecycle hooks: `[{ \"event\": \"beforeTool\", \"command\": [\"./check.sh\"], \"matcher\": \"^run_\" }]`. Events: beforeTask, afterTask, userPromptSubmit, beforeTool, afterTool, beforeEdit, afterEdit, beforeValidation, afterValidation, stop, subagentStop, preCompact, notification (Claude Code's names such as `PreToolUse` work too). A failing `before*`, `userPromptSubmit`, or `stop` hook blocks. JSON output can block with a reason, add context, rewrite a tool's input, or approve a call (only hooks in these settings may approve). A trusted workspace can add hooks in `.cortex/hooks.json`, and plugins in `hooks/hooks.json`.",
           "scope": "machine-overridable"
         },
-        "task-x.routing": {
+        "cortex.routing": {
           "type": "array",
           "default": [],
           "items": {
@@ -1360,7 +1360,7 @@
           },
           "markdownDescription": "Send some task types to another configured provider, for example `[{ \"kinds\": [\"question\", \"documentation\"], \"provider\": \"ollama\" }]`. The provider's saved model and key are used. The chat shows when a route applies."
         },
-        "task-x.fallbackProviders": {
+        "cortex.fallbackProviders": {
           "type": "array",
           "default": [],
           "items": {
@@ -1373,131 +1373,131 @@
           },
           "markdownDescription": "Providers to switch to, in order, when the active one keeps failing (rate limits, outages, network errors). Only the providers listed here are used, and the chat reports every switch. Leave it empty to never send your code to a different provider."
         },
-        "task-x.defaultModel": {
+        "cortex.defaultModel": {
           "type": "object",
           "scope": "machine",
           "default": {},
           "description": "Default for new conversations, saved by the model picker across windows."
         },
-        "task-x.runtime.showProjects": {
+        "cortex.runtime.showProjects": {
           "type":"boolean",
           "default":false,
           "scope":"machine",
           "description":"Show project names and activity in the local Runtime view."
         },
-        "task-x.runtime.mode": {
+        "cortex.runtime.mode": {
           "type": "string",
           "scope": "machine",
           "enum": ["automatic", "standalone"],
           "default": "automatic",
           "description": "Share account updates and remote connections across windows. Reload the window after changing modes."
         },
-        "task-x.engine": {
+        "cortex.engine": {
           "type": "string",
           "enum": [
-            "task-x",
+            "cortex",
             "claudeCode",
             "antigravity",
             "codex",
             "grok"
           ],
           "enumDescriptions": [
-            "task-x's built-in agent with the configured provider",
-            "The Claude Code CLI (claude -p), using your Anthropic account (task-x: Sign In with Anthropic)",
+            "cortex's built-in agent with the configured provider",
+            "The Claude Code CLI (claude -p), using your Anthropic account (cortex: Sign In with Anthropic)",
             "The Antigravity CLI (agy), using the Google account agy is signed in with",
             "The OpenAI Codex CLI (codex exec --json), using your Codex CLI login/API key",
             "The Grok CLI (grok --output-format stream-json), using your Grok CLI login"
           ],
-          "default": "task-x",
+          "default": "cortex",
           "description": "Which agent runs chat requests. You can also pick Claude Code CLI, Antigravity CLI, Codex CLI, or Grok CLI in the chat's model menu."
         },
-        "task-x.codex.enabled": {
+        "cortex.codex.enabled": {
           "type": "boolean",
           "default": true,
           "scope": "application",
           "description": "Enable OpenAI Codex CLI discovery, model picker entry, and limits polling across all VS Code windows. Turn off to skip checking for Codex."
         },
-        "task-x.codex.path": {
+        "cortex.codex.path": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "description": "Absolute path to the codex (OpenAI Codex CLI) executable. Empty searches PATH and the usual install folders (~/.local/bin, /opt/homebrew/bin, /usr/local/bin)."
         },
-        "task-x.codex.model": {
+        "cortex.codex.model": {
           "type": "string",
           "default": "",
           "markdownDescription": "Default Codex CLI model (e.g. `gpt-5.3-codex`, `o3`). Empty uses Codex CLI's configured default. The chat's model menu overrides it per tab."
         },
-        "task-x.grok.enabled": {
+        "cortex.grok.enabled": {
           "type": "boolean",
           "default": true,
           "scope": "application",
           "description": "Enable Grok CLI discovery, model picker entry, and limits polling across all VS Code windows. Turn off to skip checking for Grok."
         },
-        "task-x.grok.path": {
+        "cortex.grok.path": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "description": "Absolute path to the grok (Grok CLI) executable. Empty searches PATH and the usual install folders (~/.local/bin, /opt/homebrew/bin, /usr/local/bin)."
         },
-        "task-x.grok.model": {
+        "cortex.grok.model": {
           "type": "string",
           "default": "",
           "markdownDescription": "Default Grok CLI model (e.g. `grok-4.7`). Empty uses Grok CLI's configured default. The chat's model menu overrides it per tab."
         },
-        "task-x.agy.enabled": {
+        "cortex.agy.enabled": {
           "type": "boolean",
           "default": true,
           "scope": "application",
           "description": "Enable Antigravity / Gemini CLI discovery, model picker entry, and limits polling across all VS Code windows. Turn off to skip checking for agy."
         },
-        "task-x.agy.path": {
+        "cortex.agy.path": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "description": "Absolute path to the agy (Antigravity CLI) executable. Empty searches PATH and the usual install folders (~/.local/bin, /opt/homebrew/bin, /usr/local/bin)."
         },
-        "task-x.agy.model": {
+        "cortex.agy.model": {
           "type": "string",
           "default": "",
           "markdownDescription": "Default Antigravity CLI model (an id from `agy models`, e.g. `gemini-3.8-flash-low`). Empty uses agy's default. The chat's model menu overrides it per window."
         },
-        "task-x.claudeCode.enabled": {
+        "cortex.claudeCode.enabled": {
           "type": "boolean",
           "default": true,
           "scope": "application",
           "description": "Enable Claude Code CLI discovery, model picker entry, and limits polling across all VS Code windows. Turn off to skip checking for Claude Code."
         },
-        "task-x.claudeCode.path": {
+        "cortex.claudeCode.path": {
           "type": "string",
           "default": "",
           "scope": "machine",
           "description": "Absolute path to the claude executable. Empty searches PATH and the usual install folders (~/.local/bin, ~/.claude/local, /opt/homebrew/bin, /usr/local/bin)."
         },
-        "task-x.claudeCode.model": {
+        "cortex.claudeCode.model": {
           "type": "string",
           "default": "",
           "description": "Model ID from the installed Claude Code CLI. Empty or unavailable IDs use the CLI default."
         },
-        "task-x.claudeCode.subagentModel": {
+        "cortex.claudeCode.subagentModel": {
           "type": "string",
           "default": "sonnet",
           "description": "Model ID from the installed Claude Code CLI for subagents. Empty or unavailable IDs use the main model."
         },
-        "task-x.claudeCode.maxBudgetUsd": {
+        "cortex.claudeCode.maxBudgetUsd": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "description": "Maximum spend in US dollars for one Claude Code request (--max-budget-usd). 0 means no limit."
         },
-        "task-x.team.maxParallel": {
+        "cortex.team.maxParallel": {
           "type": "number",
           "default": 3,
           "minimum": 1,
           "maximum": 8,
           "description": "Maximum simultaneous subagents per parent, including background jobs and Team steps."
         },
-        "task-x.team.roleProviders": {
+        "cortex.team.roleProviders": {
           "type": "object",
           "default": {},
           "properties": {
@@ -1545,7 +1545,7 @@
           "additionalProperties": false,
           "markdownDescription": "A provider for subagents of one role, for example `{ \"research\": \"ollama\", \"review\": \"anthropic\" }`. The provider's saved model and key are used. Roles not listed use the chat's model."
         },
-        "task-x.pricing": {
+        "cortex.pricing": {
           "type": "array",
           "default": [],
           "items": {
@@ -1571,12 +1571,12 @@
           },
           "markdownDescription": "Prices in US dollars per million tokens, matched by model id prefix, for example `[{ \"model\": \"gpt-5\", \"inputPerMtok\": 1.25, \"outputPerMtok\": 10 }]`. They override the built-in Anthropic prices. Local models cost nothing. Without a price, the summary shows the tokens as unpriced."
         },
-        "task-x.codeLens.enabled": {
+        "cortex.codeLens.enabled": {
           "type": "boolean",
           "default": true,
           "markdownDescription": "Show **Explain**, **Write tests**, and **Fix N problems** links above functions, methods, and classes in workspace files. Each sends a request about that symbol to the chat."
         },
-        "task-x.notifications": {
+        "cortex.notifications": {
           "type": "string",
           "enum": [
             "whenHidden",
@@ -1589,24 +1589,24 @@
             "Never"
           ],
           "default": "whenHidden",
-          "description": "Show a notification when a task finishes or when task-x needs your input (an approval, or a question in its answer). It uses the VS Code notification API."
+          "description": "Show a notification when a task finishes or when cortex needs your input (an approval, or a question in its answer). It uses the VS Code notification API."
         },
-        "task-x.remote.enabled": {
+        "cortex.remote.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Connect this VS Code window to the task-x mobile relay server when paired."
+          "description": "Connect this VS Code window to the cortex mobile relay server when paired."
         },
-        "task-x.remote.readOnly": {
+        "cortex.remote.readOnly": {
           "type": "boolean",
           "default": false,
           "description": "Allow the mobile app to view sessions and output without sending commands or approvals."
         },
-        "task-x.remote.serverUrl": {
+        "cortex.remote.serverUrl": {
           "type": "string",
-          "default": "https://agent.itsash.in",
-          "description": "Base URL of the task-x relay server used by the mobile companion app."
+          "default": "https://cortex.itsash.in",
+          "description": "Base URL of the cortex relay server used by the mobile companion app."
         },
-        "task-x.remote.notifyWhen": {
+        "cortex.remote.notifyWhen": {
           "type": "string",
           "enum": [
             "whenAway",
@@ -1621,40 +1621,40 @@
           "default": "whenAway",
           "description": "When to forward task completion, approval, and question alerts to paired mobile devices."
         },
-        "task-x.context.windowTokens": {
+        "cortex.context.windowTokens": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "description": "The model's context window in tokens. 0 reads it from the provider's model API (OpenAI-compatible /models, Ollama /api/show, Anthropic /v1/models) and falls back to the known window for the model."
         },
-        "task-x.context.compactAt": {
+        "cortex.context.compactAt": {
           "type": "number",
           "default": 85,
           "minimum": 30,
           "maximum": 95,
           "description": "Compress the conversation when it uses this percent of the context window: old tool results are shortened first, then earlier turns are summarized."
         },
-        "task-x.useTaskXTools": {
+        "cortex.useCortexTools": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Expose task-x's Rust tools (workspace index, symbol/dependency graph, memory, Chrome browser bridge, and safe atomic edits) over the `task-x` MCP server to every external CLI engine (Claude Code, Antigravity/Gemini, etc.). Built-in providers always use them natively."
+          "markdownDescription": "Expose cortex's Rust tools (workspace index, symbol/dependency graph, memory, Chrome browser bridge, and safe atomic edits) over the `cortex` MCP server to every external CLI engine (Claude Code, Antigravity/Gemini, etc.). Built-in providers always use them natively."
         },
-        "task-x.claudeCode.useTaskXTools": {
+        "cortex.claudeCode.useCortexTools": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Legacy alias for `task-x.useTaskXTools`."
+          "markdownDescription": "Legacy alias for `cortex.useCortexTools`."
         }
       }
     },
     "submenus": [
       {
-        "id": "task-x.editor",
-        "label": "task-x"
+        "id": "cortex.editor",
+        "label": "cortex"
       }
     ],
     "keybindings": [
       {
-        "command": "task-x.askAgent",
+        "command": "cortex.askAgent",
         "key": "ctrl+alt+i",
         "mac": "cmd+alt+i"
       }

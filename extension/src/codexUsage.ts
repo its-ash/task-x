@@ -21,7 +21,7 @@ import {
 import type { AgentSummary, CliLimitEntry, ModelInfo } from './protocol.js';
 import { runtimeEnv } from './runtime.js';
 
-const STORAGE_KEY = 'task-x.codexDailyUsage';
+const STORAGE_KEY = 'cortex.codexDailyUsage';
 const MODELS_TTL_MS = 5 * 60_000;
 const USAGE_TTL_MS = 5 * 60_000;
 const USAGE_TIMEOUT_MS = 15_000;
@@ -94,7 +94,7 @@ function codexAppServerRequest(cliPath: string, method: string): Promise<{ resul
 
     try {
       child.stdin?.write(
-        `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'task-x', version: '0.1.0' } } })}\n` +
+        `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'cortex', version: '0.1.0' } } })}\n` +
           `${JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} })}\n` +
           `${JSON.stringify({ jsonrpc: '2.0', id: 2, method, params: {} })}\n`,
       );
@@ -296,7 +296,7 @@ export class CodexUsage implements vscode.Disposable {
 
   async show(): Promise<void> {
     if (!findCodex()) {
-      void vscode.window.showErrorMessage('Codex CLI (codex) not found. Install @openai/codex or set task-x.codex.path.');
+      void vscode.window.showErrorMessage('Codex CLI (codex) not found. Install @openai/codex or set cortex.codex.path.');
       return;
     }
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Codex CLI limits' }, () => this.refreshUsage(true));

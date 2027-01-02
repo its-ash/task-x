@@ -7,8 +7,8 @@ import * as vscode from 'vscode';
 import { SECTION } from './config.js';
 import { qrSvg } from './qrSvg.js';
 
-const SECRET_KEY = 'task-x.remote.auth';
-const DEFAULT_RELAY_URL = 'https://agent.itsash.in';
+const SECRET_KEY = 'cortex.remote.auth';
+const DEFAULT_RELAY_URL = 'https://cortex.itsash.in';
 
 interface StoredAuth {
   serverUrl: string;
@@ -37,7 +37,7 @@ interface DeviceInfo {
 }
 
 /**
- * Connects this VS Code window to the task-x relay server so the Flutter mobile app can monitor
+ * Connects this VS Code window to the cortex relay server so the Flutter mobile app can monitor
  * all open VS Code windows, receive alerts, approve tools, and send commands.
  * Auth token lives in VS Code SecretStorage (shared across all windows on the same machine).
  */
@@ -73,7 +73,7 @@ export class RemoteBridge implements vscode.Disposable {
     private readonly log: (msg: string) => void,
   ) {
     this.statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 98);
-    this.statusBar.command = 'task-x.remotePair';
+    this.statusBar.command = 'cortex.remotePair';
     this.updateStatusBar();
     this.statusBar.show();
 
@@ -83,8 +83,8 @@ export class RemoteBridge implements vscode.Disposable {
     );
 
     ctx.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e=>{
-      if (e.affectsConfiguration('task-x.runtime.showProjects')) this.scheduleSummary();
-      if(e.affectsConfiguration('task-x.remote.readOnly') || e.affectsConfiguration('task-x.remote.enabled')){
+      if (e.affectsConfiguration('cortex.runtime.showProjects')) this.scheduleSummary();
+      if(e.affectsConfiguration('cortex.remote.readOnly') || e.affectsConfiguration('cortex.remote.enabled')){
         const cfg=vscode.workspace.getConfiguration(SECTION);
         this.enabled=cfg.get('remote.enabled',true);
         this.readOnly=cfg.get('remote.readOnly',false);
@@ -370,12 +370,12 @@ export class RemoteBridge implements vscode.Disposable {
   private updateStatusBar(): void {
     if (!this.enabled) {
       this.statusBar.text = '$(device-mobile) Remote: Off';
-      this.statusBar.tooltip = 'task-x Mobile Remote is off. Click to configure or pair.';
+      this.statusBar.tooltip = 'cortex Mobile Remote is off. Click to configure or pair.';
       return;
     }
     if (!this.auth) {
       this.statusBar.text = '$(device-mobile) Pair Mobile';
-      this.statusBar.tooltip = 'Connect the task-x mobile app to control this VS Code window.';
+      this.statusBar.tooltip = 'Connect the cortex mobile app to control this VS Code window.';
       return;
     }
     if (!this.connected) {
@@ -397,7 +397,7 @@ export class RemoteBridge implements vscode.Disposable {
         { label: 'Off (Disconnect)', value: 'off' },
         { label: 'Pair Mobile App / Manage Devices…', value: 'pair' },
       ],
-      { title: 'task-x Mobile Remote' },
+      { title: 'cortex Mobile Remote' },
     );
     if (!pick) return;
     if (pick.value === 'pair') return this.showPairPanel();
@@ -458,7 +458,7 @@ export class RemoteBridge implements vscode.Disposable {
       const devices = await this.fetchDevices(auth);
 
       if (!this.panel) {
-        this.panel = vscode.window.createWebviewPanel('taskXRemotePair', 'task-x Mobile Pairing', vscode.ViewColumn.Beside, {
+        this.panel = vscode.window.createWebviewPanel('cortexRemotePair', 'cortex Mobile Pairing', vscode.ViewColumn.Beside, {
           enableScripts: true,
         });
         this.panel.onDidDispose(() => (this.panel = undefined));
@@ -478,7 +478,7 @@ export class RemoteBridge implements vscode.Disposable {
       const qrPayload = JSON.stringify({ url: auth.serverUrl, code: pair.code });
       this.panel.webview.html = this.pairHtml(auth.serverUrl, pair.code, qrSvg(qrPayload, 220), devices, auth.deviceId, this.panel.webview.cspSource);
     } catch (e) {
-      void vscode.window.showErrorMessage(`task-x Mobile Pairing failed: ${e instanceof Error ? e.message : String(e)}`);
+      void vscode.window.showErrorMessage(`cortex Mobile Pairing failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -519,9 +519,9 @@ button.danger{background:#c62828;color:#fff;padding:4px 10px;font-size:12px}
 .dev{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--vscode-foreground) 6%,transparent);overflow-wrap:anywhere}
 .badge{font-size:11px;padding:2px 6px;border-radius:99px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
 </style></head><body>
-<h2>Pair task-x Mobile</h2>
+<h2>Pair cortex Mobile</h2>
 <div class="card">
-  <p>Scan this QR code in the <strong>task-x Mobile</strong> app (or enter the 6-character code). You only need to pair once — all VS Code windows on this computer share this connection.</p>
+  <p>Scan this QR code in the <strong>cortex Mobile</strong> app (or enter the 6-character code). You only need to pair once — all VS Code windows on this computer share this connection.</p>
   <div class="qr">${svg}</div>
   <div class="code">${esc(code)}</div>
   <p class="muted" style="text-align:center;margin-top:10px">Relay: ${esc(serverUrl)} · Code expires in 5 min</p>

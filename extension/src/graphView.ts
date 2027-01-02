@@ -32,7 +32,7 @@ export class GraphPanel {
       return;
     }
     const media = vscode.Uri.joinPath(ctx.extensionUri, 'media');
-    const panel = vscode.window.createWebviewPanel('task-x.graph', 'task-x: Workspace Index', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
+    const panel = vscode.window.createWebviewPanel('cortex.graph', 'cortex: Workspace Index', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [media] });
     panel.iconPath = vscode.Uri.joinPath(media, 'icon.png');
     const view = new GraphPanel(panel, getClient);
     if (focus) view.last = { type: 'load', level: 'file', focus };
@@ -83,7 +83,7 @@ export class GraphPanel {
         await this.load(this.last);
         break;
       case 'reindex':
-        if (this.sync?.state.state !== 'indexing') await vscode.commands.executeCommand('task-x.reindex');
+        if (this.sync?.state.state !== 'indexing') await vscode.commands.executeCommand('cortex.reindex');
         break;
       case 'load':
         await this.load(m);

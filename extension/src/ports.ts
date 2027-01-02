@@ -11,12 +11,12 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 type Item = vscode.QuickPickItem & { port?: PortInfo; stopAll?: true };
 
 /**
- * The ports taken by processes task-x started (a dev server, a preview) or that run in the
+ * The ports taken by processes cortex started (a dev server, a preview) or that run in the
  * workspace: a status bar item while any is taken, and a list to open each one in the browser or
  * stop its process (`ports/list`, `ports/stop`).
  */
 export class PortsView implements vscode.Disposable {
-  private readonly item = vscode.window.createStatusBarItem('task-x.ports', vscode.StatusBarAlignment.Right, 98);
+  private readonly item = vscode.window.createStatusBarItem('cortex.ports', vscode.StatusBarAlignment.Right, 98);
   private readonly timer: NodeJS.Timeout;
   private ports: PortInfo[] = [];
   private polling = false;
@@ -31,8 +31,8 @@ export class PortsView implements vscode.Disposable {
     private readonly getClient: () => Promise<JsonRpcClient>,
     private readonly log: (msg: string) => void,
   ) {
-    this.item.name = 'task-x Ports';
-    this.item.command = 'task-x.showPorts';
+    this.item.name = 'cortex Ports';
+    this.item.command = 'cortex.showPorts';
     this.timer = setInterval(() => void this.poll(), POLL_MS);
     void this.poll();
   }
@@ -79,10 +79,10 @@ export class PortsView implements vscode.Disposable {
       client = await this.getClient();
       list = await this.refresh(client);
     } catch (e) {
-      return void vscode.window.showErrorMessage(`task-x: listing ports failed: ${message(e)}`);
+      return void vscode.window.showErrorMessage(`cortex: listing ports failed: ${message(e)}`);
     }
-    if (!list.supported) return void vscode.window.showWarningMessage('task-x: listing ports needs lsof or ss on this machine.');
-    if (!list.ports.length) return void vscode.window.showInformationMessage('task-x: no ports are in use by processes task-x started or that run in this workspace.');
+    if (!list.supported) return void vscode.window.showWarningMessage('cortex: listing ports needs lsof or ss on this machine.');
+    if (!list.ports.length) return void vscode.window.showInformationMessage('cortex: no ports are in use by processes cortex started or that run in this workspace.');
     const open: vscode.QuickInputButton = { iconPath: new vscode.ThemeIcon('globe'), tooltip: 'Open in Browser' };
     const stop: vscode.QuickInputButton = { iconPath: new vscode.ThemeIcon('debug-stop'), tooltip: 'Stop This Process' };
     const items = (): Item[] => [
@@ -96,7 +96,7 @@ export class PortsView implements vscode.Disposable {
       ...(this.ports.length > 1 ? [{ label: '$(debug-stop) Stop All', description: `${this.ports.length} processes`, stopAll: true as const }] : []),
     ];
     const qp = vscode.window.createQuickPick<Item>();
-    qp.title = 'task-x: Ports in Use';
+    qp.title = 'cortex: Ports in Use';
     qp.placeholder = 'Select a port to open it in the browser, or stop it with its button';
     qp.items = items();
     const after = () => {
@@ -134,18 +134,18 @@ export class PortsView implements vscode.Disposable {
     qp.show();
   }
 
-  /** Stops a port's process; one that only runs in the workspace (task-x did not start it) is confirmed first. */
+  /** Stops a port's process; one that only runs in the workspace (cortex did not start it) is confirmed first. */
   private async stop(client: JsonRpcClient, p: PortInfo, confirm = true): Promise<void> {
     if (confirm && p.origin === 'workspace') {
-      const ok = await vscode.window.showWarningMessage(`Stop ${p.name} (pid ${p.pid}) on port ${p.port}? task-x did not start it; it runs in this workspace.`, { modal: true }, 'Stop');
+      const ok = await vscode.window.showWarningMessage(`Stop ${p.name} (pid ${p.pid}) on port ${p.port}? cortex did not start it; it runs in this workspace.`, { modal: true }, 'Stop');
       if (ok !== 'Stop') return;
     }
     try {
       const r = await client.request<PortStopResult>('ports/stop', { pid: p.pid });
-      if (!r.stopped) void vscode.window.showWarningMessage(`task-x: ${p.name} (pid ${p.pid}) did not stop; port ${p.port} is still taken.`);
+      if (!r.stopped) void vscode.window.showWarningMessage(`cortex: ${p.name} (pid ${p.pid}) did not stop; port ${p.port} is still taken.`);
       else this.log(`stopped ${p.name} (pid ${p.pid}) on port ${p.port}${r.forced ? ' (killed)' : ''}`);
     } catch (e) {
-      void vscode.window.showErrorMessage(`task-x: stopping port ${p.port} failed: ${message(e)}`);
+      void vscode.window.showErrorMessage(`cortex: stopping port ${p.port} failed: ${message(e)}`);
     }
     try {
       await this.refresh(client);

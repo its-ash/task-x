@@ -52,7 +52,7 @@ export async function helperProvider(secrets: vscode.SecretStorage): Promise<Pro
 }
 
 /**
- * The embedding model for semantic search and docs (`task-x.embeddings.provider` and `.model`):
+ * The embedding model for semantic search and docs (`cortex.embeddings.provider` and `.model`):
  * an Ollama model such as nomic-embed-text, or an OpenAI-compatible one. Unset: no semantic search.
  */
 export async function embeddingsProvider(secrets: vscode.SecretStorage): Promise<ProviderConfig | undefined> {
@@ -61,7 +61,7 @@ export async function embeddingsProvider(secrets: vscode.SecretStorage): Promise
   return ref && model && isProviderRef(ref) ? providerConfigWith(secrets, ref, model).catch(() => undefined) : undefined;
 }
 
-/** `task-x.pricing` rules that are well formed. */
+/** `cortex.pricing` rules that are well formed. */
 export function prices(): PriceRule[] {
   const ok = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   return cfg()
@@ -74,7 +74,7 @@ export function prices(): PriceRule[] {
     .map((r) => ({ model: r.model.trim(), inputPerMtok: r.inputPerMtok, outputPerMtok: r.outputPerMtok }));
 }
 
-/** `task-x.routing`: a provider for each task kind; entries without a usable provider are left out. */
+/** `cortex.routing`: a provider for each task kind; entries without a usable provider are left out. */
 export async function routes(secrets: vscode.SecretStorage): Promise<{ kinds: string[]; provider: ProviderConfig }[]> {
   const routing = cfg()
     .get<{ kinds: string[]; provider: string }[]>('routing', [])

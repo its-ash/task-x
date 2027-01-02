@@ -19,7 +19,7 @@ test('global default follows explicit workspace and conversation choices', () =>
 });
 
 test('Markdown links accept workspace files and reject invalid targets', async (t) => {
-  const dir = await mkdtemp('/tmp/task-x-md-');
+  const dir = await mkdtemp('/tmp/cortex-md-');
   t.after(() => rm(dir, { recursive: true, force: true }));
   const rel = 'Release Notes.md';
   const items = [
@@ -50,7 +50,7 @@ test('simultaneous clients share a daemon, leases and concurrency slots', async 
     t.skip('runtime unavailable');
     return;
   }
-  const dir = await mkdtemp('/tmp/task-x-shared-');
+  const dir = await mkdtemp('/tmp/cortex-shared-');
   const clients = Array.from({ length: 5 }, () => new SharedRuntime());
   let pid: number | undefined;
   t.after(async () => {
@@ -105,7 +105,7 @@ test('read-only review survives the submitting window and reports to the reconne
     t.skip('runtime unavailable');
     return;
   }
-  const dir = await mkdtemp('/tmp/task-x-review-');
+  const dir = await mkdtemp('/tmp/cortex-review-');
   const a = new SharedRuntime(),
     b = new SharedRuntime();
   const { createServer } = await import('node:http');
@@ -170,7 +170,7 @@ test('daemon serves provider/models directly, revalidates stale cache without bl
     t.skip('runtime unavailable');
     return;
   }
-  const dir = await mkdtemp('/tmp/task-x-central-');
+  const dir = await mkdtemp('/tmp/cortex-central-');
   const mockCli = path.join(dir, 'mock-grok');
   await writeFile(
     mockCli,

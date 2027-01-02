@@ -1,22 +1,22 @@
-// task-x Chrome extension: the service worker.
+// cortex Chrome extension: the service worker.
 //
-// It connects to the task-x runtime through the native messaging host (`com.taskx.chrome`,
-// registered by `task-x-runtime chrome-install`). The host forwards requests from every running
+// It connects to the cortex runtime through the native messaging host (`com.cortex.chrome`,
+// registered by `cortex-runtime chrome-install`). The host forwards requests from every running
 // runtime; this worker answers them: tab work itself, and page work as CDP commands it relays to
 // a tab with chrome.debugger. The protocol is in docs/chrome-bridge.md.
 //
-// The agent may drive every tab by default ("Let task-x use every tab" in the side panel); with
-// that off, only tabs it opened (they go in the "task-x · automated" tab group) and tabs the
+// The agent may drive every tab by default ("Let cortex use every tab" in the side panel); with
+// that off, only tabs it opened (they go in the "cortex · automated" tab group) and tabs the
 // user shared. Pause stops every request until the user resumes.
 
 import { CDP_METHODS as CDP_METHOD_LIST, checkPageUrl, describe, iconColor, isDrivable, isQuiet, parseTabId, pushLog, resolveTarget, withDefaults } from './lib.js';
 
-const HOST = 'com.taskx.chrome';
+const HOST = 'com.cortex.chrome';
 /** Tabs the agent opens are grouped under this title, so automated tabs are easy to tell apart. */
-const GROUP_TITLE = 'task-x · automated';
+const GROUP_TITLE = 'cortex · automated';
 const DEBUGGER_VERSION = '1.3';
 const CDP_METHODS = new Set(CDP_METHOD_LIST);
-const RECONNECT_ALARM = 'task-x-reconnect';
+const RECONNECT_ALARM = 'cortex-reconnect';
 const VERSION = chrome.runtime.getManifest().version;
 
 let port = null;
@@ -58,7 +58,7 @@ const MARK_PATHS = [
 ];
 
 /**
- * Draws the toolbar icon in `color`: the rounded square with the task-x mark from icons/icon.svg.
+ * Draws the toolbar icon in `color`: the rounded square with the cortex mark from icons/icon.svg.
  * Green while connected and active, grey otherwise. Without OffscreenCanvas the static icon stays.
  */
 function drawIcon(color) {
@@ -120,7 +120,7 @@ function connect() {
   status.error = '';
   port.onMessage.addListener(onHostMessage);
   port.onDisconnect.addListener(() => {
-    status.error = chrome.runtime.lastError?.message || 'the task-x host closed';
+    status.error = chrome.runtime.lastError?.message || 'the cortex host closed';
     status.connected = false;
     status.host = null;
     port = null;
@@ -148,7 +148,7 @@ async function onHostMessage(msg) {
   if (msg.id === undefined || msg.id === null) return;
   const { method, detail } = describe(msg.method, msg.params || {});
   try {
-    if (state.paused && msg.method !== 'ping') throw new Error('the user paused task-x in Chrome; ask them to resume it from the task-x side panel');
+    if (state.paused && msg.method !== 'ping') throw new Error('the user paused cortex in Chrome; ask them to resume it from the cortex side panel');
     const handler = HANDLERS[msg.method];
     if (!handler) throw new Error(`unknown method ${msg.method}`);
     const result = await handler(msg.params || {});
@@ -182,7 +182,7 @@ async function unshare(tabId) {
   await detach(tabId);
 }
 
-/** Puts a tab in the window's task-x group, making the group when the window has none. */
+/** Puts a tab in the window's cortex group, making the group when the window has none. */
 async function group(tab) {
   try {
     const known = state.groups[tab.windowId];
@@ -281,7 +281,7 @@ const HANDLERS = {
       tabs,
       count: tabs.length,
       hidden: all.length - tabs.length,
-      note: settings.allTabs ? '' : 'Only tabs task-x opened or the user shared are listed; open a page with the open action.',
+      note: settings.allTabs ? '' : 'Only tabs cortex opened or the user shared are listed; open a page with the open action.',
     };
   },
 
@@ -369,7 +369,7 @@ chrome.commands.onCommand.addListener(async (command) => {
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === 'task-x-share' && tab?.id !== undefined) await toggleShare(tab.id);
+  if (info.menuItemId === 'cortex-share' && tab?.id !== undefined) await toggleShare(tab.id);
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
@@ -415,7 +415,7 @@ chrome.alarms.onAlarm.addListener((a) => {
 function setup() {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'task-x-share', title: 'Share this tab with task-x (or stop)', contexts: ['page', 'action'] });
+    chrome.contextMenus.create({ id: 'cortex-share', title: 'Share this tab with cortex (or stop)', contexts: ['page', 'action'] });
   });
   chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 1 });
 }

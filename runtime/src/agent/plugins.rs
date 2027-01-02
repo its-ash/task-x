@@ -4,10 +4,10 @@
 //! Sources, lowest precedence first:
 //! - plugins Claude Code installed (`~/.claude/plugins/installed_plugins.json`), enabled per
 //!   `enabledPlugins` in `~/.claude/settings.json` (a missing entry counts as enabled);
-//! - `~/.task-x/plugins/<name>/` and `.task-x/plugins/<name>/` in the workspace;
+//! - `~/.cortex/plugins/<name>/` and `.cortex/plugins/<name>/` in the workspace;
 //! - extra folders the client passes (`plugins/configure`).
 //!
-//! A `.task-x/plugins.json` file in the workspace (`{ "disabled": ["name"] }`) turns plugins off.
+//! A `.cortex/plugins.json` file in the workspace (`{ "disabled": ["name"] }`) turns plugins off.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -135,9 +135,9 @@ fn local_plugins(dir: &Path, source: &str, disabled: &[String], out: &mut BTreeM
     }
 }
 
-/// Plugins the workspace turned off (`.task-x/plugins.json`).
+/// Plugins the workspace turned off (`.cortex/plugins.json`).
 pub fn workspace_disabled(root: &Path) -> Vec<String> {
-    read_json(&root.join(".task-x").join("plugins.json"))
+    read_json(&root.join(".cortex").join("plugins.json"))
         .and_then(|v| v["disabled"].as_array().cloned())
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
         .unwrap_or_default()
@@ -152,12 +152,12 @@ pub fn load(workspace: Option<&Path>, home: Option<&Path>, extra: &[PathBuf], di
     let mut out = BTreeMap::new();
     if let Some(h) = home {
         claude_plugins(h, &mut out);
-        local_plugins(&h.join(".task-x").join("plugins"), "user", disabled, &mut out);
+        local_plugins(&h.join(".cortex").join("plugins"), "user", disabled, &mut out);
     }
     let mut off = disabled.to_vec();
     if let Some(w) = workspace {
         off.extend(workspace_disabled(w));
-        local_plugins(&w.join(".task-x").join("plugins"), "workspace", &off, &mut out);
+        local_plugins(&w.join(".cortex").join("plugins"), "workspace", &off, &mut out);
     }
     for e in extra.iter().filter(|e| e.is_absolute()) {
         if let Some(p) = read(e, None, "client", true) {
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn finds_claude_installed_and_local_plugins() {
-        let base = std::env::temp_dir().join(format!("task-x-plugins-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("cortex-plugins-{}", std::process::id()));
         let home = base.join("home");
         let ws = base.join("ws");
         let cache = plugin_dir(
@@ -222,9 +222,9 @@ mod tests {
         )
         .unwrap();
         std::fs::write(home.join(".claude/settings.json"), r#"{ "enabledPlugins": { "seo@mk": true, "old@mk": false } }"#).unwrap();
-        plugin_dir(&home.join(".task-x/plugins"), "mine", r#"{ "description": "local" }"#);
-        plugin_dir(&ws.join(".task-x/plugins"), "team", "{}");
-        std::fs::write(ws.join(".task-x/plugins.json"), r#"{ "disabled": ["team"] }"#).unwrap();
+        plugin_dir(&home.join(".cortex/plugins"), "mine", r#"{ "description": "local" }"#);
+        plugin_dir(&ws.join(".cortex/plugins"), "team", "{}");
+        std::fs::write(ws.join(".cortex/plugins.json"), r#"{ "disabled": ["team"] }"#).unwrap();
         let all = load(Some(&ws), Some(&home), &[], &[]);
         let names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["mine", "old", "seo", "team"]);
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!((seo.skills, seo.agents, seo.commands), (1, 1, 1));
         assert!(seo.mcp_servers.as_ref().unwrap()["dataforseo"].is_object());
         assert!(!all.iter().find(|p| p.name == "old").unwrap().enabled, "settings.json turns it off");
-        assert!(!all.iter().find(|p| p.name == "team").unwrap().enabled, ".task-x/plugins.json turns it off");
+        assert!(!all.iter().find(|p| p.name == "team").unwrap().enabled, ".cortex/plugins.json turns it off");
         assert_eq!(all.iter().find(|p| p.name == "mine").unwrap().source, "user");
         let on = enabled_dirs(&all, true);
         assert_eq!(on.len(), 2);
@@ -243,8 +243,8 @@ mod tests {
 
     #[test]
     fn ignores_folders_with_bad_names_and_missing_homes() {
-        let base = std::env::temp_dir().join(format!("task-x-plugins-bad-{}", std::process::id()));
-        std::fs::create_dir_all(base.join(".task-x/plugins/bad name")).unwrap();
+        let base = std::env::temp_dir().join(format!("cortex-plugins-bad-{}", std::process::id()));
+        std::fs::create_dir_all(base.join(".cortex/plugins/bad name")).unwrap();
         assert!(load(Some(&base), None, &[], &[]).is_empty());
         assert!(load(None, Some(&base.join("nohome")), &[], &[]).is_empty());
         std::fs::remove_dir_all(base).ok();

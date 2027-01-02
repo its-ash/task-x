@@ -6,7 +6,7 @@ import test from 'node:test';
 import { checkCliMcpAuth, cliAuthLaunch, syncMcpToClis } from '../mcpCliSync.js';
 
 function mkHome(): string {
-  const h = mkdtempSync(join(tmpdir(), 'task-x-cli-sync-'));
+  const h = mkdtempSync(join(tmpdir(), 'cortex-cli-sync-'));
   mkdirSync(join(h, '.gemini', 'config'), { recursive: true });
   mkdirSync(join(h, '.claude'), { recursive: true });
   mkdirSync(join(h, '.copilot'), { recursive: true });

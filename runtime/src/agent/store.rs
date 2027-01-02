@@ -266,7 +266,7 @@ pub mod tests {
 
     #[test]
     fn scoped_stores_separate_identical_task_ids() {
-        let dir = std::env::temp_dir().join(format!("task-x-scoped-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-scoped-{}", std::process::id()));
         let a = Store::scoped(&dir, &"a".repeat(64)).unwrap();
         let b = Store::scoped(&dir, &"b".repeat(64)).unwrap();
         assert!(Store::scoped(&dir, "../outside").is_none());

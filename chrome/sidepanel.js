@@ -1,4 +1,4 @@
-// The task-x side panel: connection status, the tabs task-x may drive, controls, and activity.
+// The cortex side panel: connection status, the tabs cortex may drive, controls, and activity.
 
 const $ = (id) => document.getElementById(id);
 let current = null;
@@ -29,7 +29,7 @@ async function render(s) {
   $('ext-id').textContent = s.extensionId;
   $('pause').textContent = s.paused ? 'Resume' : 'Pause';
   $('all-tabs').checked = s.allTabs;
-  $('version').textContent = `task-x for Chrome ${s.version}${s.status.host ? ` · runtime ${s.status.host.version}` : ''}`;
+  $('version').textContent = `cortex for Chrome ${s.version}${s.status.host ? ` · runtime ${s.status.host.version}` : ''}`;
 
   const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
   const sharedHere = active && s.agentTabs.includes(active.id);

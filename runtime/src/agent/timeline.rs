@@ -1,5 +1,5 @@
 //! The timeline: snapshots of the whole workspace, kept with the project in a hidden git
-//! repository (`.task-x/timeline.git`) that is separate from the project's own `.git`.
+//! repository (`.cortex/timeline.git`) that is separate from the project's own `.git`.
 //!
 //! A task gets a snapshot before each prompt, after each step that may have changed files, and at
 //! its end; each task's snapshots form one chain under `refs/timeline/<taskId>`. Snapshots catch
@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
 /// The repository, relative to the workspace root.
-pub const DIR: &str = ".task-x/timeline.git";
+pub const DIR: &str = ".cortex/timeline.git";
 /// Tasks whose timeline is kept; the chains of older tasks are deleted.
 pub const KEEP_TASKS: usize = 10;
 /// Larger files are not copied into snapshots.
@@ -31,8 +31,8 @@ const MAX_LABEL_CHARS: usize = 200;
 pub const MAX_DIFF_CHARS: usize = 400_000;
 /// Dependency, cache, and tool folders that snapshots skip even without a `.gitignore`.
 const DEFAULT_EXCLUDES: &[&str] = &[
-    "/.task-x/timeline.git/",
-    "/.task-x/exports/",
+    "/.cortex/timeline.git/",
+    "/.cortex/exports/",
     "node_modules/",
     "bower_components/",
     "jspm_packages/",
@@ -156,7 +156,7 @@ impl Timeline {
         }
         let info = t.git_dir.join("info");
         std::fs::create_dir_all(&info).map_err(|e| e.to_string())?;
-        let exclude = format!("# Written by task-x: what timeline snapshots leave out.\n{}\n", DEFAULT_EXCLUDES.join("\n"));
+        let exclude = format!("# Written by cortex: what timeline snapshots leave out.\n{}\n", DEFAULT_EXCLUDES.join("\n"));
         if std::fs::read_to_string(info.join("exclude")).ok().as_deref() != Some(exclude.as_str()) {
             std::fs::write(info.join("exclude"), exclude).map_err(|e| e.to_string())?;
         }
@@ -169,7 +169,7 @@ impl Timeline {
         let mut c = Command::new("git");
         c.arg(format!("--git-dir={}", self.git_dir.display()))
             .arg(format!("--work-tree={}", self.root.display()))
-            .args(["-c", "core.quotepath=off", "-c", "user.name=task-x", "-c", "user.email=task-x@localhost", "-c", "commit.gpgSign=false"])
+            .args(["-c", "core.quotepath=off", "-c", "user.name=cortex", "-c", "user.email=cortex@localhost", "-c", "commit.gpgSign=false"])
             .current_dir(&self.root)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")

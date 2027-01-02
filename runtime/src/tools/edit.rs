@@ -214,7 +214,7 @@ fn write_atomic(abs: &Path, content: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(".{name}.task-x-{}-{seq}.tmp", std::process::id()));
+    let tmp = dir.join(format!(".{name}.cortex-{}-{seq}.tmp", std::process::id()));
     let res = (|| {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(content.as_bytes())?;
@@ -1305,7 +1305,7 @@ mod tests {
     #[test]
     fn copy_file_takes_an_absolute_source_outside_the_workspace() {
         let c = ctx(&[("a.txt", "x\n")]);
-        let outside = std::env::temp_dir().join(format!("taskx-outside-{}.txt", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("cortex-outside-{}.txt", std::process::id()));
         std::fs::write(&outside, "from outside\n").unwrap();
         let raw = outside.to_string_lossy().to_string();
         assert!(outside_source(&c.root, &raw), "an absolute path elsewhere is outside");

@@ -129,7 +129,7 @@ export function renderSummary(s: WorkspaceSummary): string {
     .join('\n');
   const st = s.stats;
   return [
-    `# task-x workspace context`,
+    `# cortex workspace context`,
     ``,
     `**Root:** ${p.root}${p.gitRoot ? `  \n**Git root:** ${p.gitRoot}` : ''}`,
     ``,
@@ -155,7 +155,7 @@ export function renderSummary(s: WorkspaceSummary): string {
     `- Skipped: ${st.skippedExcluded} excluded, ${st.skippedGenerated ?? 0} generated, ${st.skippedBinary} binary, ${st.skippedLarge} too large${st.truncated ? ' — **index truncated at its limit**' : ''}`,
     ``,
     `### Exclusions`,
-    `Add patterns with the \`task-x.index.exclude\` setting or an \`.anvilignore\` file.`,
+    `Add patterns with the \`cortex.index.exclude\` setting or an \`.anvilignore\` file.`,
     ``,
     s.excludes.map((e) => `- \`${e}\``).join('\n'),
   ].join('\n');

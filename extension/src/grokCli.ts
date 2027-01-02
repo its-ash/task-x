@@ -22,10 +22,10 @@ import { runtimeEnv } from './runtime.js';
 
 export const GROK_KIND = 'grok';
 export const GROK_LABEL = 'Grok CLI';
-/** workspaceState: Grok session UUID per task-x task, so follow-ups resume the same session. */
-export const GROK_SESSIONS_KEY = 'task-x.grokSessions';
+/** workspaceState: Grok session UUID per cortex task, so follow-ups resume the same session. */
+export const GROK_SESSIONS_KEY = 'cortex.grokSessions';
 
-const STORAGE_KEY = 'task-x.grokDailyUsage';
+const STORAGE_KEY = 'cortex.grokDailyUsage';
 const MODELS_TTL_MS = 5 * 60_000;
 const USAGE_TTL_MS = 5 * 60_000;
 const CLI_TIMEOUT_MS = 15_000;
@@ -64,7 +64,7 @@ export async function useGrok(model: string): Promise<void> {
 }
 
 /**
- * Maps task-x's chat mode, edit mode, and sandbox setting onto `grok` permission flags:
+ * Maps cortex's chat mode, edit mode, and sandbox setting onto `grok` permission flags:
  * - Ask / Plan modes -> `--permission-mode plan`
  * - Agent mode + Ask -> `--permission-mode default`
  * - Agent mode + Edit -> `--permission-mode acceptEdits`
@@ -289,7 +289,7 @@ export class GrokCli implements vscode.Disposable {
 
   async show(): Promise<void> {
     if (!findGrok()) {
-      void vscode.window.showErrorMessage('Grok CLI (grok) not found. Install it, or set task-x.grok.path.');
+      void vscode.window.showErrorMessage('Grok CLI (grok) not found. Install it, or set cortex.grok.path.');
       return;
     }
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Grok CLI limits' }, () => this.refreshUsage(true));

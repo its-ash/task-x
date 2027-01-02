@@ -1,5 +1,5 @@
 /*
- * task-x design tokens: native VS Code design system roles, geometry, and motion.
+ * cortex design tokens: native VS Code design system roles, geometry, and motion.
  *
  * Every color resolves from the active VS Code theme (--vscode-*), so all views adapt
  * natively to Dark+, Light+, High Contrast Dark, and High Contrast Light themes.
@@ -210,7 +210,7 @@ body.vscode-high-contrast-light {
   @keyframes md-pop { from { opacity: 0; } }
 }
 
-/* Unified task-x brand mark: crisp monochrome vector mask inheriting currentColor */
+/* Unified cortex brand mark: crisp monochrome vector mask inheriting currentColor */
 .tx-mark {
   display: inline-block;
   width: var(--tx-mark-size, 14px);

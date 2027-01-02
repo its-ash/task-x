@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:task_x_mobile/models/relay_models.dart';
-import 'package:task_x_mobile/screens/markdown_screen.dart';
+import 'package:cortex_mobile/models/relay_models.dart';
+import 'package:cortex_mobile/screens/markdown_screen.dart';
 import 'package:theme/theme.dart';
 
 void main() {

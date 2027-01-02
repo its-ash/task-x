@@ -9,7 +9,7 @@ import { runtimeEnv } from './runtime.js';
 
 export const CLAUDE_KIND = 'claudeCode';
 export const CLAUDE_LABEL = 'Claude Code CLI';
-export const CLAUDE_SESSIONS_KEY = 'task-x.claudeSessions';
+export const CLAUDE_SESSIONS_KEY = 'cortex.claudeSessions';
 /** Reading the web never needs approval, in any chat mode. */
 const WEB_TOOLS = ['WebFetch', 'WebSearch'];
 
@@ -34,7 +34,7 @@ export function findClaude(): string | undefined {
   return undefined;
 }
 
-/** The chat engine: task-x itself, Claude Code CLI, Antigravity CLI, OpenAI Codex CLI, or Grok CLI. */
+/** The chat engine: cortex itself, Claude Code CLI, Antigravity CLI, OpenAI Codex CLI, or Grok CLI. */
 export const engine = (): 'anvil' | 'claudeCode' | 'antigravity' | 'codex' | 'grok' => {
   const e = chosenEngine() ?? vscode.workspace.getConfiguration(SECTION).get<string>('engine');
   return e === CLAUDE_KIND ? 'claudeCode' : e === 'antigravity' ? 'antigravity' : e === 'codex' ? 'codex' : e === 'grok' ? 'grok' : 'anvil';
@@ -109,7 +109,7 @@ export async function claudeAuth(fresh = false): Promise<ClaudeAuth> {
 export async function claudeSignIn(onChange: () => void): Promise<void> {
   const cli = findClaude();
   if (!cli) {
-    const pick = await vscode.window.showErrorMessage('Sign in needs the Claude Code CLI. Install it, or set task-x.claudeCode.path.', 'Install Guide');
+    const pick = await vscode.window.showErrorMessage('Sign in needs the Claude Code CLI. Install it, or set cortex.claudeCode.path.', 'Install Guide');
     if (pick) await vscode.env.openExternal(vscode.Uri.parse('https://docs.anthropic.com/en/docs/claude-code/setup'));
     return;
   }
@@ -149,6 +149,6 @@ export async function claudeSignOut(onChange: () => void): Promise<void> {
     vscode.window.showErrorMessage(`Sign out failed: ${e instanceof Error ? e.message : String(e)}`);
   }
   await claudeAuth(true);
-  if (engine() === 'claudeCode') await setWindowChoice({ engine: 'task-x' });
+  if (engine() === 'claudeCode') await setWindowChoice({ engine: 'cortex' });
   onChange();
 }

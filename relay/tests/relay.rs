@@ -1,7 +1,7 @@
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::path::Path;
-use task_x_relay::server::{AppState, router};
+use cortex_relay::server::{AppState, router};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
@@ -169,11 +169,11 @@ async fn cors_allows_known_origins_only() {
     let http = reqwest::Client::new();
     let allowed = http
         .get(format!("{base}/health"))
-        .header("Origin", "https://agent.itsash.in")
+        .header("Origin", "https://cortex.itsash.in")
         .send()
         .await
         .unwrap();
-    assert_eq!(allowed.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("https://agent.itsash.in"));
+    assert_eq!(allowed.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("https://cortex.itsash.in"));
     let denied = http
         .get(format!("{base}/health"))
         .header("Origin", "https://evil.example")

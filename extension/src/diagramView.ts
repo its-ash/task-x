@@ -52,7 +52,7 @@ export class DiagramPanel {
       return;
     }
     const media = vscode.Uri.joinPath(ctx.extensionUri, 'media');
-    const panel = vscode.window.createWebviewPanel('task-x.diagram', 'task-x: Flow Editor', vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel('cortex.diagram', 'cortex: Flow Editor', vscode.ViewColumn.Active, {
       enableScripts: true,
       retainContextWhenHidden: true,
       localResourceRoots: [media],
@@ -72,7 +72,7 @@ export class DiagramPanel {
 
   private setCurrentFile(uri: vscode.Uri | undefined): void {
     this.currentFile = uri;
-    this.panel.title = uri ? `task-x: ${path.basename(uri.fsPath)}` : 'task-x: Flow Editor';
+    this.panel.title = uri ? `cortex: ${path.basename(uri.fsPath)}` : 'cortex: Flow Editor';
   }
 
   loadCode(code: string): void {
@@ -147,13 +147,13 @@ export class DiagramPanel {
         if (!topic || !this.onSendToChat) return;
         const req = `Create a clear Mermaid flowchart diagram (\`\`\`mermaid) for: ${topic}. Use concise node labels and meaningful edge labels.`;
         this.onSendToChat(req, true);
-        void vscode.commands.executeCommand('task-x.chat.focus');
+        void vscode.commands.executeCommand('cortex.chat.focus');
         break;
       }
       case 'sendToChat': {
         if (typeof m.code !== 'string' || !this.onSendToChat) return;
         this.onSendToChat(`\`\`\`mermaid\n${m.code.trim()}\n\`\`\``, false);
-        void vscode.commands.executeCommand('task-x.chat.focus');
+        void vscode.commands.executeCommand('cortex.chat.focus');
         break;
       }
       case 'copyText':

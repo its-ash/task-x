@@ -1,4 +1,4 @@
-//! `ports/list` and `ports/stop`: the TCP ports that processes task-x started listen on (a dev
+//! `ports/list` and `ports/stop`: the TCP ports that processes cortex started listen on (a dev
 //! server, a preview, a debugger), so a client can show which ports are taken and stop them.
 //!
 //! A listening process counts when it descends from this runtime (`run_command`, Claude Code and
@@ -25,9 +25,9 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Origin {
-    /// Started by task-x: the agent's commands, Claude Code's shells, MCP servers.
-    TaskX,
-    /// Not under task-x, but running in the workspace folder (often a server task-x started in the background).
+    /// Started by cortex: the agent's commands, Claude Code's shells, MCP servers.
+    Cortex,
+    /// Not under cortex, but running in the workspace folder (often a server cortex started in the background).
     Workspace,
 }
 
@@ -230,7 +230,7 @@ fn collect(
         }
         let cwd = dirs.get(&l.pid).cloned();
         let origin = if ours.contains(&l.pid) {
-            Origin::TaskX
+            Origin::Cortex
         } else if cwd.as_deref().is_some_and(|c| roots.iter().any(|r| Path::new(c).starts_with(r))) {
             Origin::Workspace
         } else {
@@ -280,7 +280,7 @@ fn signal(sig: &str, pids: &[u32]) {
 pub fn stop(pid: u32, root: Option<&Path>) -> Result<Value, String> {
     let ports = current(root).ok_or("listing ports needs lsof or ss, and neither runs here")?;
     let Some(p) = ports.iter().find(|p| p.pid == pid) else {
-        return Err(format!("process {pid} is not using any port task-x lists (see ports/list)"));
+        return Err(format!("process {pid} is not using any port cortex lists (see ports/list)"));
     };
     let mut doomed = vec![pid];
     doomed.extend(descendants(pid, &processes()));
@@ -326,13 +326,13 @@ mod tests {
     }
 
     #[test]
-    fn lists_what_task_x_started_or_what_runs_in_the_workspace() {
+    fn lists_what_cortex_started_or_what_runs_in_the_workspace() {
         // 1 launchd → 10 editor → 20 runtime (me) → 30 shell → 40 vite; 50 a server left in the workspace;
         // 60 elsewhere; 10 (the editor) and 20 (the runtime) listen too.
         let p = procs(&[
             (1, 0, "launchd"),
             (10, 1, "Code"),
-            (20, 10, "task-x-runtime"),
+            (20, 10, "cortex-runtime"),
             (30, 20, "sh -c npm run dev"),
             (40, 30, "node vite"),
             (50, 1, "python3 -m http.server"),
@@ -348,15 +348,15 @@ mod tests {
             l(20, 4000, "127.0.0.1"),
         ];
         let dirs = |pids: &[u32]| -> HashMap<u32, String> {
-            assert!(!pids.contains(&40) && !pids.contains(&10), "only processes outside task-x and the editor are looked up");
+            assert!(!pids.contains(&40) && !pids.contains(&10), "only processes outside cortex and the editor are looked up");
             HashMap::from([(50, "/work/app/site".to_owned()), (60, "/var/db".to_owned())])
         };
         let ports = collect(found, &p, 20, Some(Path::new("/work/app")), dirs);
         let rows: Vec<_> = ports.iter().map(|p| (p.port, p.pid, p.origin, p.addresses.join(","))).collect();
-        assert_eq!(rows, [(5173, 40, Origin::TaskX, "*,::1".to_owned()), (8000, 50, Origin::Workspace, "127.0.0.1".to_owned())]);
+        assert_eq!(rows, [(5173, 40, Origin::Cortex, "*,::1".to_owned()), (8000, 50, Origin::Workspace, "127.0.0.1".to_owned())]);
         assert_eq!(ports[0].command, "node vite");
         assert_eq!(ports[1].cwd.as_deref(), Some("/work/app/site"));
-        // With no workspace open, only task-x's own processes count.
+        // With no workspace open, only cortex's own processes count.
         let none = collect(vec![l(50, 8000, "127.0.0.1"), l(40, 5173, "*")], &p, 20, None, |_| unreachable!("no workspace, no lookup"));
         assert_eq!(none.iter().map(|p| p.pid).collect::<Vec<_>>(), [40]);
     }
@@ -379,7 +379,7 @@ mod tests {
             assert!(Instant::now() < deadline, "the child's port was never listed");
             std::thread::sleep(Duration::from_millis(100));
         };
-        assert_eq!((port.origin, port.addresses.as_slice()), (Origin::TaskX, ["127.0.0.1".to_owned()].as_slice()));
+        assert_eq!((port.origin, port.addresses.as_slice()), (Origin::Cortex, ["127.0.0.1".to_owned()].as_slice()));
         assert!(port.command.contains("perl"));
         assert!(stop(1, None).is_err(), "only a listed process can be stopped");
         let r = stop(pid, None).unwrap();

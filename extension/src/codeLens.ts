@@ -6,7 +6,7 @@ import { WorkspaceSync } from './workspace.js';
 /**
  * Links above functions, methods, and classes of workspace files: "Explain", "Write tests", and
  * "Fix N problems" when the editor reports errors or warnings inside it. Each sends a request to
- * the chat that names the symbol and its lines. `task-x.codeLens.enabled` turns them off.
+ * the chat that names the symbol and its lines. `cortex.codeLens.enabled` turns them off.
  */
 
 const SYMBOL_KINDS = new Set([vscode.SymbolKind.Function, vscode.SymbolKind.Method, vscode.SymbolKind.Constructor, vscode.SymbolKind.Class]);
@@ -26,7 +26,7 @@ const kindName = (k: vscode.SymbolKind) => (k === vscode.SymbolKind.Class ? 'cla
 function problemsIn(uri: vscode.Uri, range: vscode.Range): vscode.Diagnostic[] {
   return vscode.languages
     .getDiagnostics(uri)
-    .filter((d) => d.severity <= vscode.DiagnosticSeverity.Warning && d.source !== 'task-x review' && range.contains(d.range.start));
+    .filter((d) => d.severity <= vscode.DiagnosticSeverity.Warning && d.source !== 'cortex review' && range.contains(d.range.start));
 }
 
 /** Functions, methods, and classes, nested ones too (methods inside classes). */
@@ -54,9 +54,9 @@ export class SymbolLens implements vscode.CodeLensProvider, vscode.Disposable {
         this.timer = setTimeout(() => this.changed.fire(), 600);
       }),
       vscode.workspace.onDidChangeConfiguration((e) => e.affectsConfiguration(`${SECTION}.codeLens`) && this.changed.fire()),
-      vscode.commands.registerCommand('task-x.lens.explain', (t: Target) => this.explain(t)),
-      vscode.commands.registerCommand('task-x.lens.tests', (t: Target) => this.tests(t)),
-      vscode.commands.registerCommand('task-x.lens.fix', (t: Target) => this.fix(t)),
+      vscode.commands.registerCommand('cortex.lens.explain', (t: Target) => this.explain(t)),
+      vscode.commands.registerCommand('cortex.lens.tests', (t: Target) => this.tests(t)),
+      vscode.commands.registerCommand('cortex.lens.fix', (t: Target) => this.fix(t)),
       this.changed,
     ];
   }
@@ -81,10 +81,10 @@ export class SymbolLens implements vscode.CodeLensProvider, vscode.Disposable {
     for (const s of flatten(symbols)) {
       const t: Target = { uri: doc.uri, range: s.range, name: s.name, kind: kindName(s.kind) };
       const at = new vscode.Range(s.selectionRange.start, s.selectionRange.start);
-      lenses.push(new vscode.CodeLens(at, { title: '$(task-x) Explain', command: 'task-x.lens.explain', arguments: [t], tooltip: `Ask task-x to explain ${s.name}` }));
-      if (t.kind !== 'class') lenses.push(new vscode.CodeLens(at, { title: 'Write tests', command: 'task-x.lens.tests', arguments: [t], tooltip: `Ask task-x to write tests for ${s.name}` }));
+      lenses.push(new vscode.CodeLens(at, { title: '$(cortex) Explain', command: 'cortex.lens.explain', arguments: [t], tooltip: `Ask cortex to explain ${s.name}` }));
+      if (t.kind !== 'class') lenses.push(new vscode.CodeLens(at, { title: 'Write tests', command: 'cortex.lens.tests', arguments: [t], tooltip: `Ask cortex to write tests for ${s.name}` }));
       const n = problemsIn(doc.uri, s.range).length;
-      if (n) lenses.push(new vscode.CodeLens(at, { title: `$(wrench) Fix ${n} problem${n === 1 ? '' : 's'}`, command: 'task-x.lens.fix', arguments: [t], tooltip: `Ask task-x to fix the problems in ${s.name}` }));
+      if (n) lenses.push(new vscode.CodeLens(at, { title: `$(wrench) Fix ${n} problem${n === 1 ? '' : 's'}`, command: 'cortex.lens.fix', arguments: [t], tooltip: `Ask cortex to fix the problems in ${s.name}` }));
     }
     return lenses;
   }
@@ -107,7 +107,7 @@ export class SymbolLens implements vscode.CodeLensProvider, vscode.Disposable {
     const list = problemsIn(t.uri, t.range)
       .slice(0, MAX_PROBLEMS)
       .map((d) => `- line ${d.range.start.line + 1}: ${d.message.split('\n')[0]}${d.source ? ` (${d.source}${d.code ? ` ${typeof d.code === 'object' ? d.code.value : d.code}` : ''})` : ''}`);
-    if (!list.length) return Promise.resolve(void vscode.window.showInformationMessage(`task-x: ${t.name} has no problems now.`));
+    if (!list.length) return Promise.resolve(void vscode.window.showInformationMessage(`cortex: ${t.name} has no problems now.`));
     return this.submit(
       `Fix these problems in the ${t.kind} \`${t.name}\` (${where(t)}):\n${list.join('\n')}\n\nFind the root cause, make the smallest correct change, and run the relevant check.`,
       'agent',

@@ -18,7 +18,7 @@ export const levelOf = (line: string): Level => (/\bERROR\b/.test(line) ? 'error
 
 /** The Logs panel beside the terminal: a filterable, live view of extension, runtime, and agent logs. */
 export class LogView implements vscode.WebviewViewProvider {
-  static readonly viewId = 'task-x.logs';
+  static readonly viewId = 'cortex.logs';
   private view?: vscode.WebviewView;
   private entries: LogEntry[] = [];
   private pending: LogEntry[] = [];
@@ -84,7 +84,7 @@ export class LogView implements vscode.WebviewViewProvider {
 <link rel="stylesheet" href="${uri('codicons/codicon.css')}">
 <link rel="stylesheet" href="${uri('tokens.css')}">
 <link rel="stylesheet" href="${uri('logs.css')}">
-<title>task-x Logs</title>
+<title>cortex Logs</title>
 </head>
 <body>
 <div class="bar">

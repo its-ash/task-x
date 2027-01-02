@@ -283,7 +283,7 @@ impl ProcTracker {
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            proc.push(b"\n[stopped from the task-x Terminals view]\n");
+            proc.push(b"\n[stopped from the cortex Terminals view]\n");
             proc.end(crate::procs::Status::Stopped, None);
         });
     }
@@ -326,7 +326,7 @@ impl ProcTracker {
                 let tool = ev["tool"]
                     .as_str()
                     .unwrap_or_default()
-                    .strip_prefix("mcp__task-x__")
+                    .strip_prefix("mcp__cortex__")
                     .unwrap_or_else(|| ev["tool"].as_str().unwrap_or_default());
                 let input = &ev["input"];
                 let cmd = input["CommandLine"]
@@ -637,7 +637,7 @@ impl ChangeTracker {
     }
 
     fn write_paths_for(&self, raw_tool: &str, input: &Value) -> Vec<String> {
-        let tool = raw_tool.strip_prefix("mcp__task-x__").unwrap_or(raw_tool);
+        let tool = raw_tool.strip_prefix("mcp__cortex__").unwrap_or(raw_tool);
         let mut paths = Vec::new();
         if is_write_tool(tool) {
             self.collect_paths(input, &mut paths);
@@ -686,7 +686,7 @@ impl ChangeTracker {
             return;
         }
         let raw_tool = ev["tool"].as_str().unwrap_or_default();
-        let tool = raw_tool.strip_prefix("mcp__task-x__").unwrap_or(raw_tool);
+        let tool = raw_tool.strip_prefix("mcp__cortex__").unwrap_or(raw_tool);
         let input = &ev["input"];
         let cmd = input["CommandLine"]
             .as_str()
@@ -738,12 +738,12 @@ fn should_disable_agy_server(key: &str, disabled_lower: &HashSet<String>, chrome
         || k.split_once('_').is_some_and(|(_, rest)| disabled_lower.contains(rest))
 }
 
-/// Syncs `task-x` registration and `task-x.mcp.disabled` (including vendor-prefixed aliases such as
+/// Syncs `cortex` registration and `cortex.mcp.disabled` (including vendor-prefixed aliases such as
 /// `firebase` -> `google-firebase`) with Antigravity's `mcp_config.json`.
 /// Because Antigravity 1.5.x's Language Server (`mcp_manager.go`) ignores `"disabled": true` inside
 /// `mcp_config.json` and spawns the server anyway, disabled entries are moved out of `mcp_config.json`
 /// into `state_path` (`{"mcpServers":{...}}`, `0600` permissions) with `"disabled": true`, and
-/// restored verbatim into `mcp_config.json` when re-enabled in task-x.
+/// restored verbatim into `mcp_config.json` when re-enabled in cortex.
 pub fn sync_agy_mcp_at(
     config_path: &Path,
     state_path: &Path,
@@ -812,7 +812,7 @@ pub fn sync_agy_mcp_at(
     let mut next_stashed: serde_json::Map<String, Value> = serde_json::Map::new();
 
     // Move newly disabled entries from mcp_config.json into next_stashed (preserving user-disabled
-    // entries that were already marked disabled:true outside task-x only if not matched here).
+    // entries that were already marked disabled:true outside cortex only if not matched here).
     let keys: Vec<String> = map.keys().cloned().collect();
     for key in keys {
         if key == crate::mcp_server::SERVER_NAME {
@@ -876,13 +876,13 @@ pub fn sync_agy_mcp_at(
 
 pub fn sync_agy_mcp(use_task_tools: bool, disabled_mcp: &[String], chrome: bool) {
     let exe = std::env::current_exe().ok();
-    if !exe.as_ref().and_then(|p| p.file_stem()).is_some_and(|s| s == "task-x-runtime") {
+    if !exe.as_ref().and_then(|p| p.file_stem()).is_some_and(|s| s == "cortex-runtime") {
         return;
     }
     let Some(home) = home_dir() else { return };
     let gemini = home.join(".gemini");
     let cfg = gemini.join("config").join("mcp_config.json");
-    let state = gemini.join("antigravity-cli").join(".task-x-disabled-mcp.json");
+    let state = gemini.join("antigravity-cli").join(".cortex-disabled-mcp.json");
     let plugins = gemini.join("config").join("plugins");
     sync_agy_mcp_at(&cfg, &state, exe.as_deref(), Some(&plugins), use_task_tools, disabled_mcp, chrome);
 }
@@ -897,7 +897,7 @@ pub fn agy_toolless_home() -> Option<PathBuf> {
     if !real_agy.is_dir() {
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("task-x-agy-toolless-{:016x}", crate::tools::fingerprint(&real_home.to_string_lossy())));
+    let dir = std::env::temp_dir().join(format!("cortex-agy-toolless-{:016x}", crate::tools::fingerprint(&real_home.to_string_lossy())));
     let dst_gemini = dir.join(".gemini");
     let dst_agy = dst_gemini.join("antigravity-cli");
     let dst_cfg = dst_gemini.join("config");
@@ -956,7 +956,7 @@ pub fn agy_toolless_home() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// Workspace guidance and `.task-x/memory.md`, skipping files the target CLI loads natively
+/// Workspace guidance and `.cortex/memory.md`, skipping files the target CLI loads natively
 /// (`&["CLAUDE.md"]` for Claude Code, `&["GEMINI.md", "AGENTS.md"]` for Antigravity).
 pub fn instruction_note(host: &Host, native_sources: &[&str]) -> String {
     let ws = host.workspace.read().expect("workspace lock");
@@ -1014,11 +1014,11 @@ pub fn repo_context(host: &Host, request: &str, resumed: bool, budget_tokens: us
         if r.snippets.is_empty() {
             return String::new();
         }
-        "<repository_context>\nExcerpts from the task-x index for this request. They may be incomplete; read files with tools before editing them.\n".to_owned()
+        "<repository_context>\nExcerpts from the cortex index for this request. They may be incomplete; read files with tools before editing them.\n".to_owned()
     } else {
         let langs: Vec<String> = ws.project.languages.iter().take(5).map(|l| format!("{} ({})", l.language, l.files)).collect();
         format!(
-            "<repository_context>\nWorkspace: {} files indexed. Languages: {}.\nExcerpts selected automatically from the task-x index for this request. They may be incomplete; read files with tools before editing them. Use the task-x search tools (search_context, change_impact, search_regex, find_symbol, find_references) instead of listing the file tree.\n",
+            "<repository_context>\nWorkspace: {} files indexed. Languages: {}.\nExcerpts selected automatically from the cortex index for this request. They may be incomplete; read files with tools before editing them. Use the cortex search tools (search_context, change_impact, search_regex, find_symbol, find_references) instead of listing the file tree.\n",
             ws.index.stats().files,
             if langs.is_empty() { "unknown".into() } else { langs.join(", ") },
         )
@@ -1081,7 +1081,7 @@ pub async fn complete_cli(
                 cmd.args(["--model", m]);
             }
             cmd.arg("-p=");
-            cmd.env("TASK_X_TOOLS", "0");
+            cmd.env("CORTEX_TOOLS", "0");
             if let Some(h) = agy_toolless_home() {
                 cmd.env("HOME", h);
             }
@@ -1330,7 +1330,7 @@ pub struct DriverOutcome {
     pub transcript: Vec<Message>,
 }
 
-/// Maps a CLI subagent's type or name onto task-x's 5 display roles (explicit `agent` wins over `name`).
+/// Maps a CLI subagent's type or name onto cortex's 5 display roles (explicit `agent` wins over `name`).
 pub fn subagent_role(agent: &str, name: &str) -> &'static str {
     let classify = |raw: &str| -> Option<&'static str> {
         let s = raw.to_ascii_lowercase();
@@ -1777,7 +1777,7 @@ mod tests {
 
     #[test]
     fn tracks_validations_and_toggles_mcp_registration() {
-        let root = std::env::temp_dir().join(format!("task-x-cli-common-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("cortex-cli-common-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&root);
         let mut t = ChangeTracker::new("t1", &root);
         t.observe(&json!({ "type": "toolStarted", "callId": "c1", "tool": "Bash", "input": { "command": "cargo test --workspace" } }));
@@ -1790,20 +1790,20 @@ mod tests {
 
         let cfg = root.join("mcp_config.json");
         let state = root.join(".state.json");
-        let exe = Path::new("/usr/local/bin/task-x-runtime");
+        let exe = Path::new("/usr/local/bin/cortex-runtime");
         sync_agy_mcp_at(&cfg, &state, Some(exe), None, true, &[], false);
         let v1: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
-        assert!(v1["mcpServers"]["task-x"].is_object());
+        assert!(v1["mcpServers"]["cortex"].is_object());
         sync_agy_mcp_at(&cfg, &state, Some(exe), None, false, &[], false);
         let v2: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
-        assert!(v2["mcpServers"].get("task-x").is_none());
+        assert!(v2["mcpServers"].get("cortex").is_none());
 
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn syncs_disabled_mcp_and_aliases_without_clobbering_user_disabled_servers() {
-        let root = std::env::temp_dir().join(format!("task-x-agy-sync-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("cortex-agy-sync-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let plugins = root.join("plugins");
         std::fs::create_dir_all(plugins.join("flutter")).unwrap();
@@ -1813,7 +1813,7 @@ mod tests {
         )
         .unwrap();
         let cfg = root.join("mcp_config.json");
-        let state = root.join(".task-x-disabled-mcp.json");
+        let state = root.join(".cortex-disabled-mcp.json");
         std::fs::write(
             &cfg,
             r#"{
@@ -1827,7 +1827,7 @@ mod tests {
         )
         .unwrap();
 
-        let exe = Path::new("/usr/local/bin/task-x-runtime");
+        let exe = Path::new("/usr/local/bin/cortex-runtime");
         sync_agy_mcp_at(&cfg, &state, Some(exe), Some(&plugins), true, &["firebase".into(), "Neon".into(), "dart-mcp-server".into()], true);
         let v1: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
         let st1: Value = serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
@@ -1837,9 +1837,9 @@ mod tests {
         assert_eq!(st1["mcpServers"]["google-firebase"]["disabled"], json!(true));
         assert_eq!(st1["mcpServers"]["Neon"]["disabled"], json!(true));
         assert_eq!(v1["mcpServers"]["google-lyria"]["disabled"], json!(true));
-        assert!(v1["mcpServers"]["task-x"].is_object());
+        assert!(v1["mcpServers"]["cortex"].is_object());
 
-        // Re-enabling everything in task-x restores stashed entries verbatim into mcp_config.json
+        // Re-enabling everything in cortex restores stashed entries verbatim into mcp_config.json
         // while keeping google-lyria untouched.
         sync_agy_mcp_at(&cfg, &state, Some(exe), Some(&plugins), false, &[], false);
         let v2: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
@@ -1849,7 +1849,7 @@ mod tests {
         assert!(v2["mcpServers"]["google-firebase"].get("disabled").is_none());
         assert_eq!(v2["mcpServers"]["google-chrome-devtools"]["command"], json!("npx"));
         assert_eq!(v2["mcpServers"]["google-lyria"]["disabled"], json!(true), "user-disabled server preserved");
-        assert!(v2["mcpServers"].get("task-x").is_none());
+        assert!(v2["mcpServers"].get("cortex").is_none());
         assert!(!state.exists());
 
         let _ = std::fs::remove_dir_all(&root);
@@ -1857,7 +1857,7 @@ mod tests {
 
     #[tokio::test]
     async fn tracks_only_files_written_by_this_chat_never_pasted_or_other_window_files() {
-        let root = std::env::temp_dir().join(format!("task-x-chat-isolation-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("cortex-chat-isolation-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("chat_a.txt"), "before a\n").unwrap();
@@ -1893,7 +1893,7 @@ mod tests {
             "type": "toolStarted",
             "callId": "e2",
             "tool": "call_mcp_tool",
-            "input": { "ServerName": "task-x", "ToolName": "create_file", "Arguments": { "path": "mcp_a.txt" } }
+            "input": { "ServerName": "cortex", "ToolName": "create_file", "Arguments": { "path": "mcp_a.txt" } }
         }));
         tracker.observe(&json!({ "type": "toolFinished", "callId": "e2", "tool": "call_mcp_tool", "ok": true, "output": "ok" }));
         // Denied write_file on denied.txt (must NOT be tracked even if the user later edits it).

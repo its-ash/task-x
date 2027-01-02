@@ -61,7 +61,7 @@ const AUTH_REQUIRED: &str = "sign-in required: ";
 
 fn auth_error(url: &url::Url, status: reqwest::StatusCode, www: Option<&str>) -> String {
     format!(
-        "{AUTH_REQUIRED}{url} answered HTTP {status}. Sign in with task-x: Sign In to MCP Server, or put a token in the server's headers.{}",
+        "{AUTH_REQUIRED}{url} answered HTTP {status}. Sign in with cortex: Sign In to MCP Server, or put a token in the server's headers.{}",
         www.map(|w| format!(" [www-authenticate: {w}]")).unwrap_or_default()
     )
 }
@@ -246,10 +246,10 @@ fn fail_all(pending: &Pending) {
 /// The VS Code extension's server for VS Code's own tools (they run through `vscode.lm.invokeTool`).
 const VSCODE_BRIDGE: &str = "vscode";
 
-/// Whether `bridged`, a tool of VS Code's bridge, is VS Code's copy of a tool of an MCP server task-x
+/// Whether `bridged`, a tool of VS Code's bridge, is VS Code's copy of a tool of an MCP server cortex
 /// runs itself. VS Code names it `mcp_<server, maybe cut short>_<tool>`. Through VS Code it waits for
-/// VS Code's own approval, which task-x's chat cannot show, and fails when nobody answers; the direct
-/// copy follows task-x's approval settings.
+/// VS Code's own approval, which cortex's chat cannot show, and fails when nobody answers; the direct
+/// copy follows cortex's approval settings.
 fn bridged_copy(bridged: &str, direct: &[McpTool]) -> bool {
     let norm = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect::<String>();
     let b = norm(bridged);
@@ -525,7 +525,7 @@ impl Client {
             return Err("command must be non-empty".into());
         }
         let mut cmd = Command::new(&cfg.command);
-        // task-x's own secrets stay out; the server's configured `env` is added on top.
+        // cortex's own secrets stay out; the server's configured `env` is added on top.
         for (k, _) in std::env::vars_os() {
             if crate::tools::exec::private_env(&k.to_string_lossy()) {
                 cmd.env_remove(k);
@@ -726,7 +726,7 @@ impl Client {
         let never = CancellationToken::new();
         // Elicitation is offered only when there is a user to ask.
         let caps = if ELICIT.get().is_some() { json!({ "elicitation": {} }) } else { json!({}) };
-        let init = json!({ "protocolVersion": PROTOCOL_VERSION, "capabilities": caps, "clientInfo": { "name": "task-x", "version": env!("CARGO_PKG_VERSION") } });
+        let init = json!({ "protocolVersion": PROTOCOL_VERSION, "capabilities": caps, "clientInfo": { "name": "cortex", "version": env!("CARGO_PKG_VERSION") } });
         let info = self
             .request("initialize", init, INIT_TIMEOUT, &never)
             .await
@@ -908,12 +908,12 @@ async fn start_one(name: &str, cfg: &ServerConfig, root: Option<&Path>) -> (Resu
 }
 
 pub fn load_workspace(root: &Path) -> Result<BTreeMap<String, ServerConfig>, String> {
-    // .task-x/mcp.json; .anvil/mcp.json is the old location.
-    let p = [".task-x", ".anvil"]
+    // .cortex/mcp.json; .anvil/mcp.json is the old location.
+    let p = [".cortex", ".anvil"]
         .iter()
         .map(|d| root.join(d).join("mcp.json"))
         .find(|p| p.is_file())
-        .unwrap_or_else(|| root.join(".task-x").join("mcp.json"));
+        .unwrap_or_else(|| root.join(".cortex").join("mcp.json"));
     if !p.is_file() {
         return Ok(BTreeMap::new());
     }
@@ -1091,7 +1091,7 @@ impl Manager {
         err.map_or(Ok(()), Err)
     }
 
-    /// The tools of the running servers. VS Code's copy of a tool task-x runs itself is left out
+    /// The tools of the running servers. VS Code's copy of a tool cortex runs itself is left out
     /// (see `bridged_copy`).
     pub fn tools(&self) -> Vec<McpTool> {
         let all: Vec<McpTool> = self.clients.values().filter(|c| c.alive()).flat_map(|c| c.tools.clone()).collect();
@@ -1176,7 +1176,7 @@ done
         let direct = [tool("chrome-devtools", "new_page"), tool("chrome-devtools", "take_snapshot")];
         assert!(bridged_copy("mcp_chrome_devtoo_new_page", &direct), "VS Code cuts the server name short");
         assert!(bridged_copy("mcp_chrome-devtools_take_snapshot", &direct));
-        assert!(!bridged_copy("mcp_chrome_devtoo_click", &direct), "a tool task-x does not have stays");
+        assert!(!bridged_copy("mcp_chrome_devtoo_click", &direct), "a tool cortex does not have stays");
         assert!(!bridged_copy("mcp_figma_new_page", &direct), "another server's tool of the same name stays");
         assert!(!bridged_copy("open_browser_page", &direct), "VS Code's own tools stay");
     }
@@ -1413,7 +1413,7 @@ done
     #[cfg(unix)]
     #[tokio::test]
     async fn lazy_standby_starts_on_demand_and_reaps_detached_grandchildren() {
-        let pidfile = std::env::temp_dir().join(format!("task-x-mcp-detached-{}-{}.pid", std::process::id(), now_ms()));
+        let pidfile = std::env::temp_dir().join(format!("cortex-mcp-detached-{}-{}.pid", std::process::id(), now_ms()));
         let _ = std::fs::remove_file(&pidfile);
         let script = format!(
             "python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(60)' '{}' >/dev/null 2>&1 &\n{SERVER}",

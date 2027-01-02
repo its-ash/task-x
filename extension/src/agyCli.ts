@@ -12,8 +12,8 @@ import type { JsonRpcClient } from './rpc.js';
 
 export const AGY_KIND = 'antigravity';
 export const AGY_LABEL = 'Antigravity CLI';
-/** workspaceState: agy conversation id per task-x task, so follow-ups continue the conversation. */
-export const AGY_CONVERSATIONS_KEY = 'task-x.agyConversations';
+/** workspaceState: agy conversation id per cortex task, so follow-ups continue the conversation. */
+export const AGY_CONVERSATIONS_KEY = 'cortex.agyConversations';
 /** Limits are asked again after this long, or after every run. */
 const USAGE_TTL_MS = 300_000;
 const QUERY_TIMEOUT_MS = 90_000;
@@ -60,8 +60,8 @@ export function agyPermissions(mode: ChatMode, em: EditMode = editMode(), sandbo
  * The models from `agy models` and the limits from `/usage` + `/credits`, both through the runtime,
  * and a status bar item with the limits while Antigravity is the chat engine.
  */
-const MODELS_CACHE_KEY = 'task-x.agyCachedModels';
-const USAGE_CACHE_KEY = 'task-x.agyCachedUsage';
+const MODELS_CACHE_KEY = 'cortex.agyCachedModels';
+const USAGE_CACHE_KEY = 'cortex.agyCachedUsage';
 export class AgyCli implements vscode.Disposable {
   private readonly changedEmitter = new vscode.EventEmitter<void>();
   /** Fires when the models or the limits change (the model picker and Limits view show both). */
@@ -169,10 +169,10 @@ export class AgyCli implements vscode.Disposable {
     return this.usageLoad;
   }
 
-  /** `task-x.agyUsage`: the limits of every model group, asked fresh. */
+  /** `cortex.agyUsage`: the limits of every model group, asked fresh. */
   async show(): Promise<void> {
     if (!findAgy()) {
-      void vscode.window.showErrorMessage('Antigravity CLI (agy) not found. Install it, or set task-x.agy.path.');
+      void vscode.window.showErrorMessage('Antigravity CLI (agy) not found. Install it, or set cortex.agy.path.');
       return;
     }
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Antigravity limits' }, () => this.refreshUsage(true));

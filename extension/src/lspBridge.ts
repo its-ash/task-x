@@ -66,7 +66,7 @@ export function registerLspBridge(client: JsonRpcClient): void {
         const rel = WorkspaceSync.relative(uri);
         if (!rel) continue;
         for (const d of list) {
-          if (d.severity > vscode.DiagnosticSeverity.Warning || d.source === 'task-x review') continue;
+          if (d.severity > vscode.DiagnosticSeverity.Warning || d.source === 'cortex review') continue;
           diagnostics.push({
             path: rel,
             line: d.range.start.line + 1,
@@ -88,7 +88,7 @@ export function registerLspBridge(client: JsonRpcClient): void {
       if (!uri) continue;
       const list = vscode.languages
         .getDiagnostics(uri)
-        .filter((d) => d.severity <= vscode.DiagnosticSeverity.Warning && d.source !== 'task-x review')
+        .filter((d) => d.severity <= vscode.DiagnosticSeverity.Warning && d.source !== 'cortex review')
         .slice(0, MAX_DIAGS_PER_FILE);
       for (const d of list) {
         diagnostics.push({

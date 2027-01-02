@@ -6,7 +6,7 @@
 import * as vscode from 'vscode';
 import type { JsonRpcClient } from './rpc.js';
 
-const KEY = (server: string) => `task-x.mcp.oauth.${server}`;
+const KEY = (server: string) => `cortex.mcp.oauth.${server}`;
 const NAME = /^[\w.-]{1,64}$/;
 
 export interface McpServerStatus {
@@ -36,7 +36,7 @@ export function wireMcpAuth(client: JsonRpcClient, secrets: vscode.SecretStorage
     }
     if (uri.scheme !== 'https' && !(uri.scheme === 'http' && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(uri.authority))) return { opened: false };
     const opened = await vscode.env.openExternal(uri);
-    void vscode.window.showInformationMessage(`task-x: sign in to ${server} in your browser.`, 'Copy link').then((pick) => pick && vscode.env.clipboard.writeText(url));
+    void vscode.window.showInformationMessage(`cortex: sign in to ${server} in your browser.`, 'Copy link').then((pick) => pick && vscode.env.clipboard.writeText(url));
     return { opened };
   });
   client.onNotification('mcp/tokens', (p) => {
@@ -66,12 +66,12 @@ async function pick(client: JsonRpcClient, filter: (s: McpServerStatus) => boole
   const { servers } = await client.request<{ servers: McpServerStatus[] }>('mcp/status');
   const list = servers.filter(filter);
   if (!list.length) {
-    void vscode.window.showInformationMessage(`task-x: no MCP server to ${title.toLowerCase()}.`);
+    void vscode.window.showInformationMessage(`cortex: no MCP server to ${title.toLowerCase()}.`);
     return undefined;
   }
   const choice = await vscode.window.showQuickPick(
     list.map((s) => ({ label: s.name, description: s.authRequired ? 'needs sign-in' : s.signedIn ? 'signed in' : s.running ? 'running' : 'not running', detail: s.command })),
-    { title: `task-x: ${title}` },
+    { title: `cortex: ${title}` },
   );
   return choice?.label;
 }
@@ -80,15 +80,15 @@ async function pick(client: JsonRpcClient, filter: (s: McpServerStatus) => boole
 export async function signIn(client: JsonRpcClient, server?: string): Promise<void> {
   const name = server && NAME.test(server) ? server : await pick(client, (s) => /^https?:/.test(s.command), 'Sign In to MCP Server');
   if (!name) return;
-  await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `task-x: signing in to ${name}…`, cancellable: true }, async (_, token) => {
+  await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `cortex: signing in to ${name}…`, cancellable: true }, async (_, token) => {
     const ac = new AbortController();
     token.onCancellationRequested(() => ac.abort());
     try {
       const st = await client.request<{ servers: McpServerStatus[] }>('mcp/authorize', { server: name }, { signal: ac.signal });
       const s = st.servers.find((x) => x.name === name);
-      void vscode.window.showInformationMessage(`task-x: signed in to ${name}${s?.tools.length ? ` (${s.tools.length} tools)` : ''}.`);
+      void vscode.window.showInformationMessage(`cortex: signed in to ${name}${s?.tools.length ? ` (${s.tools.length} tools)` : ''}.`);
     } catch (e) {
-      if (!token.isCancellationRequested) void vscode.window.showErrorMessage(`task-x: sign-in to ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
+      if (!token.isCancellationRequested) void vscode.window.showErrorMessage(`cortex: sign-in to ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   });
 }
@@ -99,5 +99,5 @@ export async function signOut(client: JsonRpcClient, secrets: vscode.SecretStora
   if (!name) return;
   await secrets.delete(KEY(name));
   await reload();
-  void vscode.window.showInformationMessage(`task-x: signed out of ${name}.`);
+  void vscode.window.showInformationMessage(`cortex: signed out of ${name}.`);
 }

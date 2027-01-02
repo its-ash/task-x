@@ -34,9 +34,9 @@ pub fn is_generated(text: &str) -> bool {
 
 pub const DEFAULT_EXCLUDES: &[&str] = &[
     "**/.git/**",
-    // task-x's own timeline repository and HTML exports (`.task-x` itself is indexed).
-    "**/.task-x/timeline.git/**",
-    "**/.task-x/exports/**",
+    // Cortex's own timeline repository and HTML exports (`.cortex` itself is indexed).
+    "**/.cortex/timeline.git/**",
+    "**/.cortex/exports/**",
     "**/node_modules/**",
     // Hidden directories are skipped wholesale (see `HIDDEN_DIRS_INDEXED`); the entries below make
     // the big caches explicit and also cover a same-named folder without the leading dot.
@@ -132,7 +132,7 @@ pub const SECRET_PATTERNS: &[&str] = &[
 /// those are build output and package caches (`.pnpm-store`, `.nuxt`, `.cache`, `.venv`, …).
 /// Hidden *files* such as `.gitignore`, `.env`, or `.eslintrc.json` are always indexed.
 pub const HIDDEN_DIRS_INDEXED: &[&str] =
-    &[".github", ".vscode", ".devcontainer", ".claude", ".task-x", ".anvil", ".storybook", ".changeset", ".husky"];
+    &[".github", ".vscode", ".devcontainer", ".claude", ".cortex", ".anvil", ".storybook", ".changeset", ".husky"];
 
 /// Folder names that hold dependencies or build output in every project that has them.
 const BUILD_DIR_NAMES: &[&str] = &[
@@ -429,7 +429,7 @@ impl Index {
             .git_exclude(true)
             .require_git(false)
             .add_custom_ignore_filename(".anvilignore")
-            .add_custom_ignore_filename(".taskxignore")
+            .add_custom_ignore_filename(".cortexignore")
             .follow_links(false)
             // Prune hidden directories before descending: `.pnpm-store` and `.nuxt` hold tens of
             // thousands of files that are only in the way.
@@ -653,7 +653,7 @@ impl Index {
             dir = d.parent();
         }
         for d in dirs.iter().rev() {
-            for name in [".gitignore", ".ignore", ".anvilignore", ".taskxignore"] {
+            for name in [".gitignore", ".ignore", ".anvilignore", ".cortexignore"] {
                 let f = d.join(name);
                 if f.is_file() {
                     b.add(f);

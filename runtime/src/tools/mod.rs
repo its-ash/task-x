@@ -1431,7 +1431,7 @@ pub(crate) mod tests {
         {
             std::os::unix::fs::symlink("/tmp", c.root.join("link")).unwrap();
             assert_eq!(c.resolve("link/x").unwrap_err().kind, ToolErrorKind::Forbidden);
-            std::os::unix::fs::symlink("/tmp/task-x-missing-outside-target", c.root.join("dangling")).unwrap();
+            std::os::unix::fs::symlink("/tmp/cortex-missing-outside-target", c.root.join("dangling")).unwrap();
             assert_eq!(c.resolve("dangling").unwrap_err().kind, ToolErrorKind::Forbidden);
         }
     }
@@ -1440,7 +1440,7 @@ pub(crate) mod tests {
     #[test]
     fn outside_edit_writes_a_file_the_user_owns() {
         let c = ctx(&[("a.txt", "in\n")]);
-        let dir = std::env::temp_dir().join(format!("task-x-outside-edit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-outside-edit-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         let file = dir.join("note.txt");
         std::fs::write(&file, "outside\n").unwrap();
@@ -1471,13 +1471,13 @@ pub(crate) mod tests {
             ToolErrorKind::Forbidden
         );
         assert_eq!(
-            run(&open, "create_file", json!({ "path": "/etc/task-x-outside", "content": "no" })).unwrap_err().kind,
+            run(&open, "create_file", json!({ "path": "/etc/cortex-outside", "content": "no" })).unwrap_err().kind,
             ToolErrorKind::Forbidden
         );
         let link = dir.join("etc-link");
         std::os::unix::fs::symlink("/etc", &link).unwrap();
         assert_eq!(
-            run(&open, "create_file", json!({ "path": link.join("task-x-outside").to_string_lossy(), "content": "no" })).unwrap_err().kind,
+            run(&open, "create_file", json!({ "path": link.join("cortex-outside").to_string_lossy(), "content": "no" })).unwrap_err().kind,
             ToolErrorKind::Forbidden
         );
         let real = dir.join("real");

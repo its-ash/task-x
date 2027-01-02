@@ -1,4 +1,4 @@
-/* task-x compare panel — Native VS Code Editor Webview styling. */
+/* cortex compare panel — Native VS Code Editor Webview styling. */
 body {
   --add: var(--vscode-gitDecoration-addedResourceForeground, var(--ok));
   --del: var(--vscode-gitDecoration-deletedResourceForeground, var(--bad));

@@ -1,5 +1,5 @@
 // Reads MCP servers that Claude (Claude Code, Claude Desktop) and Copilot (VS Code, Copilot CLI)
-// already have configured, so task-x models can use them too. No `vscode` import: plain Node tests it.
+// already have configured, so cortex models can use them too. No `vscode` import: plain Node tests it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -85,7 +85,7 @@ export function configFiles(o: ImportOptions): ConfigFile[] {
   add('copilotCli', 'Copilot CLI', join(o.home, '.copilot', 'mcp-config.json'), (j) => j.mcpServers);
   add('cursor', 'Cursor', join(o.home, '.cursor', 'mcp.json'), (j) => j.mcpServers);
   add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'config', 'mcp_config.json'), (j) => j.mcpServers);
-  add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'antigravity-cli', '.task-x-disabled-mcp.json'), (j) => j.mcpServers);
+  add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'antigravity-cli', '.cortex-disabled-mcp.json'), (j) => j.mcpServers);
   add('gemini', 'Gemini CLI', join(o.home, '.gemini', 'settings.json'), (j) => j.mcpServers);
   add('vscode', 'VS Code', o.vscodeUserDir && join(o.vscodeUserDir, 'mcp.json'), (j) => j.servers);
   // The older Copilot setup keeps servers in the `mcp.servers` setting.
@@ -141,7 +141,7 @@ export function normalize(raw: unknown, o: Pick<ImportOptions, 'home' | 'root' |
   const headers = strMap(s.headers);
   if (Object.keys(headers).length) out.headers = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, x(v)]));
   if (s.disabled === true) out.disabled = true;
-  if (needsInput) return 'it asks for an ${input:...} value; copy it into task-x.mcpServers with the value filled in';
+  if (needsInput) return 'it asks for an ${input:...} value; copy it into cortex.mcpServers with the value filled in';
   return out;
 }
 
@@ -253,8 +253,8 @@ export function importServers(o: ImportOptions): Imported {
     const entries = Object.entries(obj(map) ?? {});
     let n = 0;
     for (const [name, raw] of entries) {
-      if (!NAME.test(name) || name === 'task-x') {
-        notes.push(`${label}: skipped "${name}" (name must be 1-64 letters, digits, ".", "_", or "-", and not "task-x")`);
+      if (!NAME.test(name) || name === 'cortex') {
+        notes.push(`${label}: skipped "${name}" (name must be 1-64 letters, digits, ".", "_", or "-", and not "cortex")`);
         continue;
       }
       // Antigravity writes `{ "disabled": true }` with no command/url when disabling a plugin MCP server.
@@ -337,7 +337,7 @@ export function importServers(o: ImportOptions): Imported {
 export function forClaude(servers: Record<string, McpServer>): Record<string, McpServer> {
   const out: Record<string, McpServer> = {};
   for (const [name, s] of Object.entries(servers)) {
-    if (s.disabled || name === 'task-x') continue;
+    if (s.disabled || name === 'cortex') continue;
     const { timeoutMs: _t, disabled: _d, cwd: _c, ...rest } = s;
     out[name] = { ...rest, type: s.type ?? (s.url && !s.command ? 'http' : 'stdio') };
   }

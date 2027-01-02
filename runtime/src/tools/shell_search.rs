@@ -427,7 +427,7 @@ pub fn answer(c: &ToolCtx, argv: &[String], line: Option<&str>, cwd: &str) -> Op
         json!({
             "result": out,
             "answeredBy": { "tool": name, "input": input },
-            "note": format!("task-x ran this search on the workspace index (it skips .gitignore'd files). Next time call {name} directly with this input instead of a shell search."),
+            "note": format!("cortex ran this search on the workspace index (it skips .gitignore'd files). Next time call {name} directly with this input instead of a shell search."),
         })
     }))
 }
@@ -486,7 +486,7 @@ pub fn suggestion(line: &str, root: &Path) -> Option<String> {
     let (search, _) = read_line(line, root, "")?;
     let (name, input) = search.call();
     Some(format!(
-        "Blocked: search the code with the task-x tools, not with grep, rg, or find in the shell. Call mcp__task-x__{name} with {input}. \
+        "Blocked: search the code with the cortex tools, not with grep, rg, or find in the shell. Call mcp__cortex__{name} with {input}. \
          Use search_regex for a pattern, search_text for literal text, find_files for file names, and find_symbol or find_references for code names."
     ))
 }
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn the_hook_names_the_tool_call() {
         let msg = suggestion("grep -rn 'createRoad' scripts", Path::new("/nonexistent")).unwrap();
-        assert!(msg.starts_with("Blocked") && msg.contains("mcp__task-x__search_regex") && msg.contains("createRoad"), "{msg}");
+        assert!(msg.starts_with("Blocked") && msg.contains("mcp__cortex__search_regex") && msg.contains("createRoad"), "{msg}");
         assert!(suggestion("cargo test", Path::new(".")).is_none());
     }
 }

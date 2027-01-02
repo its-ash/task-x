@@ -1,4 +1,4 @@
-//! The approval list behind a settings screen: every tool (task-x's own and each MCP server's)
+//! The approval list behind a settings screen: every tool (cortex's own and each MCP server's)
 //! with what the permission policy decides for it and why, and the edit that sets one tool, or
 //! one whole server, to "always allow", "ask", or "never". The lists themselves stay in the
 //! client's settings (`allow` and `deny` of the policy); these functions only read and rewrite
@@ -29,7 +29,7 @@ pub enum Why {
 pub struct ToolApproval {
     /// The name the lists use: `read_file`, `mcp__chrome-devtools__new_page`.
     pub name: String,
-    /// The MCP server, or `None` for task-x's own tools.
+    /// The MCP server, or `None` for cortex's own tools.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     /// The tool name inside its server (the name without `mcp__<server>__`).
@@ -89,7 +89,7 @@ fn approval(
     ToolApproval { name, server, tool, permission, decision, why, rule }
 }
 
-/// Every tool and what `config` (with the session's `grants`) decides for it: task-x's own tools
+/// Every tool and what `config` (with the session's `grants`) decides for it: cortex's own tools
 /// first, then the MCP tools by server. MCP tools are checked as network calls, as when they run.
 pub fn list(config: &PolicyConfig, grants: &HashSet<String>, mcp: &[McpTool]) -> Approvals {
     let mut policy = Policy::new(config.clone());

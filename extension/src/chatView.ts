@@ -63,9 +63,9 @@ import { activeChatMode, chatModes, setAgent, setChatMode, withAgent, withChatMo
 import { elicit } from './mcpElicit.js';
 import { type DocsSource, listDocs, withDocs } from './docs.js';
 
-const TRANSCRIPT_KEY = 'task-x.transcript';
-const INCLUDE_EDITOR_KEY = 'task-x.includeEditor';
-const AUTO_COMMIT_KEY = 'task-x.autoCommit';
+const TRANSCRIPT_KEY = 'cortex.transcript';
+const INCLUDE_EDITOR_KEY = 'cortex.includeEditor';
+const AUTO_COMMIT_KEY = 'cortex.autoCommit';
 /** `@path` references in a prompt: a path of letters, digits, and . _ - / after an @ at a word start. */
 // `@docs:<name>` is a docs set, not a file.
 const MENTION = /(?:^|\s)@(?!docs:)((?:[\w.-]+\/)*[\w.-]+\/?)/g;
@@ -74,15 +74,15 @@ const MAX_FILE_ITEMS = 50;
 const FILE_LIST_TTL_MS = 10_000;
 const MAX_LISTED_FILES = 20_000;
 const FILE_EXCLUDE = '**/{node_modules,.git,target,out,dist,build,.next,.venv,__pycache__}/**';
-const TASK_KEY = 'task-x.taskId';
+const TASK_KEY = 'cortex.taskId';
 /** Open chat tabs and the one on screen. */
-const TABS_KEY = 'task-x.tabs';
+const TABS_KEY = 'cortex.tabs';
 const MAX_CHAT_TABS = 20;
 const MAX_SUBAGENT_TABS = 12;
 /** Longest wait before the changed-files list is loaded again from the edit log while edits arrive. */
 const CHANGES_REFRESH_MS = 150;
 /** Saved chats for the History tab, newest first; this also keeps Claude Code chats, which the runtime does not store. */
-const CHATS_KEY = 'task-x.chats';
+const CHATS_KEY = 'cortex.chats';
 const MAX_CHATS = 50;
 const MAX_TITLE = 80;
 const MAX_ITEMS = 400;
@@ -104,15 +104,15 @@ const OUTPUT_TOOLS = new Set(['Bash', 'BashOutput', 'run_command', 'run_shell_co
 const SEVERITY = ['error', 'warning', 'info', 'hint'];
 const CONTINUE_PROMPT = 'Continue the task from where you stopped. Check what is already done, finish the remaining work, then run the build and tests.';
 /** Loop Mode (stored under the old "night" keys): the last request runs again until it completes, for free models that drop requests or stall. */
-const NIGHT_KEY = 'task-x.nightMode';
-const NIGHT_REQUEST_KEY = 'task-x.nightRequest';
+const NIGHT_KEY = 'cortex.nightMode';
+const NIGHT_REQUEST_KEY = 'cortex.nightRequest';
 const NIGHT_STALL_MS = 10 * 60_000;
 const NIGHT_CHECK_MS = 30_000;
 const NIGHT_RETRY_BASE_MS = 15_000;
 const NIGHT_RETRY_MAX_MS = 5 * 60_000;
 
 /**
- * Session guards (`task-x.session.*`), in minutes or hours; 0 turns one off. A run stops without
+ * Session guards (`cortex.session.*`), in minutes or hours; 0 turns one off. A run stops without
  * progress or past its time, and Loop Mode ends.
  */
 function sessionLimits() {
@@ -127,8 +127,8 @@ function sessionLimits() {
   };
 }
 /** Night mode with a Think model: it splits the request into todo.md, and the Loop model works on one item per run. */
-const NIGHT_TODO_KEY = 'task-x.nightTodo';
-const NIGHT_ITEM_KEY = 'task-x.nightItem';
+const NIGHT_TODO_KEY = 'cortex.nightTodo';
+const NIGHT_ITEM_KEY = 'cortex.nightItem';
 const TODO_FILE = 'todo.md';
 const MAX_TODO_ITEMS = 50;
 const MAX_TODO_CHARS = 500;
@@ -136,7 +136,7 @@ const TODO_ITEM = /^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$/;
 const TODO_PROMPT =
   'Split the request below into a todo list that a smaller model can finish one item at a time. Look at the code first. Make each item one small change that can be checked: name the files to change and what to change in them. Put the items in order, so each item builds on the items before it. Make the last item run the build and tests. Do not make the changes yourself. Reply only with a Markdown checklist, one item per line, like "- [ ] item".';
 const todoPrompt = (request: string, item: string, n: number, total: number) =>
-  `Loop Mode works through ${TODO_FILE}, one item at a time. The original request was:\n\n${request}\n\nWork only on item ${n} of ${total}:\n\n${item}\n\nFirst check what is already done. Finish this item, then run the checks it needs. Do not start other items and do not edit ${TODO_FILE}; task-x checks the item off when you finish.`;
+  `Loop Mode works through ${TODO_FILE}, one item at a time. The original request was:\n\n${request}\n\nWork only on item ${n} of ${total}:\n\n${item}\n\nFirst check what is already done. Finish this item, then run the checks it needs. Do not start other items and do not edit ${TODO_FILE}; cortex checks the item off when you finish.`;
 
 /** The items of a checklist from the Think model. Plain bullets or a numbered list also count. */
 function parseTodo(text: string): string[] {
@@ -379,7 +379,7 @@ interface ChatTab {
   tokens?: { input: number; output: number; cached: number };
   /** When the chat's last request ended, for the fresh start after idle time. */
   lastUsed?: number;
-  /** Chrome mode: this chat's web work goes to the user's Chrome through the task-x extension. */
+  /** Chrome mode: this chat's web work goes to the user's Chrome through the cortex extension. */
   chrome?: boolean;
   modelChoice?: Choice;
   runMode?: ChatMode;
@@ -413,7 +413,7 @@ interface Run {
 
 /** Chat tabs that run a task at the same time; a request beyond this waits for a free slot. */
 const MAX_PARALLEL_RUNS = 4;
-/** How often the Chrome chip checks the task-x Chrome extension while a chat has Chrome mode on. */
+/** How often the Chrome chip checks the cortex Chrome extension while a chat has Chrome mode on. */
 const CHROME_CHECK_MS = 4_000;
 
 const blankTab = (items: Item[] = [], taskId?: string): ChatTab => ({ id: `t${Date.now().toString(36)}${randomBytes(3).toString('hex')}`, kind: 'chat', items, taskId });
@@ -440,7 +440,7 @@ function nextStatus(diff: string, prev?: ChangeStatus): ChangeStatus | null {
   return prev ?? 'modified';
 }
 
-export const ORIGINAL_SCHEME = 'task-x-original';
+export const ORIGINAL_SCHEME = 'cortex-original';
 
 /** Serves the pre-agent content of changed files to VS Code's diff editor. */
 export class OriginalContent implements vscode.TextDocumentContentProvider {
@@ -478,7 +478,7 @@ export function describeError(e: unknown): string {
   if (e instanceof RpcError) {
     const d = e.data as ProviderErrorData | undefined;
     if (e.cancelled) return 'Cancelled.';
-    if (d?.kind === 'auth') return `${e.message} — run "task-x: Add LLM Provider…".`;
+    if (d?.kind === 'auth') return `${e.message} — run "cortex: Add LLM Provider…".`;
     if (d?.kind) return `${d.kind}${d.status ? ` (${d.status})` : ''}: ${e.message}`;
     return e.message;
   }
@@ -499,7 +499,7 @@ export interface Todo {
   status: 'pending' | 'in_progress' | 'completed';
 }
 
-/** task-x's `todo_write` and Claude Code's `TodoWrite`, also as an MCP or subagent tool name. */
+/** cortex's `todo_write` and Claude Code's `TodoWrite`, also as an MCP or subagent tool name. */
 const TODO_TOOL = /(^|__|› )(todo_write|TodoWrite)$/;
 
 /** The checklist of a `todo_write` or `TodoWrite` call, or undefined for any other tool. */
@@ -533,7 +533,7 @@ function sentContext(ed: EditorContext): SentContext[] {
 function toolDetail(tool: string, input: Record<string, unknown>): string {
   const s = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : Array.isArray(input[k]) ? (input[k] as unknown[]).map(String).join(' ') : '');
   // The browser row says what the agent does there: "goto https://…", "click button.go".
-  if (tool.replace(/^mcp__task-x__/, '') === 'browser') {
+  if (tool.replace(/^mcp__cortex__/, '') === 'browser') {
     const what = s('url') || s('selector') || s('key') || s('target');
     const v = [s('action'), what].filter(Boolean).join(' ');
     return v.length > 120 ? `${v.slice(0, 117)}…` : v;
@@ -552,7 +552,7 @@ const AUTH_ERROR = /not logged in|\/login|invalid (x-)?api[- ]key|authentication
 
 /** A short label for where a skill comes from, such as "~/.claude" or ".github". */
 function skillOrigin(source: string): string {
-  const m = /[\\/](\.(?:claude|copilot|task-x|anvil|github))[\\/]/.exec(source);
+  const m = /[\\/](\.(?:claude|copilot|cortex|anvil|github))[\\/]/.exec(source);
   if (!m) return '';
   const root = WorkspaceSync.root();
   return root && source.startsWith(root) ? m[1] : `~/${m[1]}`;
@@ -608,7 +608,7 @@ function summaryText(s: AgentSummary): { text: string; ok: boolean; canContinue:
 }
 
 export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
-  static readonly viewId = 'task-x.chat';
+  static readonly viewId = 'cortex.chat';
   private view?: vscode.WebviewView;
   /** The running task of each chat tab, by tab id. */
   private readonly runs = new Map<string, Run>();
@@ -651,7 +651,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private nightFailures = 0;
   private nightTimer: NodeJS.Timeout | undefined;
   private nightWatch: NodeJS.Timeout | undefined;
-  /** Whether the task-x Chrome extension answers (`chrome/status`), for the Chrome chip. */
+  /** Whether the cortex Chrome extension answers (`chrome/status`), for the Chrome chip. */
   private chromeStatus: ChromeStatus = { connected: false, paused: false };
   /** Checks the Chrome extension while a chat has Chrome mode on. */
   private chromeWatch: NodeJS.Timeout | undefined;
@@ -709,7 +709,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.nightItem = ctx.workspaceState.get<string>(NIGHT_ITEM_KEY);
     this.watchNight();
     this.watchChrome();
-    const cachedProviders = ctx.globalState.get<Record<string, Listed & { at: number }>>('task-x.cachedProviderModels');
+    const cachedProviders = ctx.globalState.get<Record<string, Listed & { at: number }>>('cortex.cachedProviderModels');
     if (cachedProviders && typeof cachedProviders === 'object') {
       for (const [ref, entry] of Object.entries(cachedProviders)) {
         if (entry && Array.isArray(entry.models)) this.listed.set(ref, entry);
@@ -743,13 +743,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     );
   }
 
-  /** The Antigravity CLI engine: its models and limits (the status bar item, `task-x.agyUsage`). */
+  /** The Antigravity CLI engine: its models and limits (the status bar item, `cortex.agyUsage`). */
   readonly agy: AgyCli;
-  /** The Claude Code CLI engine's daily usage and rate-limit windows (status bar item, `task-x.claudeUsage`). */
+  /** The Claude Code CLI engine's daily usage and rate-limit windows (status bar item, `cortex.claudeUsage`). */
   readonly claudeUsage: ClaudeUsage;
-  /** The Codex CLI engine's daily usage and rate-limit windows (`task-x.codexUsage`). */
+  /** The Codex CLI engine's daily usage and rate-limit windows (`cortex.codexUsage`). */
   readonly codexUsage: CodexUsage;
-  /** The Grok CLI engine: its dynamic model list and plan usage limits (`task-x.grokUsage`). */
+  /** The Grok CLI engine: its dynamic model list and plan usage limits (`cortex.grokUsage`). */
   readonly grok: GrokCli;
   /** Unified registry of all CLI agent adapters (with global on/off toggles). */
   readonly cliEngines: CliEngineRegistry;
@@ -871,14 +871,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   chatMarkdown(): string {
     const tab = this.tabs.find((t) => t.id === this.activeTab && t.kind === 'chat') ?? this.chat;
     const fence = (s: string) => (s.includes('```') ? '~~~~' : '```');
-    const out: string[] = [`# ${tab.title || 'task-x chat'}`, '', `_Exported from task-x on ${new Date().toISOString().slice(0, 16).replace('T', ' ')}._`, ''];
+    const out: string[] = [`# ${tab.title || 'cortex chat'}`, '', `_Exported from cortex on ${new Date().toISOString().slice(0, 16).replace('T', ' ')}._`, ''];
     for (const it of tab.items) {
       switch (it.kind) {
         case 'user':
           out.push('## You', '', it.text, ...(it.context?.length ? ['', `_Context: ${it.context.map((c) => `\`${c.path}${c.lines ? ` ${c.lines}` : ''}\``).join(', ')}_`] : []), '');
           break;
         case 'assistant':
-          if (it.text.trim()) out.push('## task-x', '', it.text.trim(), '');
+          if (it.text.trim()) out.push('## cortex', '', it.text.trim(), '');
           break;
         case 'tool':
           out.push(`- \`${it.tool}\`${it.detail ? ` ${it.detail.split('\n')[0].slice(0, 200)}` : ''}${it.ok === false ? ' (failed)' : ''}`);
@@ -924,7 +924,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     else if (pick?.id === 'open') await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'markdown', content: md }));
     else if (pick?.id === 'copy') {
       await vscode.env.clipboard.writeText(md);
-      vscode.window.showInformationMessage('task-x: the chat is on the clipboard as Markdown.');
+      vscode.window.showInformationMessage('cortex: the chat is on the clipboard as Markdown.');
     } else if (pick?.id === 'save') {
       const root = WorkspaceSync.root();
       const name = `${(this.chat.title || 'chat').replace(/[^\w.-]+/g, '-').slice(0, 60) || 'chat'}.md`;
@@ -935,7 +935,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   /** Opens an empty chat in a new tab, after the open tabs and before History. */
   async newChat(): Promise<void> {
-    if (this.tabs.filter((t) => t.kind === 'chat').length >= MAX_CHAT_TABS) return void vscode.window.showWarningMessage(`task-x: close a chat tab first. Up to ${MAX_CHAT_TABS} chats can be open.`);
+    if (this.tabs.filter((t) => t.kind === 'chat').length >= MAX_CHAT_TABS) return void vscode.window.showWarningMessage(`cortex: close a chat tab first. Up to ${MAX_CHAT_TABS} chats can be open.`);
     const created = this.addTab(blankTab());
     this.showTab(created.id);
     // A new chat starts clean: no conversation (a new task id), no context meter, plan, or images.
@@ -977,7 +977,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (this.activeTab === id) return this.showTab(this.tabs.some((t) => t.id === tab.parent) ? tab.parent! : this.chatTabId);
       return this.postTabs();
     }
-    if (this.runs.has(tab.id)) return void vscode.window.showWarningMessage('task-x: stop the running task before you close its tab.');
+    if (this.runs.has(tab.id)) return void vscode.window.showWarningMessage('cortex: stop the running task before you close its tab.');
     // Purge any queued messages for the closed tab immediately so they don't count against MAX_QUEUE.
     for (let q = this.queue.length - 1; q >= 0; q--) if (this.queue[q].tab === id) this.queue.splice(q, 1);
     await this.archive(tab);
@@ -1001,7 +1001,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
    */
   private openSubagent(taskId: string): void {
     const sub = this.tabs.find((t) => t.kind === 'subagent' && t.laneTaskId === taskId);
-    if (!sub) return void vscode.window.showInformationMessage('task-x: this subagent’s activity is no longer available.');
+    if (!sub) return void vscode.window.showInformationMessage('cortex: this subagent’s activity is no longer available.');
     if (!sub.shown) for (const t of this.tabs) if (t.kind === 'subagent' && t.shown && !t.pinned) t.shown = false;
     sub.shown = true;
     this.showTab(sub.id);
@@ -1120,7 +1120,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   private selection(tab: ChatTab): Choice | undefined {
-    return resolveChoice(tab.modelChoice, this.ctx.workspaceState.get<Choice>('task-x.workspaceModel'), vscode.workspace.getConfiguration(SECTION).get('defaultModel'));
+    return resolveChoice(tab.modelChoice, this.ctx.workspaceState.get<Choice>('cortex.workspaceModel'), vscode.workspace.getConfiguration(SECTION).get('defaultModel'));
   }
 
   async chooseModel(kind: string, model: string, scope: unknown = 'global', tab = this.reviewTab() ?? this.chat): Promise<void> {
@@ -1129,10 +1129,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const choice: Choice | undefined = isCliEngineId(kind) ? { engine:kind, model } :
       isProviderRef(kind) ? { engine:'anvil', provider:kind, model } : undefined;
     if (!choice) return;
-    if (scope === 'workspace') await this.ctx.workspaceState.update('task-x.workspaceModel',choice);
+    if (scope === 'workspace') await this.ctx.workspaceState.update('cortex.workspaceModel',choice);
     else if (scope === 'global') {
       await vscode.workspace.getConfiguration(SECTION).update('defaultModel',choice,vscode.ConfigurationTarget.Global);
-      await this.ctx.workspaceState.update('task-x.workspaceModel',undefined);
+      await this.ctx.workspaceState.update('cortex.workspaceModel',undefined);
     }
     tab.modelChoice = scope === 'chat' || tab.taskId || tab.items.length ? choice : undefined;
     await this.saveTabs();
@@ -1164,7 +1164,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   get modelSource(): string {
     if ((this.reviewTab() ?? this.chat).modelChoice) return 'Pinned to this chat';
-    if (this.ctx.workspaceState.get('task-x.workspaceModel')) return 'Workspace default';
+    if (this.ctx.workspaceState.get('cortex.workspaceModel')) return 'Workspace default';
     return resolveChoice(undefined, undefined, vscode.workspace.getConfiguration(SECTION).get('defaultModel')) ? 'Global default' : 'Configured provider';
   }
 
@@ -1284,7 +1284,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** One action on a subagent of any chat tab (the Agents view). `text` is the message for `message`. */
   async laneAction(tabId: string, taskId: string, action: LaneAction, text?: string): Promise<void> {
     const lane = this.tabs.find((t) => t.id === tabId)?.items.find((i): i is Lane => i.kind === 'lane' && i.taskId === taskId);
-    if (!lane) return void vscode.window.showInformationMessage('task-x: that subtask is no longer in its chat.');
+    if (!lane) return void vscode.window.showInformationMessage('cortex: that subtask is no longer in its chat.');
     switch (action) {
       case 'show':
         if (await this.revealTab(tabId)) this.post({ type: 'jumpLane', taskId });
@@ -1442,7 +1442,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           mode: 'plan',
           chromeOn: false,
           chromePromptNote: () => '',
-          withTaskXHints: (p) => p,
+          withCortexHints: (p) => p,
           onStatusChanged: () => this.refreshStatus(),
           prompt,
           taskId: planId,
@@ -1486,13 +1486,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const tabs = this.sharedChromeTabs();
     if (!tabs.length) return '';
     const list = tabs.map((t) => `- [tabId: ${t.id}] "${t.title || t.url}" (${t.url})`).join('\n');
-    return `\n\n(The user shared Chrome tab(s) via the task-x Chrome extension:\n${list}\nThe user is talking about this page. Use the task-x MCP \`browser\` tool to inspect, read, click, type, screenshot, or change anything in this browser tab.)`;
+    return `\n\n(The user shared Chrome tab(s) via the cortex Chrome extension:\n${list}\nThe user is talking about this page. Use the cortex MCP \`browser\` tool to inspect, read, click, type, screenshot, or change anything in this browser tab.)`;
   }
 
   /**
-   * Asks the runtime whether the task-x Chrome extension answers and which tabs are shared.
+   * Asks the runtime whether the cortex Chrome extension answers and which tabs are shared.
    * Background polling (`forceSpawn = false`) uses `peekClient` and skips hidden views so an idle
-   * or empty VS Code window never spawns `task-x-runtime` or resets `runtime.idleStopMinutes`.
+   * or empty VS Code window never spawns `cortex-runtime` or resets `runtime.idleStopMinutes`.
    */
   private async checkChrome(forceSpawn = false): Promise<ChromeStatus> {
     if (!forceSpawn && this.view && !this.view.visible) return this.chromeStatus;
@@ -1551,7 +1551,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         r.abort.abort();
         continue;
       }
-      const why = stallMin && idle >= stallMin * 60_000 ? `no progress for ${stallMin} minutes (task-x.session.stallMinutes)` : undefined;
+      const why = stallMin && idle >= stallMin * 60_000 ? `no progress for ${stallMin} minutes (cortex.session.stallMinutes)` : undefined;
       if (!why) continue;
       this.inTab(tab, () => this.add({ kind: 'context', text: `Stopped the request: ${why}. Long sessions use many tokens. Send Continue to go on, or /clear to start fresh.` }));
       r.abort.abort();
@@ -1565,7 +1565,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.nightSince = undefined;
     clearTimeout(this.nightTimer);
     this.nightTimer = undefined;
-    this.inTab(this.nightTab ?? this.chatTabId, () => this.add({ kind: 'context', text: `Loop Mode stopped: it worked on this request for ${h} h (task-x.session.loopMaxHours). Send the request again to go on.` }));
+    this.inTab(this.nightTab ?? this.chatTabId, () => this.add({ kind: 'context', text: `Loop Mode stopped: it worked on this request for ${h} h (cortex.session.loopMaxHours). Send the request again to go on.` }));
     void this.setNightRequest(undefined).then(() => this.persist());
     return true;
   }
@@ -1844,7 +1844,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
       case 'commit': {
-        const msg = typeof payload.message === 'string' && payload.message.trim() ? payload.message.trim() : 'task-x: mobile commit';
+        const msg = typeof payload.message === 'string' && payload.message.trim() ? payload.message.trim() : 'cortex: mobile commit';
         const root = WorkspaceSync.root();
         if (!root) break;
         try {
@@ -2104,7 +2104,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         );
         return;
       } catch (e) {
-        void vscode.window.showErrorMessage(`task-x: compact failed (${describeError(e)}).`);
+        void vscode.window.showErrorMessage(`cortex: compact failed (${describeError(e)}).`);
         return;
       }
     }
@@ -2114,7 +2114,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** After a tab's task starts or ends: the busy context, the status bar, and the tab strip. */
   private runsChanged(): void {
     this.lanesChanged.fire();
-    void vscode.commands.executeCommand('setContext', 'task-x.busy', this.busy);
+    void vscode.commands.executeCommand('setContext', 'cortex.busy', this.busy);
     this.onBusyChange?.(this.busy);
     this.refreshStatus();
     this.postTabs();
@@ -2228,7 +2228,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private persistListed(): void {
     const snap: Record<string, Listed & { at: number }> = {};
     for (const [k, v] of this.listed) snap[k] = v;
-    void this.ctx.globalState.update('task-x.cachedProviderModels', snap);
+    void this.ctx.globalState.update('cortex.cachedProviderModels', snap);
   }
 
   /**
@@ -2329,7 +2329,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       case 'openTask':
         if (typeof m.id === 'string' && m.id.length <= 100) {
-          await this.openTask(m.id).catch((e) => vscode.window.showErrorMessage(`task-x: ${describeError(e)}`));
+          await this.openTask(m.id).catch((e) => vscode.window.showErrorMessage(`cortex: ${describeError(e)}`));
         }
         break;
       case 'deleteTask':
@@ -2377,7 +2377,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
       case 'reindex':
-        await vscode.commands.executeCommand('task-x.reindex');
+        await vscode.commands.executeCommand('cortex.reindex');
         break;
       case 'selectRunMode': {
         const tab = this.tabs.find((t) => t.kind === 'chat' && t.id === m.tab && t.id === this.activeTab);
@@ -2469,7 +2469,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         await claudeSignOut(() => this.refreshStatus());
         break;
       case 'resetModel':
-        await this.ctx.workspaceState.update('task-x.workspaceModel',undefined);
+        await this.ctx.workspaceState.update('cortex.workspaceModel',undefined);
         if (!this.chat.items.length && !this.chat.taskId && !this.runs.has(this.chat.id)) this.chat.modelChoice = undefined;
         await this.saveTabs();
         this.refreshStatus();
@@ -2536,7 +2536,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const text = this.outputs.get(m.id) ?? this.savedOutput(m.id);
         if (text !== undefined) {
           await vscode.env.clipboard.writeText(text);
-          vscode.window.setStatusBarMessage('$(copy) task-x: output copied', 2_000);
+          vscode.window.setStatusBarMessage('$(copy) cortex: output copied', 2_000);
         }
         break;
       }
@@ -2552,7 +2552,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         if (typeof m.path === 'string' && this.originals.files.has(m.path)) return this.diffFile(m.path);
         const diff = this.diffs.get(m.diffKey);
         if (diff) await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'diff', content: diff }), { preview: true });
-        else vscode.window.showInformationMessage('task-x: this diff is no longer available (diffs are kept for the current session).');
+        else vscode.window.showInformationMessage('cortex: this diff is no longer available (diffs are kept for the current session).');
         break;
       }
       case 'openFile':
@@ -2618,7 +2618,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const ok = await (await this.getClient())
           .request<boolean>('agent/steer', { taskId: lane.taskId, text })
           .catch((e) => (this.log('warn', `steer subagent: ${describeError(e)}`), false));
-        if (!ok) void vscode.window.showWarningMessage(`task-x: ${lane.agent || lane.name} is not taking messages right now. It may be finishing, or it has 10 unread messages.`);
+        if (!ok) void vscode.window.showWarningMessage(`cortex: ${lane.agent || lane.name} is not taking messages right now. It may be finishing, or it has 10 unread messages.`);
         break;
       }
       case 'applyWorktree':
@@ -2789,12 +2789,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const client = await this.getClient();
       const r = await client.request<{ applied?: boolean; files?: string[] }>(apply ? 'worktrees/apply' : 'worktrees/discard', { name });
       for (const it of this.items) if (it.kind === 'lane' && it.name === name) this.updateLane(it, { merge: apply ? 'merged' : 'discarded', mergeError: undefined });
-      if (apply && r.applied === false) vscode.window.showInformationMessage(`task-x: ${name} had no changes to apply.`);
+      if (apply && r.applied === false) vscode.window.showInformationMessage(`cortex: ${name} had no changes to apply.`);
       await this.persist();
       await this.refreshChanges();
       return true;
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x: ${apply ? 'apply' : 'discard'} failed: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex: ${apply ? 'apply' : 'discard'} failed: ${describeError(e)}`);
       return false;
     }
   }
@@ -2837,7 +2837,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       for (const [p, row] of this.changes) if (row.seq > seq && !next.has(p)) next.set(p, row);
     } catch (e) {
       if (gen !== this.changesGen) return;
-      void vscode.window.showErrorMessage(`task-x: could not load pending edits (${describeError(e)}).`);
+      void vscode.window.showErrorMessage(`cortex: could not load pending edits (${describeError(e)}).`);
       return;
     }
     this.changes = next;
@@ -2915,13 +2915,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.renderTab();
       } else {
         const r = await client.request<{ reverted: string[]; conflicts: { path: string }[] }>('edits/revert', { paths, taskId } satisfies EditsScope);
-        if (r.conflicts.length) vscode.window.showWarningMessage(`task-x kept ${r.conflicts.map((c) => c.path).join(', ')} because it changed after the agent's edit.`);
+        if (r.conflicts.length) vscode.window.showWarningMessage(`cortex kept ${r.conflicts.map((c) => c.path).join(', ')} because it changed after the agent's edit.`);
         for (const it of items) if (it.kind === 'file' && !it.kept && r.reverted.includes(it.path)) it.undone = true;
         await this.persist();
         this.renderTab();
       }
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex: ${describeError(e)}`);
     }
     await this.refreshChanges();
   }
@@ -2934,7 +2934,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const file = vscode.Uri.joinPath(vscode.Uri.file(root), ...rel.split('/'));
     const exists = await vscode.workspace.fs.stat(file).then(() => true, () => false);
     const right = exists ? file : vscode.Uri.from({ scheme: ORIGINAL_SCHEME, path: '/', query: 'deleted' });
-    await vscode.commands.executeCommand('vscode.diff', left, right, `${rel.split('/').pop()} (task-x changes)`, { preview: true });
+    await vscode.commands.executeCommand('vscode.diff', left, right, `${rel.split('/').pop()} (cortex changes)`, { preview: true });
   }
 
   private savedOutput(id: string): string | undefined {
@@ -2950,7 +2950,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** Records a finished call's output and returns what the transcript shows. */
   private captureOutput(id: string, tool: string, ok: boolean, raw: string): { output?: string; outputCut?: boolean; browser?: string } {
     const base = tool.split(' › ').pop() ?? tool;
-    const browser = base.replace(/^mcp__task-x__/, '') === 'browser' ? this.browserUsed(raw, ok) : undefined;
+    const browser = base.replace(/^mcp__cortex__/, '') === 'browser' ? this.browserUsed(raw, ok) : undefined;
     const where = browser ? { browser } : {};
     if (ok && !OUTPUT_TOOLS.has(base)) return where;
     const text = formatOutput(raw);
@@ -3016,10 +3016,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const files = exportedFiles(r);
       void this.refreshChanges();
       const root = WorkspaceSync.root();
-      const pick = await vscode.window.showInformationMessage(`task-x: exported ${files.map((f) => f.split('/').pop()).join(', ')}`, 'Reveal in Explorer');
+      const pick = await vscode.window.showInformationMessage(`cortex: exported ${files.map((f) => f.split('/').pop()).join(', ')}`, 'Reveal in Explorer');
       if (pick && root && files[0]) await vscode.commands.executeCommand('revealInExplorer', vscode.Uri.joinPath(vscode.Uri.file(root), ...files[0].split('/')));
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x: PNG export failed: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex: PNG export failed: ${describeError(e)}`);
     }
   }
 
@@ -3145,7 +3145,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (!uri) return;
       const stat = await vscode.workspace.fs.stat(uri).then((s) => s, () => undefined);
       if (!stat) {
-        void vscode.window.showWarningMessage(`task-x: file not found: ${targetPath}`);
+        void vscode.window.showWarningMessage(`cortex: file not found: ${targetPath}`);
         return;
       }
       if (stat.type === vscode.FileType.Directory) {
@@ -3176,13 +3176,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         : `Undid the edit to ${r.restored.join(', ')}.`;
       (r.conflicts.length ? vscode.window.showWarningMessage : vscode.window.showInformationMessage)(msg);
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x: undo failed: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex: undo failed: ${describeError(e)}`);
     }
   }
 
   async undoLast(): Promise<void> {
     const last = [...this.items].reverse().find((i): i is Extract<Item, { kind: 'file' }> => i.kind === 'file' && !i.undone && i.operation != null);
-    if (!last) return void vscode.window.showInformationMessage('task-x: no agent edit to undo in this chat.');
+    if (!last) return void vscode.window.showInformationMessage('cortex: no agent edit to undo in this chat.');
     await this.undo(last.operation!);
   }
 
@@ -3218,7 +3218,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (!s) return false;
     const [, cmd, arg] = s;
     const client = () => this.getClient();
-    if (cmd === 'ports') void vscode.commands.executeCommand('task-x.showPorts');
+    if (cmd === 'ports') void vscode.commands.executeCommand('cortex.showPorts');
     else if (cmd === 'approvals') void manageApprovals(client);
     else if (cmd === 'agents-active') void showActiveAgents(client, (id) => this.openTask(id));
     else if (!this.taskId && cmd !== 'timeline') this.add({ kind: 'context', text: `/${cmd}: there is no conversation yet in this chat.` });
@@ -3229,7 +3229,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   /**
-   * The session commands of the task-x engine: `/cost`, `/compact`, `/checkpoints` and `/rewind [n]`
+   * The session commands of the cortex engine: `/cost`, `/compact`, `/checkpoints` and `/rewind [n]`
    * (cut the conversation back to before a prompt and undo its edits), and `/fork [n]`. Returns false
    * for any other text, which goes to the agent.
    */
@@ -3268,7 +3268,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       if (at == null) {
         const items = points.map((p) => ({ label: `${p.index}`, description: p.prompt.split('\n')[0], index: p.index }));
         const title = cmd === 'fork' ? 'Fork before which prompt? (Esc: fork the whole conversation)' : cmd === 'rewind' ? 'Rewind to before which prompt?' : 'Prompts of this conversation';
-        const pick = await vscode.window.showQuickPick(items, { title: `task-x: ${title}` });
+        const pick = await vscode.window.showQuickPick(items, { title: `cortex: ${title}` });
         if (cmd === 'checkpoints') return true;
         at = pick?.index;
         if (at == null && cmd === 'rewind') return true;
@@ -3307,7 +3307,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (!this.taskId || !req.taskId.startsWith(this.taskId) || !run) return Promise.resolve<AskUserResult>({ answers: null });
     const tabId = this.chat.id;
     this.view?.show?.(true);
-    this.notify('input', 'task-x has questions for you', 'Answer', tabId);
+    this.notify('input', 'cortex has questions for you', 'Answer', tabId);
     // Plan steps run in parallel and can reuse a call id; the task id keeps each question card apart.
     const id = `${req.taskId}:${req.callId}`;
     run.questions.get(id)?.done({ answers: null });
@@ -3335,7 +3335,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (!this.taskId || !req.taskId.startsWith(this.taskId) || !run) return this.foreignApproval?.(req) ?? Promise.resolve({ decision: 'deny' });
     const tabId = this.chat.id;
     this.view?.show?.(true);
-    this.notify('input', `task-x needs your approval to use ${req.tool}`, 'Review', tabId);
+    this.notify('input', `cortex needs your approval to use ${req.tool}`, 'Review', tabId);
     // Namespace by taskId so parallel subagents or plan steps reusing sequential callIds never collide.
     const id = `${req.taskId}:${req.callId}`;
     run.approvals.get(id)?.('deny');
@@ -3501,7 +3501,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       case 'toolStarted': {
         state.assistant = undefined;
-        // #7: the plan checklist (task-x `todo_write`, Claude Code `TodoWrite`) shows above the input, not as a row.
+        // #7: the plan checklist (cortex `todo_write`, Claude Code `TodoWrite`) shows above the input, not as a row.
         const todos = todoList(e.tool, e.input);
         if (todos) {
           this.todos = todos;
@@ -3693,7 +3693,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   /**
    * Rewrites the typed prompt with the Refine model picked in the settings dialog, else the routed model
-   * (`task-x.routing` for the prompt's task kind), else the active provider model. The webview puts the
+   * (`cortex.routing` for the prompt's task kind), else the active provider model. The webview puts the
    * result in the input, where Ctrl+Z restores the original.
    */
   private async refine(raw: string, tabId = this.activeTab): Promise<void> {
@@ -3719,11 +3719,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       this.post({ type: 'refined', tabId, text: r.text, model: r.model });
     } catch (e) {
       fail(describeError(e));
-      void vscode.window.showWarningMessage(`task-x: refine failed: ${describeError(e)}`);
+      void vscode.window.showWarningMessage(`cortex: refine failed: ${describeError(e)}`);
     }
   }
 
-  /** Commands of the task-x engine, and Claude Code's `Bash` calls, can be stopped one by one (`agent/cancelTool`). */
+  /** Commands of the cortex engine, and Claude Code's `Bash` calls, can be stopped one by one (`agent/cancelTool`). */
   private stoppable(permission: string, taskId: string | undefined, callId: string, tool = ''): { taskId: string; callId: string } | undefined {
     return taskId && (STOPPABLE.has(permission) || (permission === 'claude' && tool === 'Bash')) ? { taskId, callId } : undefined;
   }
@@ -3733,7 +3733,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     await vscode.commands.executeCommand(`${ChatViewProvider.viewId}.focus`);
     // The chat on screen is busy: the request gets its own tab and runs beside it.
     if (this.runs.has(this.chatTabId)) {
-      if (this.tabs.filter((t) => t.kind === 'chat').length >= MAX_CHAT_TABS) return void vscode.window.showWarningMessage('task-x: this chat is busy and no tab is free. Stop its task, or close a tab.');
+      if (this.tabs.filter((t) => t.kind === 'chat').length >= MAX_CHAT_TABS) return void vscode.window.showWarningMessage('cortex: this chat is busy and no tab is free. Stop its task, or close a tab.');
       this.showTab(this.addTab(blankTab()).id);
     }
     await this.send(text, mode);
@@ -3745,7 +3745,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const cur = this.tabs.find((t) => t.id === this.chatTabId);
     const reuse = !open && cur && !cur.items.length && !cur.taskId && !this.runs.has(cur.id) ? cur : undefined;
     if (!open && !reuse && this.tabs.filter((t) => t.kind === 'chat').length >= MAX_CHAT_TABS) {
-      return void vscode.window.showWarningMessage(`task-x: close a chat tab first. Up to ${MAX_CHAT_TABS} chats can be open.`);
+      return void vscode.window.showWarningMessage(`cortex: close a chat tab first. Up to ${MAX_CHAT_TABS} chats can be open.`);
     }
     let tab = open;
     if (!tab) {
@@ -3809,13 +3809,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const tab = this.chat.id;
     const selected = this.chat.runMode;
     const mode = modeOverride ?? (this.tabEngine() === 'anvil' && !this.night && selected && USER_MODES.includes(selected) ? selected : 'agent');
-    if (text.length > MAX_INPUT_CHARS) return void vscode.window.showWarningMessage(`task-x: the message is longer than ${MAX_INPUT_CHARS} characters.`);
+    if (text.length > MAX_INPUT_CHARS) return void vscode.window.showWarningMessage(`cortex: the message is longer than ${MAX_INPUT_CHARS} characters.`);
     if (!images.length && this.screenCommand(text)) return;
     // This tab's task runs (or is starting), or every run slot is taken: the request waits its turn.
     if (this.runs.has(tab) || this.startingTabs.has(tab) || this.runs.size >= MAX_PARALLEL_RUNS) {
-      if (this.queue.length >= MAX_QUEUE) return void vscode.window.showWarningMessage(`task-x: only ${MAX_QUEUE} messages can wait. Stop a task or wait for one to finish.`);
+      if (this.queue.length >= MAX_QUEUE) return void vscode.window.showWarningMessage(`cortex: only ${MAX_QUEUE} messages can wait. Stop a task or wait for one to finish.`);
       this.queue.push({ text, mode, images, tab, editor: capturedEditor ?? this.editorContext(text) });
-      if (!this.runs.has(tab) && !this.startingTabs.has(tab)) void vscode.window.showInformationMessage(`task-x: ${MAX_PARALLEL_RUNS} chats are running. This request starts when one finishes.`);
+      if (!this.runs.has(tab) && !this.startingTabs.has(tab)) void vscode.window.showInformationMessage(`cortex: ${MAX_PARALLEL_RUNS} chats are running. This request starts when one finishes.`);
       return void this.postQueue();
     }
     // `/clear` (or `/new`): a fresh conversation in this chat, for either engine.
@@ -3836,15 +3836,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const abort = new AbortController();
     try {
       if (!images.length && (await this.sessionCommand(text))) return;
-      // Chrome mode needs the task-x Chrome extension when explicitly forced on (`tab.chrome === true`).
+      // Chrome mode needs the cortex Chrome extension when explicitly forced on (`tab.chrome === true`).
       if (this.chat.chrome === true) {
         const c = await this.checkChrome(true);
         if (!c.connected || c.paused) {
           this.post({ type: 'setInput', tabId: tab, text: raw });
           const why = c.paused
-            ? 'task-x is paused in Chrome. Resume it from the task-x side panel in Chrome'
-            : 'the task-x Chrome extension is not connected. Run `make chrome-install`, load the chrome/ folder in chrome://extensions (Developer mode, Load unpacked), and click its toolbar button';
-          void vscode.window.showWarningMessage(`task-x: Chrome mode is on, but ${why}. Or turn Chrome mode off.`);
+            ? 'cortex is paused in Chrome. Resume it from the cortex side panel in Chrome'
+            : 'the cortex Chrome extension is not connected. Run `make chrome-install`, load the chrome/ folder in chrome://extensions (Developer mode, Load unpacked), and click its toolbar button';
+          void vscode.window.showWarningMessage(`cortex: Chrome mode is on, but ${why}. Or turn Chrome mode off.`);
           return;
         }
       }
@@ -3874,7 +3874,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       void this.setNightRequest(text);
     }
     let off = () => {};
-    // Night mode with a loop model runs through task-x with that model, whatever the chat engine is.
+    // Night mode with a loop model runs through cortex with that model, whatever the chat engine is.
     const worker = this.night ? nightModels().worker : undefined;
     // #9 `#` items and #12 the chat mode: the model gets their context; the message shows the user's words.
     // MCP resources (`#mcp:`) are read through the runtime, so it is connected first.
@@ -3966,7 +3966,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         }),
       );
       let summary = await client.request<AgentSummary>('agent/run', params, { signal: abort.signal });
-      // At the turn limit, the same task continues on its own a few times (task-x.agent.autoContinue).
+      // At the turn limit, the same task continues on its own a few times (cortex.agent.autoContinue).
       const auto = Math.min(5, Math.max(0, Math.floor(vscode.workspace.getConfiguration(SECTION).get<number>('agent.autoContinue', 2))));
       for (let n = 1; n <= auto && summary.status === 'maxIterations' && !abort.signal.aborted; n++) {
         this.add({ kind: 'context', text: `Reached the turn limit after ${summary.iterations} turns. Continuing automatically (${n} of ${auto}).` });
@@ -4039,7 +4039,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const client = await this.getClient();
         await client.request('agent/rewind', { taskId, checkpoint: turnIdx });
       } catch (e) {
-        void vscode.window.showErrorMessage(`task-x: rewind failed (${describeError(e)}).`);
+        void vscode.window.showErrorMessage(`cortex: rewind failed (${describeError(e)}).`);
         return;
       }
       await this.clearCliSession(taskId);
@@ -4077,7 +4077,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       .flatMap((i) => (i.kind === 'user' ? (i.operations ?? []) : []))
       .filter((op, k, all) => all.indexOf(op) === k)
       .sort((a, b) => b - a);
-    if (!ops.length) return void vscode.window.showInformationMessage('task-x: this request and the ones after it made no edits.');
+    if (!ops.length) return void vscode.window.showInformationMessage('cortex: this request and the ones after it made no edits.');
     const pick = await vscode.window.showWarningMessage(`Undo the edits of this request and every later one (${ops.length} edit${ops.length > 1 ? 's' : ''})?`, { modal: true }, 'Restore');
     if (pick !== 'Restore') return;
     const client = await this.getClient();
@@ -4090,7 +4090,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         kept.push(...r.conflicts.map((c) => c.path));
         for (const it of this.allItems()) if (it.kind === 'file' && it.operation === op && r.restored.includes(it.path)) it.undone = true;
       } catch (e) {
-        void vscode.window.showErrorMessage(`task-x: restore failed (${describeError(e)}).`);
+        void vscode.window.showErrorMessage(`cortex: restore failed (${describeError(e)}).`);
         return;
       }
     }
@@ -4165,7 +4165,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (ok && at >= 0) {
       if (text) steering[at] = text;
       else steering.splice(at, 1);
-    } else if (!ok) vscode.window.showInformationMessage('task-x: the agent already read that message, so it can no longer change.');
+    } else if (!ok) vscode.window.showInformationMessage('cortex: the agent already read that message, so it can no longer change.');
     this.postQueue();
   }
 
@@ -4194,12 +4194,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const { title: status } = summaryText(summary);
     // A final answer that ends with a question is the model asking for input.
     const asks = summary.status === 'completed' && /\?\s*(?:`{3}\s*)?$/.test(summary.text.trim().split('\n').slice(-3).join('\n'));
-    if (asks) this.notify('input', `task-x is waiting for your reply · ${title}`, 'Reply', tabId);
-    else this.notify(summary.status === 'completed' ? 'done' : 'stopped', `task-x: ${status} · ${title}`, 'Open Chat', tabId);
+    if (asks) this.notify('input', `cortex is waiting for your reply · ${title}`, 'Reply', tabId);
+    else this.notify(summary.status === 'completed' ? 'done' : 'stopped', `cortex: ${status} · ${title}`, 'Open Chat', tabId);
   }
 
   /**
-   * Notifications for a finished task or a request for input. `task-x.notifications`: "whenHidden"
+   * Notifications for a finished task or a request for input. `cortex.notifications`: "whenHidden"
    * (default) when the chat is not on screen or VS Code is not focused, "always", or "off".
    */
   private notify(kind: 'done' | 'stopped' | 'input', text: string, action: string, tabId?: string): void {
@@ -4292,7 +4292,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   /**
    * Turns a plugin on or off. Claude Code's plugins go through `claude plugin enable|disable`, so
-   * Claude Code agrees; the others through `task-x.plugins.disabled`.
+   * Claude Code agrees; the others through `cortex.plugins.disabled`.
    */
   private async togglePlugin(p: PluginEntry & { source?: string; name?: string }, enable: boolean): Promise<boolean> {
     if (p.source === 'claude' && this.cliEngines.byId(CLAUDE_KIND)?.findPath()) return setPlugin(p.id, enable);
@@ -4316,8 +4316,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   /**
-   * MCP servers for the chip: every server task-x found (Claude Code and its plugins, Claude Desktop,
-   * VS Code, Copilot CLI, task-x settings), with where it came from and what the runtime reports.
+   * MCP servers for the chip: every server cortex found (Claude Code and its plugins, Claude Desktop,
+   * VS Code, Copilot CLI, cortex settings), with where it came from and what the runtime reports.
    */
   private async postMcp(): Promise<void> {
     const origins = mcpOrigins(this.ctx);
@@ -4335,7 +4335,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       type: 'mcp',
       servers: names.map((name) => {
         const s = status.find((x) => x.name === name);
-        return { name, origin: origins[name] ?? 'task-x', enabled: !off.has(name) && !s?.disabled, running: !!s?.running, onDemand: !!s?.onDemand, tools: s?.tools.length ?? 0, error: s?.error ?? null, authRequired: !!s?.authRequired, signedIn: !!s?.signedIn, cliAuth: cliAuthMap[name] ?? [] };
+        return { name, origin: origins[name] ?? 'cortex', enabled: !off.has(name) && !s?.disabled, running: !!s?.running, onDemand: !!s?.onDemand, tools: s?.tools.length ?? 0, error: s?.error ?? null, authRequired: !!s?.authRequired, signedIn: !!s?.signedIn, cliAuth: cliAuthMap[name] ?? [] };
       }),
     });
   }
@@ -4370,7 +4370,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           copilot: this.findCliBin('copilot'),
         });
         if ('error' in launch) {
-          void vscode.window.showErrorMessage(`task-x: ${launch.error}`);
+          void vscode.window.showErrorMessage(`cortex: ${launch.error}`);
           return;
         }
         const term = vscode.window.createTerminal({
@@ -4403,13 +4403,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
             if (off) {
               await setMcpDisabled(name, false);
               await client.request('mcp/start', { server: name }).catch(() => undefined);
-            } else if (s?.authRequired) await vscode.commands.executeCommand('task-x.mcpSignIn', name);
+            } else if (s?.authRequired) await vscode.commands.executeCommand('cortex.mcpSignIn', name);
             else if (s) await client.request('mcp/start', { server: name });
-            else await vscode.commands.executeCommand('task-x.reloadMcp');
-          } else if (s?.signedIn) await vscode.commands.executeCommand('task-x.mcpSignOut', name);
+            else await vscode.commands.executeCommand('cortex.reloadMcp');
+          } else if (s?.signedIn) await vscode.commands.executeCommand('cortex.mcpSignOut', name);
           else await setMcpDisabled(name, true);
         } catch (e) {
-          vscode.window.showErrorMessage(`task-x: ${name}: ${describeError(e)}`);
+          vscode.window.showErrorMessage(`cortex: ${name}: ${describeError(e)}`);
         }
         setTimeout(() => void this.postMcp(), 1500);
         return this.postMcp();
@@ -4420,13 +4420,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         setTimeout(() => void this.postMcp(), 1500);
         return this.postMcp();
       case 'reload':
-        await vscode.commands.executeCommand('task-x.reloadMcp');
+        await vscode.commands.executeCommand('cortex.reloadMcp');
         return this.postMcp();
       case 'add':
-        await vscode.commands.executeCommand('workbench.action.openSettingsJson', { revealSetting: { key: 'task-x.mcpServers', edit: true } });
+        await vscode.commands.executeCommand('workbench.action.openSettingsJson', { revealSetting: { key: 'cortex.mcpServers', edit: true } });
         return;
       case 'details':
-        await vscode.commands.executeCommand('task-x.mcpStatus');
+        await vscode.commands.executeCommand('cortex.mcpStatus');
         return;
     }
   }
@@ -4455,7 +4455,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           const r = await (await this.getClient()).request<{ text: string }>('mcp/getPrompt', { server: p.server, name: p.name, arguments: args });
           this.post({ type: 'setInput', text: r.text });
         } catch (e) {
-          vscode.window.showErrorMessage(`task-x: ${p.server}:${p.name}: ${describeError(e)}`);
+          vscode.window.showErrorMessage(`cortex: ${p.server}:${p.name}: ${describeError(e)}`);
         }
         return;
       }
@@ -4470,14 +4470,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'newCommand':
         return newCommand(root);
       case 'installPlugin':
-        await vscode.commands.executeCommand('task-x.installPlugin');
+        await vscode.commands.executeCommand('cortex.installPlugin');
         return this.postSkills();
       case 'viewPlugin':
         if (plugin) await viewPlugin(plugin);
         return;
       case 'managePlugin':
         if (plugin && (await managePlugin(await this.getClient(), plugin.name ?? plugin.id, plugin.source ?? ''))) {
-          await vscode.commands.executeCommand('task-x.reloadMcp');
+          await vscode.commands.executeCommand('cortex.reloadMcp');
           await this.postSkills();
         }
         return;
@@ -4488,7 +4488,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   /**
-   * Gives task-x skills to Claude Code. Claude loads `.claude/skills` itself, so only the others are
+   * Gives cortex skills to Claude Code. Claude loads `.claude/skills` itself, so only the others are
    * added. A leading `/name` for an added skill is removed so Claude does not read it as its own command.
    */
   private async withSkills(client: JsonRpcClient, prompt: string, paths: string[]): Promise<string> {
@@ -4510,15 +4510,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return `Follow these skill instructions for this request:\n\n${blocks}\n\n${body}`;
   }
 
-  /** Generic context hints so any external CLI engine uses task-x's MCP tools and Chrome bridge. */
-  private withTaskXHints(prompt: string, opts: { useTaskTools: boolean; chrome: boolean }): string {
+  /** Generic context hints so any external CLI engine uses cortex's MCP tools and Chrome bridge. */
+  private withCortexHints(prompt: string, opts: { useTaskTools: boolean; chrome: boolean }): string {
     let out = prompt;
     if (opts.useTaskTools) {
       out +=
-        '\n\n(The `task-x` MCP server is connected for this workspace. Prefer its Rust tools for indexed search, ranked context (`search_context`), symbol/dependency graph (`change_impact`, `find_symbol`, `find_definition`, `find_references`, `get_dependencies`, `search_regex`, `get_file_tree`), project memory (`remember`, `recall`), and safe edits (`read_range`, `replace_text`, `edit_files`, `replace_symbol_body`, `apply_patch` — prefer these over built-in `edit_file` because they tolerate whitespace/indentation differences and return closest-match hints on mismatch).)';
+        '\n\n(The `cortex` MCP server is connected for this workspace. Prefer its Rust tools for indexed search, ranked context (`search_context`), symbol/dependency graph (`change_impact`, `find_symbol`, `find_definition`, `find_references`, `get_dependencies`, `search_regex`, `get_file_tree`), project memory (`remember`, `recall`), and safe edits (`read_range`, `replace_text`, `edit_files`, `replace_symbol_body`, `apply_patch` — prefer these over built-in `edit_file` because they tolerate whitespace/indentation differences and return closest-match hints on mismatch).)';
     }
     if (opts.chrome) {
-      out += this.chromePromptNote() || '\n\n(Chrome mode is enabled: use the `task-x` MCP `browser` tool to inspect, click, type, screenshot, and navigate in the user\'s Chrome browser.)';
+      out += this.chromePromptNote() || '\n\n(Chrome mode is enabled: use the `cortex` MCP `browser` tool to inspect, click, type, screenshot, and navigate in the user\'s Chrome browser.)';
     }
     return out;
   }
@@ -4562,7 +4562,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       mode,
       chromeOn: this.isChromeOn(),
       chromePromptNote: () => this.chromePromptNote(),
-      withTaskXHints: (p, opts) => this.withTaskXHints(p, opts),
+      withCortexHints: (p, opts) => this.withCortexHints(p, opts),
       onStatusChanged: () => this.refreshStatus(),
     };
     if (adapter.beforeRun) await adapter.beforeRun(runCtx);
@@ -4673,7 +4673,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   <div id="runModes" class="run-modes" role="group" aria-label="Task mode" hidden></div>
   <div id="ctx" class="ctx" aria-label="Context sent with the message"></div>
   <div id="attachments" class="attachments" aria-label="Attached images" hidden></div>
-  <label for="input" class="sr-only">Message task-x</label>
+  <label for="input" class="sr-only">Message cortex</label>
   <div id="composerWrap" class="composer-wrap">
     <div id="inputBackdrop" class="composer-backdrop" aria-hidden="true"></div>
     <textarea id="input" rows="1" spellcheck="true"></textarea>
@@ -4693,7 +4693,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     <span class="toolbar-end">
       <span id="ctxMeter" class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" hidden></span>
       <button type="button" id="codeBtn" class="action fmt-btn" title="Wrap selection in backticks or insert a code block (Ctrl/Cmd+E)" aria-label="Insert code formatting"><span class="codicon codicon-code" aria-hidden="true"></span></button>
-      <button type="button" id="refineBtn" class="action" title="Refine: rewrite the prompt with the routed model (task-x.routing), else the active model. Ctrl+Z restores your text." aria-label="Refine prompt"><span class="codicon codicon-sparkle" aria-hidden="true"></span></button>
+      <button type="button" id="refineBtn" class="action" title="Refine: rewrite the prompt with the routed model (cortex.routing), else the active model. Ctrl+Z restores your text." aria-label="Refine prompt"><span class="codicon codicon-sparkle" aria-hidden="true"></span></button>
       <button type="button" id="send" class="action primary"></button>
     </span>
   </div>

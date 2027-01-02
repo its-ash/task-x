@@ -49,7 +49,7 @@ pub fn tools() -> Vec<ToolDef> {
 }
 
 fn log_dir() -> PathBuf {
-    std::env::temp_dir().join("task-x-logs")
+    std::env::temp_dir().join("cortex-logs")
 }
 
 /// A safe file name for a log, from task and call ids.

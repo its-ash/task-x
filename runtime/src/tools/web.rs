@@ -14,7 +14,7 @@ const DEFAULT_CHARS: usize = 20_000;
 const MAX_CHARS: usize = 50_000;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REDIRECTS: usize = 10;
-const USER_AGENT: &str = concat!("task-x/", env!("CARGO_PKG_VERSION"), " (+web_fetch)");
+const USER_AGENT: &str = concat!("cortex/", env!("CARGO_PKG_VERSION"), " (+web_fetch)");
 
 /// Names that always mean "this machine or its private network".
 const BLOCKED_NAMES: &[&str] =

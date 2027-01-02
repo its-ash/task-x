@@ -77,7 +77,7 @@ export class ProviderDialog {
       ProviderDialog.current.panel.reveal();
       return;
     }
-    const panel = vscode.window.createWebviewPanel('task-x.providerDialog', 'Add LLM Provider', vscode.ViewColumn.Active, {
+    const panel = vscode.window.createWebviewPanel('cortex.providerDialog', 'Add LLM Provider', vscode.ViewColumn.Active, {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(ctx.extensionUri, 'media')],
       retainContextWhenHidden: true,
@@ -204,7 +204,7 @@ export class ProviderDialog {
   private async save(d: Target): Promise<void> {
     const ref = await saveProvider(d.ref, d.kind, d.baseUrl, d.model, d.named ? d.name : undefined, parseCtx(d.contextWindow));
     if (d.apiKey) await storeApiKey(this.ctx.secrets, ref, d.apiKey);
-    vscode.window.showInformationMessage(`task-x now uses ${refLabel(ref)} · ${d.model}.`);
+    vscode.window.showInformationMessage(`cortex now uses ${refLabel(ref)} · ${d.model}.`);
     this.panel.dispose();
   }
 
@@ -481,7 +481,7 @@ export class ProviderDialog {
     $('paneTitle').textContent = k === NEW ? 'New OpenAI-compatible endpoint' : m.label;
     $('inUse').hidden = !m.active;
     $('paneLede').textContent = k === NEW ? 'Any server with an OpenAI-style API: OpenRouter, LM Studio, llama.cpp, vLLM, and others. Add one for each server.'
-      : m.local ? 'Models on this machine. task-x finds the installed models through the Ollama server, or through the ollama command when the server is not running.'
+      : m.local ? 'Models on this machine. cortex finds the installed models through the Ollama server, or through the ollama command when the server is not running.'
       : 'API keys go to the OS keychain through VS Code SecretStorage, never to your settings.';
     $('nameRow').hidden = !m.named;
     $('contextWindowRow').hidden = !m.local;

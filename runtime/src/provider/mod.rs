@@ -118,7 +118,7 @@ impl Providers {
     pub fn new() -> Result<Self, ProviderError> {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(concat!("task-x-runtime/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("cortex-runtime/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| ProviderError::new(ErrorKind::InvalidConfig, format!("failed to build HTTP client: {e}")))?;
         Ok(Self { http, model_info_cache: std::sync::Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())) })

@@ -130,7 +130,7 @@ class SessionsScreen extends StatelessWidget {
               child: Image.asset('assets/logo.png', width: 26, height: 26),
             ),
             const UiGap(UiSpace.sm),
-            Text('task-x', style: context.text.titleLarge),
+            Text('Cortex', style: context.text.titleLarge),
             const UiGap(UiSpace.sm),
             UiStatusPill(
               controller.connected ? 'Online' : 'Syncing',
@@ -191,7 +191,7 @@ class SessionsScreen extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: UiSpace.xxl),
               child: UiEmptyState(
                 title: controller.connected ? 'Waiting for VS Code sessions' : 'Connecting to relay…',
-                message: 'Open any VS Code window with task-x installed and it appears here live.',
+                message: 'Open any VS Code window with Cortex installed and it appears here live.',
                 icon: Icons.terminal_rounded,
               ),
             )

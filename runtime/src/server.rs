@@ -70,7 +70,7 @@ struct TimelineParams {
 /// The error of `agent/turns` and `agent/export` for a task with no saved record.
 const NOT_SAVED: &str = "unknown task: this chat has no saved conversation yet. Send a message in it, then try again.";
 
-/// `agent/export`: the task, where to write the page (default `.task-x/exports/…`), and which
+/// `agent/export`: the task, where to write the page (default `.cortex/exports/…`), and which
 /// turns (1-based, inclusive; default all). `agent/turns` takes only `taskId`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -473,7 +473,7 @@ fn provider_error(e: ProviderError) -> RpcError {
 fn log(msg: std::fmt::Arguments<'_>) {
     // TASKX_LOG turns on diagnostics (ANVIL_LOG, the old name, still works).
     if std::env::var_os("TASKX_LOG").or_else(|| std::env::var_os("ANVIL_LOG")).is_some() {
-        eprintln!("[task-x-runtime] {msg}");
+        eprintln!("[cortex-runtime] {msg}");
     }
 }
 
@@ -856,7 +856,7 @@ impl Server {
         self.initialized.store(true, Ordering::SeqCst);
         Ok(json!({
             "protocolVersion": rpc::PROTOCOL_VERSION,
-            "serverInfo": { "name": "task-x-runtime", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "cortex-runtime", "version": env!("CARGO_PKG_VERSION") },
             "providers": provider::capability_table(),
         }))
     }
@@ -1341,7 +1341,7 @@ impl Server {
         Ok(json!({ "taskId": p.task_id, "path": path, "bytes": bytes, "from": span.from, "to": span.to, "turns": span.total }))
     }
 
-    /// `tools/approvals { policy }`: every tool (task-x's own and each running MCP server's) with
+    /// `tools/approvals { policy }`: every tool (cortex's own and each running MCP server's) with
     /// what that policy and this session's approvals decide → `{ tools, servers }`.
     async fn approvals(&self, p: Value) -> Result<Value, RpcError> {
         let p: ApprovalParams = params(p)?;
@@ -1533,7 +1533,7 @@ impl Server {
         }
     }
 
-    /// The servers other tools set up (`import`), then the workspace's `.task-x/mcp.json`, then the
+    /// The servers other tools set up (`import`), then the workspace's `.cortex/mcp.json`, then the
     /// client's own `servers`: a later one wins for a name. `disabled` names are not started.
     fn mcp_servers(
         &self,
@@ -1665,9 +1665,9 @@ impl Server {
             .iter()
             .map(|(name, s)| {
                 let origin = if p.servers.contains_key(name) {
-                    "task-x settings".to_owned()
+                    "cortex settings".to_owned()
                 } else {
-                    origins.get(name).cloned().unwrap_or_else(|| "task-x (.task-x/mcp.json)".into())
+                    origins.get(name).cloned().unwrap_or_else(|| "cortex (.cortex/mcp.json)".into())
                 };
                 json!({
                     "name": name,
@@ -1890,7 +1890,7 @@ impl Server {
         let kind = agent::prompt::classify(&text);
         let chosen = refine_provider(&p.routes, p.provider.as_ref(), kind);
         if chosen.is_none() && p.cli_fallback.is_none() {
-            return Err(RpcError::new(rpc::INVALID_PARAMS, "no model to refine with: pick a provider model or add a task-x.routing entry"));
+            return Err(RpcError::new(rpc::INVALID_PARAMS, "no model to refine with: pick a provider model or add a cortex.routing entry"));
         }
         let tech = {
             let guard = self.workspace.read().expect("workspace lock");

@@ -9,8 +9,8 @@ import type { ChatMode, CodexRunParams, ModelInfo } from './protocol.js';
 
 export const CODEX_KIND = 'codex';
 export const CODEX_LABEL = 'Codex CLI';
-/** workspaceState: Codex thread_id per task-x task, so follow-ups resume the same thread. */
-export const CODEX_SESSIONS_KEY = 'task-x.codexSessions';
+/** workspaceState: Codex thread_id per cortex task, so follow-ups resume the same thread. */
+export const CODEX_SESSIONS_KEY = 'cortex.codexSessions';
 
 export const CODEX_MODEL_INFO: ModelInfo[] = [
   { id: 'default', capabilities: [], details: "Codex CLI's configured default model" },
@@ -48,7 +48,7 @@ export async function useCodex(model: string): Promise<void> {
 }
 
 /**
- * Maps task-x's chat mode, edit mode, and sandbox setting onto `codex exec` flags:
+ * Maps cortex's chat mode, edit mode, and sandbox setting onto `codex exec` flags:
  * - Ask / Plan modes -> `read-only` sandbox
  * - Agent mode + Auto + Sandbox off -> `--dangerously-bypass-approvals-and-sandbox`
  * - Agent mode + Sandbox on -> `workspace-write`

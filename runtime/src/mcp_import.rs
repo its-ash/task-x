@@ -1,5 +1,5 @@
 //! Finds the MCP servers the user already set up for Claude (Claude Desktop, Claude Code), VS Code
-//! (Copilot chat), Copilot CLI, and Cursor, so task-x starts the same servers with no second setup.
+//! (Copilot chat), Copilot CLI, and Cursor, so cortex starts the same servers with no second setup.
 //!
 //! Files are read from the most general to the most specific, and a later file wins for a name:
 //! Claude Desktop, `~/.claude.json` (user, then this project), Copilot CLI, Cursor, VS Code's user
@@ -84,8 +84,8 @@ fn vscode_setting(j: &Value, _: &Env) -> Option<Value> {
 }
 
 /// A server VS Code installed from its MCP gallery (`User/mcp/<id>/manifest.json`). Such a server
-/// is not in `mcp.json`, and without this task-x reaches it only through VS Code, whose own
-/// approval prompt task-x's chat cannot show. An npm package runs with `npx`, a PyPI one with
+/// is not in `mcp.json`, and without this cortex reaches it only through VS Code, whose own
+/// approval prompt cortex's chat cannot show. An npm package runs with `npx`, a PyPI one with
 /// `uvx`, a remote one over HTTP; a value the user must type becomes `${input:…}`, which skips it.
 fn gallery(j: &Value, _: &Env) -> Option<Value> {
     let name = j["name"].as_str()?;
@@ -146,7 +146,7 @@ fn files(env: &Env, sources: &[String]) -> Vec<(&'static str, String, PathBuf, P
     add("copilotCli", "Copilot CLI", env.home.join(".copilot").join("mcp-config.json"), mcp_servers, false);
     add("cursor", "Cursor", env.home.join(".cursor").join("mcp.json"), mcp_servers, false);
     add("gemini", "Gemini CLI", env.home.join(".gemini").join("config").join("mcp_config.json"), mcp_servers, false);
-    add("gemini", "Gemini CLI", env.home.join(".gemini").join("antigravity-cli").join(".task-x-disabled-mcp.json"), mcp_servers, false);
+    add("gemini", "Gemini CLI", env.home.join(".gemini").join("antigravity-cli").join(".cortex-disabled-mcp.json"), mcp_servers, false);
     add("gemini", "Gemini CLI", env.home.join(".gemini").join("settings.json"), mcp_servers, false);
     for (app_name, label) in [("Code", "VS Code"), ("Code - Insiders", "VS Code Insiders")] {
         let user = app.join(app_name).join("User");
@@ -232,7 +232,7 @@ fn expand(s: &str, env: &Env) -> Option<String> {
             if key == "userHome" {
                 return env.home.to_string_lossy().into_owned();
             }
-            // task-x's own secrets never fill another tool's settings (a URL could carry them off).
+            // cortex's own secrets never fill another tool's settings (a URL could carry them off).
             let var = |n: &str| env.vars.get(n).filter(|_| !crate::tools::exec::private_env(n)).cloned();
             if let Some(name) = key.strip_prefix("env:") {
                 return var(name).unwrap_or_default();
@@ -288,7 +288,7 @@ fn normalize(raw: &Value, env: &Env) -> Result<ServerConfig, String> {
         oauth: None,
     };
     if needs_input {
-        return Err("it asks for an ${input:…} value; copy it into task-x's own MCP settings with the value filled in".into());
+        return Err("it asks for an ${input:…} value; copy it into cortex's own MCP settings with the value filled in".into());
     }
     Ok(cfg)
 }
@@ -471,7 +471,7 @@ mod tests {
             trusted,
             vars: HashMap::from([
                 ("TOKEN".to_string(), "t0k".to_string()),
-                ("TASK_X_VSCODE_BROWSER_TOKEN".to_string(), "bridge".to_string()),
+                ("CORTEX_VSCODE_BROWSER_TOKEN".to_string(), "bridge".to_string()),
             ]),
             os: "macos",
             list: |_| Vec::new(),
@@ -585,7 +585,7 @@ mod tests {
     #[test]
     fn skips_what_it_cannot_start_and_says_why() {
         let read = fake(vec![
-            ("/h/.cursor/mcp.json", json!({ "mcpServers": { "ask": { "command": "x", "env": { "K": "${input:key}" } }, "odd": { "type": "ws", "url": "ws://x" }, "empty": {}, "task-x": { "command": "x" } } }).to_string()),
+            ("/h/.cursor/mcp.json", json!({ "mcpServers": { "ask": { "command": "x", "env": { "K": "${input:key}" } }, "odd": { "type": "ws", "url": "ws://x" }, "empty": {}, "cortex": { "command": "x" } } }).to_string()),
             ("/h/.claude.json", "{ not json".into()),
         ]);
         let got = import(&all(), &env(true), &read);
@@ -595,7 +595,7 @@ mod tests {
             "\"ask\": it asks for an ${input",
             "\"odd\": unsupported type",
             "\"empty\": no command or url",
-            "skipped \"task-x\"",
+            "skipped \"cortex\"",
         ] {
             assert!(got.notes.iter().any(|n| n.contains(want)), "{want} in {:?}", got.notes);
         }
@@ -603,9 +603,9 @@ mod tests {
         assert_eq!(short_name("acme/tool").as_deref(), Some("tool"));
         assert_eq!(parse_jsonc("{\"a\": \"// not a comment\", /* x */ \"b\": [1,],}"), Some(json!({ "a": "// not a comment", "b": [1] })));
         assert_eq!(
-            expand("https://x/?k=${env:TASK_X_VSCODE_BROWSER_TOKEN}&t=${TOKEN}", &env(true)).as_deref(),
+            expand("https://x/?k=${env:CORTEX_VSCODE_BROWSER_TOKEN}&t=${TOKEN}", &env(true)).as_deref(),
             Some("https://x/?k=&t=t0k"),
-            "task-x's own secrets stay out"
+            "cortex's own secrets stay out"
         );
     }
 

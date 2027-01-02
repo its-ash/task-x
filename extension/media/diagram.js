@@ -875,7 +875,7 @@
   document.querySelectorAll('.pal-item').forEach((item) => {
     item.addEventListener('click', () => addCard(item.dataset.shape));
     item.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('application/x-taskx-shape', item.dataset.shape);
+      e.dataTransfer.setData('application/x-cortex-shape', item.dataset.shape);
       e.dataTransfer.setData('text/plain', item.dataset.shape);
     });
   });
@@ -911,7 +911,7 @@
   canvasWrap.addEventListener('drop', (e) => {
     e.preventDefault();
     canvasWrap.classList.remove('drop-active');
-    const shape = e.dataTransfer.getData('application/x-taskx-shape');
+    const shape = e.dataTransfer.getData('application/x-cortex-shape');
     if (shape) { addCard(shape); return; }
     const files = extractDroppedFiles(e.dataTransfer);
     if (files.length) {

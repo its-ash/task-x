@@ -23,7 +23,7 @@ const MAX_TOOL_CHARS: usize = 20_000;
 /// Diff text kept per changed file.
 const MAX_DIFF_CHARS: usize = 60_000;
 /// Where exports go by default, relative to the workspace root.
-pub const EXPORT_DIR: &str = ".task-x/exports";
+pub const EXPORT_DIR: &str = ".cortex/exports";
 
 /// `<tag …>…</tag>` blocks the runtime wraps around context in user messages.
 static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<([a-z_]+)(?:\s[^>]*)?>\n?(.*?)\n?</([a-z_]+)>").expect("block regex"));
@@ -637,7 +637,7 @@ pub fn render(rec: &TaskRecord, ops: &[Operation], timeline: &[Snapshot], span: 
 
     let mut body = String::new();
     body.push_str(&format!(
-        "<header><div class=\"top\"><div><div class=\"eyebrow\">task-x conversation</div><h1>{}</h1>\
+        "<header><div class=\"top\"><div><div class=\"eyebrow\">cortex conversation</div><h1>{}</h1>\
          <div class=\"meta\"><span class=\"badge {}\">{}</span><span>{}</span><span>Task <code>{}</code></span></div></div>\
          <div class=\"theme\" role=\"radiogroup\" aria-label=\"Theme\"><label for=\"theme-auto\">Auto</label><label for=\"theme-light\">Light</label><label for=\"theme-dark\">Dark</label></div></div>{}</header>\n",
         esc(&rec.title),
@@ -757,7 +757,7 @@ pub fn render(rec: &TaskRecord, ops: &[Operation], timeline: &[Snapshot], span: 
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">\
          <title>{}</title><style>{}{STYLE}</style></head><body>\
          <input class=\"sr\" type=\"radio\" name=\"theme\" id=\"theme-auto\" checked><input class=\"sr\" type=\"radio\" name=\"theme\" id=\"theme-light\"><input class=\"sr\" type=\"radio\" name=\"theme\" id=\"theme-dark\">\
-         <main>\n{body}<footer><span>Exported by task-x on {}.</span><span>{}</span></footer></main></body></html>\n",
+         <main>\n{body}<footer><span>Exported by cortex on {}.</span><span>{}</span></footer></main></body></html>\n",
         esc(&rec.title),
         theme_css(),
         esc(&date(super::store::now_ms())),
@@ -765,7 +765,7 @@ pub fn render(rec: &TaskRecord, ops: &[Operation], timeline: &[Snapshot], span: 
     )
 }
 
-/// `<root>/.task-x/exports/2026-11-12-fix-the-login-bug-<id>.html`, with `-turns-2-4` for a range.
+/// `<root>/.cortex/exports/2026-11-12-fix-the-login-bug-<id>.html`, with `-turns-2-4` for a range.
 pub fn default_path(root: &Path, rec: &TaskRecord, span: Option<&Span>) -> PathBuf {
     let slug: String = rec
         .title
@@ -1005,7 +1005,7 @@ mod tests {
         assert_eq!(date(0), "1970-01-01 00:00 UTC");
         assert_eq!(date(1_762_958_580_000), "2025-11-12 14:43 UTC");
         let p = default_path(Path::new("/w"), &task(), None);
-        assert_eq!(p, Path::new("/w/.task-x/exports/2025-11-12-fix-the-login-bug-abc123.html"));
+        assert_eq!(p, Path::new("/w/.cortex/exports/2025-11-12-fix-the-login-bug-abc123.html"));
         let rec = three_turns();
         let s = span(&rec, Range { from: Some(2), to: None }).unwrap();
         assert!(default_path(Path::new("/w"), &rec, Some(&s)).ends_with("2025-11-12-fix-the-login-bug-abc123-turns-2-3.html"));

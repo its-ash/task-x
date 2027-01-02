@@ -2,7 +2,7 @@
  * The language-model tools other VS Code extensions register (`vscode.lm.tools`), served to the agent
  * as one MCP server named `vscode` (#14). It listens on 127.0.0.1 behind a random bearer token and
  * answers MCP over HTTP with JSON (initialize, tools/list, tools/call). Calls go through the agent's
- * approval like any MCP tool. VS Code's browser tools stay with task-x's own `browser` tool.
+ * approval like any MCP tool. VS Code's browser tools stay with cortex's own `browser` tool.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http';
@@ -13,7 +13,7 @@ import { BROWSER_TOOLS } from './vscodeBrowser.js';
 export const LM_SERVER = 'vscode';
 const MAX_BODY = 1 << 20;
 const MAX_TOOLS = 128;
-/** Tools task-x has itself, or that only make sense inside Copilot Chat. */
+/** Tools cortex has itself, or that only make sense inside Copilot Chat. */
 const SKIP = /^(copilot_|vscode_editFile|vscode_runInTerminal)/;
 
 export interface LmToolsHost {
@@ -51,7 +51,7 @@ async function answer(msg: { id?: unknown; method?: unknown; params?: unknown },
   const p = (msg.params ?? {}) as { name?: unknown; arguments?: unknown };
   switch (msg.method) {
     case 'initialize':
-      return { protocolVersion: '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'task-x vscode tools', version: '1' } };
+      return { protocolVersion: '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'cortex vscode tools', version: '1' } };
     case 'tools/list':
       return { tools: tools().map((t) => ({ name: mcpName(t.name), description: t.description, inputSchema: t.inputSchema ?? { type: 'object', properties: {} } })) };
     case 'tools/call': {

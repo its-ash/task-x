@@ -17,17 +17,17 @@ Future<void> main() async {
     ),
   );
   await NotificationService.instance.init();
-  runApp(const TaskXMobileApp());
+  runApp(const CortexMobileApp());
 }
 
-class TaskXMobileApp extends StatefulWidget {
-  const TaskXMobileApp({super.key});
+class CortexMobileApp extends StatefulWidget {
+  const CortexMobileApp({super.key});
 
   @override
-  State<TaskXMobileApp> createState() => _TaskXMobileAppState();
+  State<CortexMobileApp> createState() => _CortexMobileAppState();
 }
 
-class _TaskXMobileAppState extends State<TaskXMobileApp> {
+class _CortexMobileAppState extends State<CortexMobileApp> {
   final _controller = RelayController();
   final _theme = UiThemeController(mode: ThemeMode.dark);
 
@@ -53,7 +53,7 @@ class _TaskXMobileAppState extends State<TaskXMobileApp> {
   @override
   Widget build(BuildContext context) {
     return UiApp(
-      title: 'task-x',
+      title: 'Cortex',
       controller: _theme,
       themeMode: ThemeMode.dark,
       home: _controller.loadingAuth

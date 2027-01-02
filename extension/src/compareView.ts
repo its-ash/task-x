@@ -14,7 +14,7 @@ type Inbound = { type: 'ready' } | { type: 'diff'; i: number } | { type: 'keep';
 
 /** Asks for a task and 2 to 4 models, runs `agent/bestOf`, and shows the candidates side by side. */
 export async function runBestOf(ctx: vscode.ExtensionContext, getClient: () => Promise<JsonRpcClient>, chat: ChatViewProvider, bg: BackgroundTasks): Promise<void> {
-  const prompt = await vscode.window.showInputBox({ title: 'task-x: Best of N', prompt: 'The task. Each model works on it in its own worktree; you keep the best result.', ignoreFocusOut: true });
+  const prompt = await vscode.window.showInputBox({ title: 'cortex: Best of N', prompt: 'The task. Each model works on it in its own worktree; you keep the best result.', ignoreFocusOut: true });
   if (!prompt?.trim()) return;
   const items: (vscode.QuickPickItem & { provider?: ProviderRef; extra?: boolean })[] = [];
   for (const ref of providerRefs()) {
@@ -22,28 +22,28 @@ export async function runBestOf(ctx: vscode.ExtensionContext, getClient: () => P
     if (model && (!refNeedsKey(ref) || (await hasApiKey(ctx.secrets, ref)))) items.push({ label: model, description: refLabel(ref), provider: ref, picked: ref === activeRef() });
   }
   items.push({ label: `$(add) More ${refLabel(activeRef())} models…`, description: 'Enter model ids', extra: true });
-  const picks = await vscode.window.showQuickPick(items, { title: `task-x: Pick ${MIN_CANDIDATES} to ${MAX_CANDIDATES} models`, canPickMany: true });
+  const picks = await vscode.window.showQuickPick(items, { title: `cortex: Pick ${MIN_CANDIDATES} to ${MAX_CANDIDATES} models`, canPickMany: true });
   if (!picks) return;
   const providers: ProviderConfig[] = [];
   try {
     for (const p of picks) if (p.provider) providers.push(await providerConfig(ctx.secrets, p.provider));
     if (picks.some((x) => x.extra)) {
-      const ids = await vscode.window.showInputBox({ title: 'task-x: More models', prompt: `Model ids for ${refLabel(activeRef())}, separated by commas` });
+      const ids = await vscode.window.showInputBox({ title: 'cortex: More models', prompt: `Model ids for ${refLabel(activeRef())}, separated by commas` });
       const base = await providerConfig(ctx.secrets, activeRef());
       for (const id of (ids ?? '').split(',').map((x) => x.trim()).filter(Boolean)) providers.push({ ...base, model: id.slice(0, 256) });
     }
   } catch (e) {
-    return void vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
+    return void vscode.window.showErrorMessage(`cortex: ${describeError(e)}`);
   }
   if (providers.length < MIN_CANDIDATES || providers.length > MAX_CANDIDATES) {
-    return void vscode.window.showWarningMessage(`task-x: pick ${MIN_CANDIDATES} to ${MAX_CANDIDATES} models (you picked ${providers.length}).`);
+    return void vscode.window.showWarningMessage(`cortex: pick ${MIN_CANDIDATES} to ${MAX_CANDIDATES} models (you picked ${providers.length}).`);
   }
   const taskId = `n${Date.now()}${randomBytes(3).toString('hex')}`;
   const claim = bg.claim(taskId, `Best of ${providers.length}: ${prompt.trim().slice(0, 40)}`);
   try {
     const client = await getClient();
     const res = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `task-x: ${providers.length} models are working on the task…`, cancellable: true },
+      { location: vscode.ProgressLocation.Notification, title: `cortex: ${providers.length} models are working on the task…`, cancellable: true },
       (_p, token) => {
         const ac = new AbortController();
         token.onCancellationRequested(() => ac.abort());
@@ -56,7 +56,7 @@ export async function runBestOf(ctx: vscode.ExtensionContext, getClient: () => P
     );
     CompareView.show(ctx, prompt.trim(), res.candidates, chat);
   } catch (e) {
-    vscode.window.showErrorMessage(`task-x best of N: ${describeError(e)}`);
+    vscode.window.showErrorMessage(`cortex best of N: ${describeError(e)}`);
   } finally {
     claim.dispose();
   }
@@ -76,7 +76,7 @@ class CompareView {
 
   static show(ctx: vscode.ExtensionContext, prompt: string, candidates: Candidate[], chat: ChatViewProvider): void {
     const media = vscode.Uri.joinPath(ctx.extensionUri, 'media');
-    const panel = vscode.window.createWebviewPanel('task-x.compare', 'task-x: Compare', vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [media] });
+    const panel = vscode.window.createWebviewPanel('cortex.compare', 'cortex: Compare', vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [media] });
     panel.iconPath = vscode.Uri.joinPath(media, 'icon.png');
     const view = new CompareView(panel, prompt, candidates, chat);
     panel.webview.html = view.html(panel.webview, media);
@@ -127,7 +127,7 @@ class CompareView {
     this.resolved = true;
     for (const x of this.candidates) if (x.name && x.name !== kept) await this.chat.settleWorktree(x.name, false);
     this.post({ type: 'resolved', kept });
-    vscode.window.showInformationMessage(kept ? 'task-x: kept the chosen result. Review it in the changed-files panel.' : 'task-x: discarded all candidates.');
+    vscode.window.showInformationMessage(kept ? 'cortex: kept the chosen result. Review it in the changed-files panel.' : 'cortex: discarded all candidates.');
   }
 
   private html(webview: vscode.Webview, media: vscode.Uri): string {
@@ -143,7 +143,7 @@ class CompareView {
 <link rel="stylesheet" href="${uri('codicons/codicon.css')}">
 <link rel="stylesheet" href="${uri('tokens.css')}">
 <link rel="stylesheet" href="${uri('compare.css')}">
-<title>task-x: Compare</title>
+<title>cortex: Compare</title>
 </head>
 <body>
 <header class="top">

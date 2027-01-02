@@ -1,10 +1,10 @@
 # Skills, commands, agents, plugins, hooks, and MCP
 
-You can extend task-x without rebuilding it. task-x reads the same instruction, skill, command, agent, and plugin files as GitHub Copilot and Claude Code, so most repositories need no changes.
+You can extend Cortex without rebuilding it. Cortex reads the same instruction, skill, command, agent, and plugin files as GitHub Copilot and Claude Code, so most repositories need no changes.
 
 ## Instruction files
 
-task-x sends one file to the model: `CLAUDE.md` at the workspace root, else `.github/copilot-instructions.md`. `CLAUDE.md` is a symlink to `.github/copilot-instructions.md` in task-x projects, so they are one file. Other instruction files are not read. See [context.md](context.md#instruction-precedence).
+Cortex sends one file to the model: `CLAUDE.md` at the workspace root, else `.github/copilot-instructions.md`. `CLAUDE.md` is a symlink to `.github/copilot-instructions.md` in Cortex projects, so they are one file. Other instruction files are not read. See [context.md](context.md#instruction-precedence).
 
 ## Skills
 
@@ -24,8 +24,8 @@ Create a migration for {{table}} with up and down steps…
 
 Locations, lowest precedence first (a later file with the same name wins):
 
-- `~/.claude/skills/`, `~/.copilot/skills/`, `~/.task-x/skills/`
-- `.claude/skills/`, `.github/skills/`, `.task-x/skills/` in the workspace
+- `~/.claude/skills/`, `~/.copilot/skills/`, `~/.cortex/skills/`
+- `.claude/skills/`, `.github/skills/`, `.cortex/skills/` in the workspace
 - `.github/prompts/<name>.prompt.md` (Copilot prompt files)
 
 Each skill is `<name>.md` or `<name>/SKILL.md`.
@@ -36,9 +36,9 @@ There are three ways a skill applies:
 - **Automatic:** a trigger word or a file pattern matches the request. Up to 3 skills apply at once.
 - **On demand:** a skill without triggers or patterns (the usual Copilot and Claude `SKILL.md`) appears by name and description in an index. The model calls `read_skill` to load it when it fits.
 
-Run **task-x: List Skills** to see what task-x found.
+Run **Cortex: List Skills** to see what Cortex found.
 
-task-x comes with one on-demand skill, `vector-design`. It covers logos, icons, and other SVG graphics: the model writes the SVG, then checks it with the `render_svg` tool, which returns a PNG and a list of problems. `export_png` writes PNG sizes (favicons, app icons) next to the SVG. In the chat, the newest render of each SVG shows as a preview under its step, with a light or dark background, **Open**, and **Export PNG…**. A skill file named `vector-design` replaces it.
+Cortex comes with one on-demand skill, `vector-design`. It covers logos, icons, and other SVG graphics: the model writes the SVG, then checks it with the `render_svg` tool, which returns a PNG and a list of problems. `export_png` writes PNG sizes (favicons, app icons) next to the SVG. In the chat, the newest render of each SVG shows as a preview under its step, with a light or dark background, **Open**, and **Export PNG…**. A skill file named `vector-design` replaces it.
 
 To write a skill from a prompt, run `/create-skill <what the skill does>`. The agent reads the project, writes `.claude/skills/<name>/SKILL.md`, and copies the skill folder to `.github/skills/<name>/`, so Claude Code and Copilot both read it.
 
@@ -55,7 +55,7 @@ allowed-tools: Bash(git:*), Read, Edit
 Fix issue #$1. Details: $ARGUMENTS
 ```
 
-- Locations: `~/.claude/commands/`, `~/.copilot/commands/`, `~/.task-x/commands/`, `.claude/commands/` and `.task-x/commands/` in the workspace, and `commands/` in a plugin.
+- Locations: `~/.claude/commands/`, `~/.copilot/commands/`, `~/.cortex/commands/`, `.claude/commands/` and `.cortex/commands/` in the workspace, and `commands/` in a plugin.
 - A subfolder makes a namespace: `commands/frontend/test.md` is `/frontend:test`.
 - `$ARGUMENTS` is the text after `/name`, and `$1` to `$9` are its words.
 - `allowed-tools` limits the edit and command tools while the command runs. Read tools stay available.
@@ -76,13 +76,13 @@ maxIterations: 20
 You are a code reviewer. Report each defect with file:line and severity.
 ```
 
-- Locations, lowest precedence first: plugin `agents/` folders (named `<plugin>:<name>`), `~/.claude/agents/`, `~/.copilot/agents/`, `~/.task-x/agents/`, then `.claude/agents/`, `.github/agents/`, and `.task-x/agents/` in the workspace.
-- `tools` uses Claude Code names (`Read`, `Grep`, `Glob`, `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`) or task-x tool names. An agent whose tools only read is read-only. `mode: read` or `mode: write` sets it directly.
+- Locations, lowest precedence first: plugin `agents/` folders (named `<plugin>:<name>`), `~/.claude/agents/`, `~/.copilot/agents/`, `~/.cortex/agents/`, then `.claude/agents/`, `.github/agents/`, and `.cortex/agents/` in the workspace.
+- `tools` uses Claude Code names (`Read`, `Grep`, `Glob`, `Edit`, `Write`, `Bash`, `WebFetch`, `WebSearch`) or Cortex tool names. An agent whose tools only read is read-only. `mode: read` or `mode: write` sets it directly.
 - `model` is a model id for the current provider, or `sonnet`, `opus`, or `haiku` on Anthropic. Other providers ignore those aliases.
 - **Delegation:** in Agent and Team mode, the lead sees the agents by name and description and calls `run_subagent { agent, objective }`. Several run at the same time, and each writing agent works in its own git worktree. In Team mode, each `run_plan` step can name an agent.
 - **Direct use:** start the message with `@name` to run the whole task as that agent. The `@` menu lists agents at the start of the message, and the `/` menu lists them too.
 - Each subagent has a lane in the chat with the agent's name, model, live steps, and Stop, Apply, or Discard.
-- **From a prompt:** `/create-agent <what the agent does>` makes the agent read the project and write `.claude/agents/<name>.md` for Claude Code and `.github/agents/<name>.agent.md` for Copilot. Copilot's tool names (`read`, `search`, `edit`, `execute`, `web`) also work in task-x.
+- **From a prompt:** `/create-agent <what the agent does>` makes the agent read the project and write `.claude/agents/<name>.md` for Claude Code and `.github/agents/<name>.agent.md` for Copilot. Copilot's tool names (`read`, `search`, `edit`, `execute`, `web`) also work in Cortex.
 
 ## Plugins
 
@@ -97,25 +97,25 @@ my-plugin/
   .mcp.json                    { "mcpServers": { … } }
 ```
 
-task-x loads plugins from these places:
+Cortex loads plugins from these places:
 
 - the plugins that Claude Code installed (`claude plugin install`), enabled or disabled as `enabledPlugins` in `~/.claude/settings.json` says;
-- `~/.task-x/plugins/<name>/` and `.task-x/plugins/<name>/` in the workspace;
-- the folders in `task-x.plugins.dirs`.
+- `~/.cortex/plugins/<name>/` and `.cortex/plugins/<name>/` in the workspace;
+- the folders in `Cortex.plugins.dirs`.
 
-A plugin's skills and commands are `/plugin:name`, and `/name` also works when no other plugin has that name. Its agents are `plugin:name`. Turn a plugin off with `task-x.plugins.disabled`, or for one workspace with `.task-x/plugins.json` (`{ "disabled": ["name"] }`). In the `/` menu, the toggle on a plugin row uses `claude plugin enable|disable` for Claude Code plugins, and `task-x.plugins.disabled` for the others.
+A plugin's skills and commands are `/plugin:name`, and `/name` also works when no other plugin has that name. Its agents are `plugin:name`. Turn a plugin off with `Cortex.plugins.disabled`, or for one workspace with `.cortex/plugins.json` (`{ "disabled": ["name"] }`). In the `/` menu, the toggle on a plugin row uses `claude plugin enable|disable` for Claude Code plugins, and `Cortex.plugins.disabled` for the others.
 
 A plugin's `hooks/hooks.json` (Claude Code's hook format) runs too. Hooks of a workspace plugin run only in a trusted workspace. Its MCP servers (`.mcp.json`) start like the others.
 
 ### Marketplaces and installs
 
-task-x installs plugins without the Claude Code CLI. Run **task-x: Install Plugin…** or pick **Install plugin…** in the `/` menu:
+Cortex installs plugins without the Claude Code CLI. Run **Cortex: Install Plugin…** or pick **Install plugin…** in the `/` menu:
 
-- Pick a plugin from a marketplace. task-x reads its own marketplaces (`~/.task-x/marketplaces/`) and the ones Claude Code added (`~/.claude/plugins/marketplaces/`).
+- Pick a plugin from a marketplace. Cortex reads its own marketplaces (`~/.cortex/marketplaces/`) and the ones Claude Code added (`~/.claude/plugins/marketplaces/`).
 - Or give `name@marketplace`, a git URL, `owner/repo` on GitHub, or an absolute folder.
-- Choose **For me** (`~/.task-x/plugins/`) or **For this project** (`.task-x/plugins/`, which you can commit).
+- Choose **For me** (`~/.cortex/plugins/`) or **For this project** (`.cortex/plugins/`, which you can commit).
 
-**task-x: Add Plugin Marketplace…** adds a marketplace from a git URL, `owner/repo`, or a folder. A marketplace is a repository with `.claude-plugin/marketplace.json`, in Claude Code's format. The gear on a plugin row updates or uninstalls a plugin that task-x installed. git runs with an argument list, with repository hooks turned off, and https or ssh URLs only.
+**Cortex: Add Plugin Marketplace…** adds a marketplace from a git URL, `owner/repo`, or a folder. A marketplace is a repository with `.claude-plugin/marketplace.json`, in Claude Code's format. The gear on a plugin row updates or uninstalls a plugin that Cortex installed. git runs with an argument list, with repository hooks turned off, and https or ssh URLs only.
 
 ## Hooks
 
@@ -139,34 +139,34 @@ Hooks run your commands at agent events. Each hook gets a JSON object on stdin: 
 | `preCompact` | The history is about to be compressed | No |
 | `notification` | The agent waits for an approval or an answer | No |
 
-Claude Code's names work too: `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `PreCompact`, `Notification`, `SessionStart`, and `SessionEnd`. A `matcher` matches the task-x tool name or its Claude Code name (`Bash`, `Edit`, `Write`, `Read`, `Grep`, `Glob`).
+Claude Code's names work too: `PreToolUse`, `PostToolUse`, `UserPromptSubmit`, `Stop`, `SubagentStop`, `PreCompact`, `Notification`, `SessionStart`, and `SessionEnd`. A `matcher` matches the Cortex tool name or its Claude Code name (`Bash`, `Edit`, `Write`, `Read`, `Grep`, `Glob`).
 
 - A blocking event's hook that exits with a non-zero code blocks. Its output goes back to the model.
 - A hook can also answer with JSON on stdout:
   - `{ "decision": "block", "reason": "…" }` blocks with that reason (also `{ "continue": false, "stopReason" }`).
   - `{ "additionalContext": "…" }` gives the model text before its next step. For `userPromptSubmit` and `beforeTask`, plain stdout counts as context.
   - `{ "updatedInput": { … } }` from a `beforeTool` hook replaces the tool's input.
-  - `{ "decision": "approve" }` from a `beforeTool` hook skips the approval prompt. Only a trusted hook can approve: one from `task-x.hooks` or from a plugin you installed. A workspace hook can block but never grant, and `task-x.agent.denyTools` always wins.
+  - `{ "decision": "approve" }` from a `beforeTool` hook skips the approval prompt. Only a trusted hook can approve: one from `Cortex.hooks` or from a plugin you installed. A workspace hook can block but never grant, and `Cortex.agent.denyTools` always wins.
   - Claude Code's `hookSpecificOutput` (`permissionDecision`, `permissionDecisionReason`, `updatedInput`, `additionalContext`) is read the same way.
 - Hooks run before the permission policy asks the user, so the user is only asked about a call no hook blocks.
-- Hooks from settings and `.task-x/hooks.json` are argument arrays and never run through a shell. Plugin hooks are Claude Code command lines: they run with `sh -c` (`cmd /C` on Windows) with `CLAUDE_PLUGIN_ROOT` set, and only exit code 2 blocks, as in Claude Code.
+- Hooks from settings and `.cortex/hooks.json` are argument arrays and never run through a shell. Plugin hooks are Claude Code command lines: they run with `sh -c` (`cmd /C` on Windows) with `CLAUDE_PLUGIN_ROOT` set, and only exit code 2 blocks, as in Claude Code.
 
-Configure hooks in the `task-x.hooks` setting, or in `.task-x/hooks.json`. task-x loads `.task-x/hooks.json` only when VS Code trusts the workspace.
+Configure hooks in the `Cortex.hooks` setting, or in `.cortex/hooks.json`. Cortex loads `.cortex/hooks.json` only when VS Code trusts the workspace.
 
 ## MCP servers
 
 ```json
-"task-x.mcpServers": {
+"Cortex.mcpServers": {
   "github": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-github"], "env": { "GITHUB_TOKEN": "…" } }
 }
 ```
 
-A trusted workspace can also add servers in `.task-x/mcp.json` (`{ "servers": { … } }`).
+A trusted workspace can also add servers in `.cortex/mcp.json` (`{ "servers": { … } }`).
 
 A server is local or remote:
 
 ```json
-"task-x.mcpServers": {
+"Cortex.mcpServers": {
   "chrome-devtools": { "command": "npx", "args": ["-y", "chrome-devtools-mcp@latest"] },
   "figma": { "type": "http", "url": "http://127.0.0.1:3845/mcp" },
   "remote": { "type": "http", "url": "https://mcp.example.com/mcp", "headers": { "Authorization": "Bearer …" } }
@@ -175,14 +175,14 @@ A server is local or remote:
 
 - `type` is `stdio` (default with a `command`), `http` (streamable HTTP; default with only a `url`), or `sse` (the older HTTP+SSE transport).
 - `headers` go with every request. They are never logged, and never sent over plain `http` to a host that is not loopback.
-- A server that answers 401 or 403 needs sign-in. task-x shows **Sign In**, or run **task-x: Sign In to MCP Server…**:
-  - task-x finds the server's authorization server (from the `WWW-Authenticate` header or the `.well-known` metadata), registers itself as a client, and opens the sign-in page in your browser. The code comes back to a one-time listener on 127.0.0.1, with PKCE.
+- A server that answers 401 or 403 needs sign-in. Cortex shows **Sign In**, or run **Cortex: Sign In to MCP Server…**:
+  - Cortex finds the server's authorization server (from the `WWW-Authenticate` header or the `.well-known` metadata), registers itself as a client, and opens the sign-in page in your browser. The code comes back to a one-time listener on 127.0.0.1, with PKCE.
   - The tokens are kept in VS Code's secret storage, never in settings or logs. An expired token is refreshed before the server starts.
-  - **task-x: Sign Out of MCP Server…** forgets them. A server that does not support OAuth still works with a token in `headers`, which wins over a sign-in.
+  - **Cortex: Sign Out of MCP Server…** forgets them. A server that does not support OAuth still works with a token in `headers`, which wins over a sign-in.
 
 ### Servers from Claude and Copilot
 
-task-x also reads the MCP servers you already set up in other tools (`task-x.mcp.import`, default all three):
+Cortex also reads the MCP servers you already set up in other tools (`Cortex.mcp.import`, default all three):
 
 | Source | Files |
 |---|---|
@@ -190,22 +190,22 @@ task-x also reads the MCP servers you already set up in other tools (`task-x.mcp
 | `vscode` | GitHub Copilot in VS Code: the user `mcp.json`, the `mcp.servers` setting, and the workspace `.vscode/mcp.json` |
 | `copilotCli` | `~/.copilot/mcp-config.json` |
 
-- Later rows of the list override earlier ones with the same server name, workspace files override user files, and `task-x.mcpServers` overrides all of them.
+- Later rows of the list override earlier ones with the same server name, workspace files override user files, and `Cortex.mcpServers` overrides all of them.
 - Workspace files are read only when VS Code trusts the workspace.
-- `${workspaceFolder}`, `${userHome}`, `${env:NAME}`, and Claude's `${NAME}` and `${NAME:-default}` are filled in. A server that uses a VS Code `${input:…}` prompt is skipped; copy it into `task-x.mcpServers` with the value filled in.
-- The task-x Output channel lists what was imported and what was skipped, and why.
-- With the Claude Code engine, Claude Code starts its own configured servers. task-x adds the Copilot servers and `task-x.mcpServers` to the run.
+- `${workspaceFolder}`, `${userHome}`, `${env:NAME}`, and Claude's `${NAME}` and `${NAME:-default}` are filled in. A server that uses a VS Code `${input:…}` prompt is skipped; copy it into `Cortex.mcpServers` with the value filled in.
+- The Cortex Output channel lists what was imported and what was skipped, and why.
+- With the Claude Code engine, Claude Code starts its own configured servers. Cortex adds the Copilot servers and `Cortex.mcpServers` to the run.
 
 ### How tools are called
 
-- task-x starts each server and lists its tools, following pagination.
+- Cortex starts each server and lists its tools, following pagination.
 - Tools appear to the model as `mcp__<server>__<tool>`, separate from the built-in tools.
-- With `task-x.agent.approveAll` (the default), the model uses every MCP tool with no prompt, in every chat mode. Only `task-x.agent.denyTools` refuses one.
-- With `approveAll` off, every call needs approval (permission class `network`) unless the tool is in `task-x.agent.allowTools`, and Ask and Plan modes do not offer MCP tools.
+- With `Cortex.agent.approveAll` (the default), the model uses every MCP tool with no prompt, in every chat mode. Only `Cortex.agent.denyTools` refuses one.
+- With `approveAll` off, every call needs approval (permission class `network`) unless the tool is in `Cortex.agent.allowTools`, and Ask and Plan modes do not offer MCP tools.
 - Inputs are checked against the tool's schema (required fields and types) before the call. Each call has a timeout (`timeoutMs`, default 60 s) and can be cancelled.
 
-Run **task-x: Show MCP Servers** to see which servers are running, their tools, and their errors.
+Run **Cortex: Show MCP Servers** to see which servers are running, their tools, and their errors.
 
 ## Old folder names
 
-Before the rename to task-x, these locations used `.anvil`: `.anvil/skills/`, `~/.anvil/skills/`, `.anvil/hooks.json`, `.anvil/mcp.json`, and `.anvilignore`. They still work. When both exist, the `.task-x` location wins (hooks and MCP read only the first file found, `.task-x` first). `.taskxignore` works like `.anvilignore`.
+Before the rename to Cortex, these locations used `.anvil`: `.anvil/skills/`, `~/.anvil/skills/`, `.anvil/hooks.json`, `.anvil/mcp.json`, and `.anvilignore`. They still work. When both exist, the `.cortex` location wins (hooks and MCP read only the first file found, `.cortex` first). `.cortexignore` works like `.anvilignore`.

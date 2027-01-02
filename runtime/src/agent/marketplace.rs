@@ -5,11 +5,11 @@
 //! folder in the repository (`"./plugins/x"`), `{ "source": "github", "repo": "owner/repo" }`, or
 //! `{ "source": "url" | "git", "url" }`. This is Claude Code's format, so its marketplaces work.
 //!
-//! - task-x keeps marketplaces in `~/.task-x/marketplaces/<name>/`, and also reads the ones Claude
+//! - cortex keeps marketplaces in `~/.cortex/marketplaces/<name>/`, and also reads the ones Claude
 //!   Code added (`~/.claude/plugins/marketplaces/`).
-//! - `install` copies or clones a plugin into `~/.task-x/plugins/<name>/` (scope `user`) or
-//!   `<workspace>/.task-x/plugins/<name>/` (scope `workspace`), where `plugins::load` finds it, and
-//!   records where it came from in `.task-x-source.json` for `update`.
+//! - `install` copies or clones a plugin into `~/.cortex/plugins/<name>/` (scope `user`) or
+//!   `<workspace>/.cortex/plugins/<name>/` (scope `workspace`), where `plugins::load` finds it, and
+//!   records where it came from in `.cortex-source.json` for `update`.
 //! - Every git call is an argument list (no shell), with `--` before URLs and paths.
 
 use crate::tools::exec;
@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(180);
-const SOURCE_FILE: &str = ".task-x-source.json";
+const SOURCE_FILE: &str = ".cortex-source.json";
 const MAX_COPY_FILES: usize = 20_000;
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,7 +28,7 @@ const MAX_COPY_FILES: usize = 20_000;
 pub struct Marketplace {
     pub name: String,
     pub path: PathBuf,
-    /// `task-x` (ours) or `claude` (added by Claude Code; read only).
+    /// `cortex` (ours) or `claude` (added by Claude Code; read only).
     pub owner: String,
     pub plugins: Vec<Value>,
 }
@@ -152,11 +152,11 @@ fn read_marketplace(dir: &Path, owner: &str) -> Option<Marketplace> {
     Some(Marketplace { name, path: dir.to_path_buf(), owner: owner.to_owned(), plugins })
 }
 
-/// Marketplaces task-x keeps, then those Claude Code added (a task-x one wins on a name clash).
+/// Marketplaces cortex keeps, then those Claude Code added (a cortex one wins on a name clash).
 pub fn list(home: &Path) -> Vec<Marketplace> {
     let mut out: Vec<Marketplace> = Vec::new();
     for (dir, owner) in
-        [(home.join(".task-x").join("marketplaces"), "task-x"), (home.join(".claude").join("plugins").join("marketplaces"), "claude")]
+        [(home.join(".cortex").join("marketplaces"), "cortex"), (home.join(".claude").join("plugins").join("marketplaces"), "claude")]
     {
         let mut entries: Vec<PathBuf> =
             std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -173,10 +173,10 @@ pub fn list(home: &Path) -> Vec<Marketplace> {
 /// Adds a marketplace from a git URL, `owner/repo`, or a folder. Returns it.
 pub fn add(home: &Path, source: &str, cancel: &CancellationToken) -> Result<Marketplace, String> {
     let src = parse_source(source)?;
-    let root = home.join(".task-x").join("marketplaces");
+    let root = home.join(".cortex").join("marketplaces");
     let staging = root.join(format!(".new-{}", super::store::now_ms()));
     fetch(&src, None, &staging, cancel)?;
-    let m = read_marketplace(&staging, "task-x").ok_or_else(|| {
+    let m = read_marketplace(&staging, "cortex").ok_or_else(|| {
         let _ = std::fs::remove_dir_all(&staging);
         format!("{source} has no .claude-plugin/marketplace.json")
     })?;
@@ -187,18 +187,18 @@ pub fn add(home: &Path, source: &str, cancel: &CancellationToken) -> Result<Mark
     }
     std::fs::rename(&staging, &dest).map_err(|e| e.to_string())?;
     std::fs::write(dest.join(SOURCE_FILE), json!({ "source": source }).to_string()).map_err(|e| e.to_string())?;
-    read_marketplace(&dest, "task-x").ok_or_else(|| "the marketplace could not be read after adding it".into())
+    read_marketplace(&dest, "cortex").ok_or_else(|| "the marketplace could not be read after adding it".into())
 }
 
 fn ours(home: &Path, name: &str) -> Result<PathBuf, String> {
     if !valid_name(name) {
         return Err(format!("invalid marketplace name '{name}'"));
     }
-    let d = home.join(".task-x").join("marketplaces").join(name);
+    let d = home.join(".cortex").join("marketplaces").join(name);
     if d.is_dir() {
         Ok(d)
     } else {
-        Err(format!("task-x has no marketplace named {name} (Claude Code's are managed with `claude plugin marketplace`)"))
+        Err(format!("cortex has no marketplace named {name} (Claude Code's are managed with `claude plugin marketplace`)"))
     }
 }
 
@@ -214,7 +214,7 @@ pub fn update(home: &Path, name: &str, cancel: &CancellationToken) -> Result<Mar
         std::fs::remove_dir_all(&d).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &d).map_err(|e| e.to_string())?;
     }
-    read_marketplace(&d, "task-x").ok_or_else(|| format!("{name} has no marketplace.json after the update"))
+    read_marketplace(&d, "cortex").ok_or_else(|| format!("{name} has no marketplace.json after the update"))
 }
 
 pub fn remove(home: &Path, name: &str) -> Result<(), String> {
@@ -224,8 +224,8 @@ pub fn remove(home: &Path, name: &str) -> Result<(), String> {
 /// The folder plugins of a scope go to.
 pub fn plugins_dir(home: &Path, workspace: Option<&Path>, scope: &str) -> Result<PathBuf, String> {
     match scope {
-        "user" | "" => Ok(home.join(".task-x").join("plugins")),
-        "workspace" | "project" => workspace.map(|w| w.join(".task-x").join("plugins")).ok_or_else(|| "no workspace is open".into()),
+        "user" | "" => Ok(home.join(".cortex").join("plugins")),
+        "workspace" | "project" => workspace.map(|w| w.join(".cortex").join("plugins")).ok_or_else(|| "no workspace is open".into()),
         other => Err(format!("unknown scope '{other}'; use user or workspace")),
     }
 }
@@ -243,7 +243,7 @@ fn entry_source(m: &Marketplace, entry: &Value) -> Result<(Source, Option<String
     match s["source"].as_str() {
         Some("github") => Ok((parse_source(s["repo"].as_str().ok_or("a github source needs repo")?)?, path)),
         Some("url" | "git") => Ok((parse_source(s["url"].as_str().ok_or("a url source needs url")?)?, path)),
-        _ => Err(format!("plugin {} has a source task-x cannot read: {s}", entry["name"])),
+        _ => Err(format!("plugin {} has a source cortex cannot read: {s}", entry["name"])),
     }
 }
 
@@ -314,7 +314,7 @@ fn installed(home: &Path, workspace: Option<&Path>, name: &str, scope: &str) -> 
     if d.is_dir() {
         Ok(d)
     } else {
-        Err(format!("no plugin named {name} in the {} plugins of task-x", if scope.is_empty() { "user" } else { scope }))
+        Err(format!("no plugin named {name} in the {} plugins of cortex", if scope.is_empty() { "user" } else { scope }))
     }
 }
 
@@ -327,9 +327,9 @@ pub fn update_plugin(home: &Path, workspace: Option<&Path>, name: &str, scope: &
     let d = installed(home, workspace, name, scope)?;
     let spec = read_json(&d.join(SOURCE_FILE))
         .and_then(|v| v["spec"].as_str().map(str::to_owned))
-        .ok_or_else(|| format!("{name} was not installed by task-x, so it has no source to update from"))?;
+        .ok_or_else(|| format!("{name} was not installed by cortex, so it has no source to update from"))?;
     if let Some(m) = spec.split_once('@').map(|(_, m)| m.to_owned()).filter(|m| valid_name(m)) {
-        // A task-x marketplace is pulled first, so the plugin comes from its newest version.
+        // A cortex marketplace is pulled first, so the plugin comes from its newest version.
         let _ = update(home, &m, cancel);
     }
     install(home, workspace, &spec, scope, true, cancel)
@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn adds_a_marketplace_and_installs_updates_and_removes_a_plugin() {
-        let base = std::env::temp_dir().join(format!("task-x-market-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("cortex-market-{}", std::process::id()));
         let (home, src, ws) = (base.join("home"), base.join("src"), base.join("ws"));
         write(
             &src.join(".claude-plugin/marketplace.json"),
@@ -369,24 +369,24 @@ mod tests {
         assert_eq!((m.name.as_str(), m.plugins.len()), ("acme", 1), "invalid entries are dropped");
         assert!(add(&home, &src.to_string_lossy(), &c).is_err(), "the same name twice");
         let names: Vec<(String, String)> = list(&home).into_iter().map(|m| (m.name, m.owner)).collect();
-        assert_eq!(names, [("acme".into(), "task-x".into()), ("theirs".into(), "claude".into())]);
+        assert_eq!(names, [("acme".into(), "cortex".into()), ("theirs".into(), "claude".into())]);
         let out = install(&home, Some(&ws), "lint@acme", "user", false, &c).unwrap();
         assert_eq!(out["name"], "lint");
-        assert!(home.join(".task-x/plugins/lint/commands/fix.md").is_file());
+        assert!(home.join(".cortex/plugins/lint/commands/fix.md").is_file());
         assert!(install(&home, Some(&ws), "lint@acme", "user", false, &c).is_err(), "already installed");
         let found = super::super::plugins::load(Some(&ws), Some(&home), &[], &[]);
         assert!(found.iter().any(|p| p.name == "lint" && p.source == "user" && p.commands == 1), "plugins::load finds it");
         // A newer version in the source reaches the plugin through update.
         write(&src.join("plugins/lint/commands/new.md"), "New");
-        std::fs::remove_dir_all(home.join(".task-x/marketplaces/acme")).unwrap();
+        std::fs::remove_dir_all(home.join(".cortex/marketplaces/acme")).unwrap();
         add(&home, &src.to_string_lossy(), &c).unwrap();
         update_plugin(&home, Some(&ws), "lint", "user", &c).unwrap();
-        assert!(home.join(".task-x/plugins/lint/commands/new.md").is_file());
+        assert!(home.join(".cortex/plugins/lint/commands/new.md").is_file());
         // A folder install into the workspace, then uninstall.
         let ws_out = install(&home, Some(&ws), &src.join("plugins/lint").to_string_lossy(), "workspace", false, &c).unwrap();
         assert_eq!(ws_out["scope"], "workspace");
         uninstall(&home, Some(&ws), "lint", "workspace").unwrap();
-        assert!(!ws.join(".task-x/plugins/lint").exists());
+        assert!(!ws.join(".cortex/plugins/lint").exists());
         assert!(uninstall(&home, Some(&ws), "../etc", "user").is_err());
         assert!(install(&home, Some(&ws), &base.join("home").to_string_lossy(), "user", false, &c).is_err(), "not a plugin");
         assert!(install(&home, Some(&ws), "nope@acme", "user", false, &c).is_err());

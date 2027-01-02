@@ -13,11 +13,11 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../models/relay_models.dart';
 import 'notification_service.dart';
 
-const String kDefaultRelayUrl = 'https://agent.itsash.in';
-const _kAuthStorageKey = 'task_x_relay_auth_v1';
-const _kBioLockKey = 'task_x_biometric_lock_v1';
-const _kCachePrefix = 'task_x_cache_v1_';
-const _kCachedIndexKey = 'task_x_cached_index_v1';
+const String kDefaultRelayUrl = 'https://cortex.itsash.in';
+const _kAuthStorageKey = 'cortex_relay_auth_v1';
+const _kBioLockKey = 'cortex_biometric_lock_v1';
+const _kCachePrefix = 'cortex_cache_v1_';
+const _kCachedIndexKey = 'cortex_cached_index_v1';
 
 class RelayController extends ChangeNotifier {
   final _storage = const FlutterSecureStorage();

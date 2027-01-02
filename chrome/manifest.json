@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "task-x",
-  "short_name": "task-x",
-  "version": "0.1.0",
-  "description": "Lets the task-x coding agent drive this browser: open pages, read them, click, type, and capture, in your own signed-in profile.",
+  "name": "cortex",
+  "short_name": "cortex",
+  "version": "1.0.0",
+  "description": "Lets the cortex coding agent drive this browser: open pages, read them, click, type, and capture, in your own signed-in profile.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2cKv9LbNcIchksOwmRFNVhYcHfyVHUJSV7O0uWvgMZcCrX9ihNv/qhQ+Th6A1wK7G6VeY1cfIHg76dZaI1lWHCmqWVZf804T2jIf76g1+o6uZnvdNITzJVDCYNLR7pzDAsxWpHYd9Onjg6dCc4UcAfVrLNwQKLOZg6tbQD3vdkQ2hJ7ruZdB0LiKO6yb6JwspJz6/FoJNNww4hsEHhxqjxBVg4ITjslErJnNSbBcnQn6yEOCKiS2jYf+dKawDjQbWOgovxK17kdvpkRzMfNBSMSw1gjiyp743BkQalCD60yKwZdcKvLhLk2LJh3oYMgYM9QX7qbF63W/srIGsZmNWQIDAQAB",
   "minimum_chrome_version": "116",
   "background": {
@@ -17,7 +17,7 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "task-x",
+    "default_title": "cortex",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"
@@ -29,10 +29,10 @@
   "commands": {
     "share-tab": {
       "suggested_key": { "default": "Ctrl+Shift+Y", "mac": "Command+Shift+Y" },
-      "description": "Share the current tab with task-x, or stop sharing it"
+      "description": "Share the current tab with cortex, or stop sharing it"
     },
     "pause": {
-      "description": "Pause or resume task-x in this browser"
+      "description": "Pause or resume cortex in this browser"
     }
   },
   "permissions": [

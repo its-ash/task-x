@@ -23,7 +23,7 @@ impl Runtime {
     }
 
     async fn start_with(env: &[(&str, &std::path::Path)]) -> Self {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_task-x-runtime"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cortex-runtime"));
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -57,9 +57,9 @@ impl Runtime {
 
     async fn init() -> Self {
         let mut rt = Self::start().await;
-        rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"test"}}})).await;
+        rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":2,"clientInfo":{"name":"test"}}})).await;
         let r = rt.recv().await;
-        assert_eq!(r["result"]["protocolVersion"], 1);
+        assert_eq!(r["result"]["protocolVersion"], 2);
         rt
     }
 }
@@ -238,9 +238,9 @@ async fn protocol_errors_and_lifecycle() {
 
     rt.send(json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":99}})).await;
     let r = rt.recv().await;
-    assert_eq!((r["error"]["code"].clone(), r["error"]["data"]["serverProtocolVersion"].clone()), (json!(-32002), json!(1)));
+    assert_eq!((r["error"]["code"].clone(), r["error"]["data"]["serverProtocolVersion"].clone()), (json!(-32002), json!(2)));
 
-    rt.send(json!({"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":1}})).await;
+    rt.send(json!({"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":2}})).await;
     assert_eq!(rt.recv().await["result"]["providers"].as_array().unwrap().len(), 5);
 
     rt.stdin.write_all(b"{not json\n").await.unwrap();
@@ -290,7 +290,7 @@ async fn approvals_list_and_set() {
 /// name and `local` type) and says where each came from, without starting them.
 #[tokio::test]
 async fn mcp_discover_imports_other_tools_servers() {
-    let home = std::env::temp_dir().join(format!("taskx-home-{}", std::process::id()));
+    let home = std::env::temp_dir().join(format!("cortex-home-{}", std::process::id()));
     std::fs::create_dir_all(home.join(".copilot")).unwrap();
     std::fs::write(
         home.join(".copilot").join("mcp-config.json"),
@@ -298,7 +298,7 @@ async fn mcp_discover_imports_other_tools_servers() {
     )
     .unwrap();
     let mut rt = Runtime::start_with(&[("HOME", &home)]).await;
-    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}})).await;
+    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":2}})).await;
     rt.recv().await;
     rt.send(json!({"jsonrpc":"2.0","id":1,"method":"mcp/discover","params":{ "import": ["copilotCli"], "disabled": [] }})).await;
     let (r, _) = rt.until_response(1).await;
@@ -338,7 +338,7 @@ async fn mcp_discover_imports_other_tools_servers() {
 /// show its agents, skills, and commands, named `<plugin>:<name>`. A disabled plugin adds nothing.
 #[tokio::test]
 async fn plugins_bring_agents_skills_and_commands() {
-    let base = std::env::temp_dir().join(format!("task-x-proto-plugins-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("cortex-proto-plugins-{}", std::process::id()));
     let (home, plug) = (base.join("home"), base.join("kit"));
     std::fs::create_dir_all(home.join(".claude/agents")).unwrap();
     std::fs::write(home.join(".claude/agents/scout.md"), "---\ndescription: Finds\ntools: Read\n---\nYou are Scout.").unwrap();
@@ -349,7 +349,7 @@ async fn plugins_bring_agents_skills_and_commands() {
     std::fs::create_dir_all(plug.join("commands")).unwrap();
     std::fs::write(plug.join("commands/ship.md"), "---\nargument-hint: [version]\n---\nShip $ARGUMENTS").unwrap();
     let mut rt = Runtime::start_with(&[("HOME", &home), ("USERPROFILE", &home)]).await;
-    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}})).await;
+    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":2}})).await;
     rt.recv().await;
     rt.send(json!({"jsonrpc":"2.0","id":1,"method":"plugins/configure","params":{"dirs":["relative/path"]}})).await;
     assert_eq!(rt.recv().await["error"]["code"], -32602, "plugin folders must be absolute");
@@ -379,13 +379,13 @@ async fn plugins_bring_agents_skills_and_commands() {
     std::fs::remove_dir_all(base).ok();
 }
 
-/// `task-x-runtime exec` runs one task against a model and exits 0, with the summary as JSON; a model
+/// `cortex-runtime exec` runs one task against a model and exits 0, with the summary as JSON; a model
 /// that cannot be reached makes it exit 1.
 #[tokio::test]
 async fn the_cli_runs_one_task_and_exits_with_its_status() {
     let sse = [r#"{"choices":[{"index":0,"delta":{"content":"Hello from the CLI."},"finish_reason":"stop"}]}"#, "[DONE]"];
     let (base, _) = mock(200, "text/event-stream", sse.iter().map(|d| format!("data: {d}\n\n")).collect(), false).await;
-    let dir = std::env::temp_dir().join(format!("task-x-proto-cli-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cortex-proto-cli-{}", std::process::id()));
     let (home, ws) = (dir.join("home"), dir.join("ws"));
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&ws).unwrap();
@@ -393,7 +393,7 @@ async fn the_cli_runs_one_task_and_exits_with_its_status() {
     let run = |base: String| {
         let (home, ws) = (home.clone(), ws.clone());
         async move {
-            Command::new(env!("CARGO_BIN_EXE_task-x-runtime"))
+            Command::new(env!("CARGO_BIN_EXE_cortex-runtime"))
                 .args([
                     "exec",
                     "--cwd",
@@ -422,7 +422,7 @@ async fn the_cli_runs_one_task_and_exits_with_its_status() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let summary: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!((summary["status"].clone(), summary["text"].clone()), (json!("completed"), json!("Hello from the CLI.")));
-    assert!(home.join(".task-x/cli/tasks").read_dir().unwrap().next().is_some(), "the task is saved");
+    assert!(home.join(".cortex/cli/tasks").read_dir().unwrap().next().is_some(), "the task is saved");
     let down = run("http://127.0.0.1:9/v1".into()).await;
     assert_eq!(down.status.code(), Some(1), "a failed task exits 1");
     std::fs::remove_dir_all(dir).ok();
@@ -432,7 +432,7 @@ async fn the_cli_runs_one_task_and_exits_with_its_status() {
 /// config accepts Claude Code's event names.
 #[tokio::test]
 async fn session_controls_work_on_a_saved_task() {
-    let dir = std::env::temp_dir().join(format!("task-x-proto-session-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cortex-proto-session-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("tasks")).unwrap();
     let text = |role: &str, t: &str| json!({ "role": role, "content": [{ "type": "text", "text": t }] });
     let rec = json!({
@@ -448,7 +448,7 @@ async fn session_controls_work_on_a_saved_task() {
     });
     std::fs::write(dir.join("tasks/s1.json"), rec.to_string()).unwrap();
     let mut rt = Runtime::start().await;
-    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"dataDir":dir}})).await;
+    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":2,"dataDir":dir}})).await;
     rt.recv().await;
     rt.send(json!({"jsonrpc":"2.0","id":1,"method":"agent/checkpoints","params":{"taskId":"s1"}})).await;
     assert_eq!(rt.recv().await["result"][1]["prompt"], "second");
@@ -485,9 +485,9 @@ async fn session_controls_work_on_a_saved_task() {
 /// `chrome/status` without the Chrome extension: not connected, with the reason.
 #[tokio::test]
 async fn chrome_status_reports_a_missing_extension() {
-    let sock = std::env::temp_dir().join(format!("task-x-no-chrome-{}.sock", std::process::id()));
-    let mut rt = Runtime::start_with(&[("TASK_X_CHROME_SOCKET", &sock)]).await;
-    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}})).await;
+    let sock = std::env::temp_dir().join(format!("cortex-no-chrome-{}.sock", std::process::id()));
+    let mut rt = Runtime::start_with(&[("CORTEX_CHROME_SOCKET", &sock)]).await;
+    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":2}})).await;
     rt.recv().await;
     rt.send(json!({"jsonrpc":"2.0","id":1,"method":"chrome/status"})).await;
     let (r, _) = rt.until_response(1).await;
@@ -500,7 +500,7 @@ async fn chrome_status_reports_a_missing_extension() {
 /// which an empty `agent/run` prompt can continue.
 #[tokio::test]
 async fn stale_tasks_are_marked_interrupted_on_start() {
-    let dir = std::env::temp_dir().join(format!("taskx-stale-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cortex-stale-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(dir.join("tasks")).unwrap();
     let stale = json!({
@@ -514,10 +514,10 @@ async fn stale_tasks_are_marked_interrupted_on_start() {
 
     let mut rt = Runtime::start().await;
     rt.send(
-        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"test"},"dataDir":dir}}),
+        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":2,"clientInfo":{"name":"test"},"dataDir":dir}}),
     )
     .await;
-    assert_eq!(rt.recv().await["result"]["protocolVersion"], 1);
+    assert_eq!(rt.recv().await["result"]["protocolVersion"], 2);
     rt.send(json!({"jsonrpc":"2.0","id":1,"method":"agent/tasks"})).await;
     let (res, _) = rt.until_response(1).await;
     let task = res["result"].as_array().unwrap().iter().find(|t| t["id"] == "stale1").expect("the record is listed");
@@ -530,7 +530,7 @@ async fn stale_tasks_are_marked_interrupted_on_start() {
 #[tokio::test]
 async fn cli_fallback_serves_complete_and_refine_without_api_key() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = std::env::temp_dir().join(format!("taskx-cli-fb-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cortex-cli-fb-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
     let mock_claude = dir.join("mock-claude.sh");
@@ -542,7 +542,7 @@ async fn cli_fallback_serves_complete_and_refine_without_api_key() {
     std::fs::set_permissions(&mock_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let mut rt = Runtime::start().await;
-    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}})).await;
+    rt.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":2}})).await;
     rt.recv().await;
 
     let fb = json!({ "engine": "claudeCode", "cliPath": mock_claude, "model": "sonnet" });

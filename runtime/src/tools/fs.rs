@@ -643,7 +643,7 @@ mod tests {
     #[test]
     fn reads_work_anywhere_and_writes_do_not() {
         let c = ctx(&[("a.txt", "in\n")]);
-        let dir = std::env::temp_dir().join(format!("task-x-read-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-read-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let file = dir.join("note.txt");
         std::fs::write(&file, "outside text\n").unwrap();
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn an_image_comes_back_as_an_image() {
         let c = ctx(&[("a.txt", "x\n")]);
-        let dir = std::env::temp_dir().join(format!("task-x-image-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-image-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("panel.png");
         std::fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();

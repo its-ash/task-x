@@ -1,14 +1,14 @@
-//! The terminal front end: `task-x-runtime exec "<prompt>"` runs one task with no one watching (for
-//! scripts and CI) and exits with its status, and `task-x-runtime chat` is an interactive session.
+//! The terminal front end: `cortex-runtime exec "<prompt>"` runs one task with no one watching (for
+//! scripts and CI) and exits with its status, and `cortex-runtime chat` is an interactive session.
 //! Both drive the same agent as the VS Code extension, in the current folder (or `--cwd`).
 //!
 //! - The model: `--provider`, `--model`, `--base-url`, with the key in `ANTHROPIC_API_KEY`,
-//!   `OPENAI_API_KEY`, or `TASK_X_API_KEY` (or the variable `--api-key-env` names). Defaults come
-//!   from `TASK_X_PROVIDER`, `TASK_X_MODEL`, and `TASK_X_BASE_URL`.
+//!   `OPENAI_API_KEY`, or `CORTEX_API_KEY` (or the variable `--api-key-env` names). Defaults come
+//!   from `CORTEX_PROVIDER`, `CORTEX_MODEL`, and `CORTEX_BASE_URL`.
 //! - Permissions: `--edit safe` (default), `auto`, or `ask`; `--read-only`. Calls that need approval
 //!   ask on the terminal, or are denied when there is no terminal (unless `--yes`).
-//! - Tasks, the edit log, the project graph, and the workspace memory are saved in `~/.task-x/cli`.
-//!   The workspace's `.task-x/hooks.json`, `.task-x/mcp.json`, skills, commands, agents, and plugins
+//! - Tasks, the edit log, the project graph, and the workspace memory are saved in `~/.cortex/cli`.
+//!   The workspace's `.cortex/hooks.json`, `.cortex/mcp.json`, skills, commands, agents, and plugins
 //!   apply, as in a trusted VS Code workspace.
 
 use crate::agent::policy::{EditMode, Mode, PolicyConfig};
@@ -24,21 +24,21 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 
-pub const USAGE: &str = "task-x: a coding agent for your terminal
+pub const USAGE: &str = "cortex: a coding agent for your terminal
 
 Usage:
-  task-x-runtime exec [options] <prompt...>   Run one task and exit (0 when it completes). Use - to read the prompt from stdin.
+  cortex-runtime exec [options] <prompt...>   Run one task and exit (0 when it completes). Use - to read the prompt from stdin.
                                               With --resume or --continue and no prompt, an interrupted task continues.
-  task-x-runtime chat [options]               Start an interactive session.
-  task-x-runtime chrome-install [--path <binary>] [--extension-id <id>]
-                                              Register the runtime with Chrome, Edge, Brave, ... so the task-x
+  cortex-runtime chat [options]               Start an interactive session.
+  cortex-runtime chrome-install [--path <binary>] [--extension-id <id>]
+                                              Register the runtime with Chrome, Edge, Brave, ... so the cortex
                                               Chrome extension (chrome/) can drive the browser for the agent.
 
 Options:
-  --provider <anthropic|openai|openaiCompatible|ollama>   Model provider (env TASK_X_PROVIDER)
-  --model <id>              Model id (env TASK_X_MODEL)
-  --base-url <url>          Endpoint for openaiCompatible or a non-default host (env TASK_X_BASE_URL)
-  --context-window <tokens> Context window size in tokens, e.g. Ollama num_ctx (env TASK_X_CONTEXT_WINDOW)
+  --provider <anthropic|openai|openaiCompatible|ollama>   Model provider (env CORTEX_PROVIDER)
+  --model <id>              Model id (env CORTEX_MODEL)
+  --base-url <url>          Endpoint for openaiCompatible or a non-default host (env CORTEX_BASE_URL)
+  --context-window <tokens> Context window size in tokens, e.g. Ollama num_ctx (env CORTEX_CONTEXT_WINDOW)
   --api-key-env <NAME>      Environment variable that holds the API key
   --mode <ask|plan|agent|team>   Chat mode (default agent)
   --edit <safe|auto|ask>    What runs without asking (default safe)
@@ -53,7 +53,7 @@ Options:
   --json                    Print the summary as JSON on stdout (exec)
   --quiet                   Print only the final answer
   --watch                   Index file changes while the session runs (chat)
-  --no-mcp-import           Start only .task-x/mcp.json servers, not the ones set up for Claude, VS Code, Copilot CLI, or Cursor
+  --no-mcp-import           Start only .cortex/mcp.json servers, not the ones set up for Claude, VS Code, Copilot CLI, or Cursor
   --trust                   Trust this folder: its hooks, MCP servers, skills, and agents may run (asked once otherwise)
 
 In chat: /exit, /continue (an interrupted task; Enter on an empty line does it too), /new, /cost, /compact, /checkpoints, /rewind <n>, /fork [n], /timeline, /restore <step>, /export [turns] [file.html] (asks for the start and end turn; or give 2-5), /agents, /mcp, /ports [stop <port>], /approvals, /allow|/ask|/deny <tool or server>, /outside-edit [on|off], and every skill and command (/init, /review, ...).";
@@ -164,7 +164,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
 /// The provider from the options and the environment. With no provider named: Anthropic when its
 /// key is set, else OpenAI when its key is set, else a local Ollama.
 pub fn provider(o: &Options, env: &dyn Fn(&str) -> Option<String>) -> Result<ProviderConfig, String> {
-    let name = o.provider.clone().or_else(|| env("TASK_X_PROVIDER")).unwrap_or_else(|| {
+    let name = o.provider.clone().or_else(|| env("CORTEX_PROVIDER")).unwrap_or_else(|| {
         if env("ANTHROPIC_API_KEY").is_some() {
             "anthropic".into()
         } else if env("OPENAI_API_KEY").is_some() {
@@ -179,11 +179,11 @@ pub fn provider(o: &Options, env: &dyn Fn(&str) -> Option<String>) -> Result<Pro
             ProviderKind::Anthropic => "ANTHROPIC_API_KEY",
             ProviderKind::Gemini => "GEMINI_API_KEY",
             ProviderKind::OpenAi => "OPENAI_API_KEY",
-            _ => "TASK_X_API_KEY",
+            _ => "CORTEX_API_KEY",
         }
         .into()
     });
-    let model = o.model.clone().or_else(|| env("TASK_X_MODEL")).unwrap_or_else(|| {
+    let model = o.model.clone().or_else(|| env("CORTEX_MODEL")).unwrap_or_else(|| {
         match kind {
             ProviderKind::Anthropic => "claude-sonnet-5-5",
             ProviderKind::Gemini => "gemini-4-neon",
@@ -194,19 +194,19 @@ pub fn provider(o: &Options, env: &dyn Fn(&str) -> Option<String>) -> Result<Pro
         .into()
     });
     if model.is_empty() {
-        return Err("give a model with --model (or TASK_X_MODEL)".into());
+        return Err("give a model with --model (or CORTEX_MODEL)".into());
     }
     let context_window = match o.context_window {
         Some(n) => Some(n),
-        None => match env("TASK_X_CONTEXT_WINDOW").filter(|s| !s.trim().is_empty()) {
-            Some(s) => Some(s.trim().parse().map_err(|_| "TASK_X_CONTEXT_WINDOW needs a number")?),
+        None => match env("CORTEX_CONTEXT_WINDOW").filter(|s| !s.trim().is_empty()) {
+            Some(s) => Some(s.trim().parse().map_err(|_| "CORTEX_CONTEXT_WINDOW needs a number")?),
             None => None,
         },
     };
     let cfg = ProviderConfig {
         kind,
         model,
-        base_url: o.base_url.clone().or_else(|| env("TASK_X_BASE_URL")),
+        base_url: o.base_url.clone().or_else(|| env("CORTEX_BASE_URL")),
         api_key: env(&key_var),
         timeout_ms: None,
         context_window,
@@ -312,7 +312,7 @@ impl SleepLine {
     }
 }
 
-/// `/ports` lists the ports in use by what task-x started (or what runs in the workspace);
+/// `/ports` lists the ports in use by what cortex started (or what runs in the workspace);
 /// `/ports stop <port or pid>` ends that process.
 fn ports_command(arg: &str, root: Option<&std::path::Path>) -> Result<String, String> {
     let ports = crate::ports::current(root).ok_or("listing ports needs lsof or ss, and neither runs here")?;
@@ -334,12 +334,12 @@ fn ports_command(arg: &str, root: Option<&std::path::Path>) -> Result<String, St
         return Err("use /ports, or /ports stop <port>".into());
     }
     if ports.is_empty() {
-        return Ok("No ports are in use by processes task-x started or that run in this workspace.".into());
+        return Ok("No ports are in use by processes cortex started or that run in this workspace.".into());
     }
     let rows: Vec<String> = ports
         .iter()
         .map(|p| {
-            let by = if p.origin == crate::ports::Origin::TaskX { "task-x" } else { "workspace" };
+            let by = if p.origin == crate::ports::Origin::Cortex { "cortex" } else { "workspace" };
             format!("{:>6}  {}  (pid {}, {by}, on {})", p.port, p.command, p.pid, p.addresses.join(", "))
         })
         .collect();
@@ -698,7 +698,7 @@ fn workspace_trust(data: &std::path::Path, root: &std::path::Path, flag: bool, q
     }
     let yes = flag || {
         let has = |p: &str| root.join(p).exists();
-        let ships = [".task-x", ".mcp.json", ".vscode/mcp.json", ".cursor/mcp.json", ".claude", ".github/prompts"].iter().any(|p| has(p));
+        let ships = [".cortex", ".mcp.json", ".vscode/mcp.json", ".cursor/mcp.json", ".claude", ".github/prompts"].iter().any(|p| has(p));
         if !ships {
             // Nothing in it would run: trusting it changes nothing yet, so it is not asked about.
             return false;
@@ -706,14 +706,14 @@ fn workspace_trust(data: &std::path::Path, root: &std::path::Path, flag: bool, q
         if !std::io::stdin().is_terminal() {
             if !quiet {
                 eprintln!(
-                    "task-x: {} is not trusted, so its hooks, MCP servers, skills, and agents are off (use --trust).",
+                    "cortex: {} is not trusted, so its hooks, MCP servers, skills, and agents are off (use --trust).",
                     root.display()
                 );
             }
             return false;
         }
         eprint!(
-            "task-x: {} has its own hooks, MCP servers, skills, or agents, which can run commands.\nTrust this folder? [y]es / [N]o: ",
+            "cortex: {} has its own hooks, MCP servers, skills, or agents, which can run commands.\nTrust this folder? [y]es / [N]o: ",
             root.display()
         );
         let _ = std::io::stderr().flush();
@@ -768,10 +768,10 @@ impl Session {
     async fn open(o: Options) -> Result<Self, String> {
         let provider = provider(&o, &|k| std::env::var(k).ok().filter(|v| !v.is_empty()))?;
         let root = o.cwd.clone().map_or_else(std::env::current_dir, Ok).map_err(|e| e.to_string())?;
-        let data = home().ok_or("no home folder")?.join(".task-x").join("cli");
+        let data = home().ok_or("no home folder")?.join(".cortex").join("cli");
         let quiet = o.quiet || o.json;
         if !quiet {
-            eprintln!("task-x: indexing {} ...", root.display());
+            eprintln!("cortex: indexing {} ...", root.display());
         }
         let mut ws = tokio::task::spawn_blocking({
             let root = root.clone();
@@ -795,7 +795,7 @@ impl Session {
             );
         }
         let mcp = Arc::new(tokio::sync::RwLock::new(crate::mcp::Manager::default()));
-        // The servers set up for Claude, VS Code, Copilot CLI, and Cursor, then .task-x/mcp.json over them.
+        // The servers set up for Claude, VS Code, Copilot CLI, and Cursor, then .cortex/mcp.json over them.
         let mut imported = crate::mcp_import::Imported::default();
         if !o.no_mcp_import {
             if let Some(h) = home() {
@@ -810,12 +810,12 @@ impl Session {
         let mut servers = imported.servers.clone();
         let mut origins = imported.origins.clone();
         for (name, cfg) in if trusted { crate::mcp::load_workspace(&root).unwrap_or_default() } else { Default::default() } {
-            origins.insert(name.clone(), "task-x (.task-x/mcp.json)".into());
+            origins.insert(name.clone(), "cortex (.cortex/mcp.json)".into());
             servers.insert(name, cfg);
         }
         if !servers.is_empty() {
             if !quiet {
-                eprintln!("task-x: starting {} MCP server{} ...", servers.len(), if servers.len() == 1 { "" } else { "s" });
+                eprintln!("cortex: starting {} MCP server{} ...", servers.len(), if servers.len() == 1 { "" } else { "s" });
             }
             mcp.write().await.configure(servers, Some(root.clone())).await;
         }
@@ -947,7 +947,7 @@ impl Session {
         }
     }
 
-    /// `/approvals`: the MCP servers with each tool's decision, and task-x's tools that ask or are refused.
+    /// `/approvals`: the MCP servers with each tool's decision, and cortex's tools that ask or are refused.
     async fn approvals(&self) -> String {
         use agent::approvals::Why;
         use agent::policy::Decision;
@@ -971,7 +971,7 @@ impl Session {
         let own: Vec<_> = a.tools.iter().filter(|t| t.server.is_none()).collect();
         let notable: Vec<_> = own.iter().filter(|t| t.decision != Decision::Allow || t.why != Why::Mode).collect();
         let mut out = format!(
-            "task-x tools: {} of {} run without asking.\n",
+            "cortex tools: {} of {} run without asking.\n",
             own.iter().filter(|t| t.decision == Decision::Allow).count(),
             own.len()
         );
@@ -1005,7 +1005,7 @@ impl Session {
         }
         if out.is_empty() {
             out.push_str(
-                "  No MCP server is set up. task-x reads Claude, VS Code, Copilot CLI, and Cursor settings, and .task-x/mcp.json.\n",
+                "  No MCP server is set up. cortex reads Claude, VS Code, Copilot CLI, and Cursor settings, and .cortex/mcp.json.\n",
             );
         }
         let skipped: Vec<&String> =
@@ -1220,7 +1220,7 @@ pub async fn main(args: &[String]) -> ExitCode {
     let mut o = match parse_args(args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("task-x: {e}\n\n{USAGE}");
+            eprintln!("cortex: {e}\n\n{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -1232,14 +1232,14 @@ pub async fn main(args: &[String]) -> ExitCode {
     let mut session = match Session::open(o.clone()).await {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("task-x: {e}");
+            eprintln!("cortex: {e}");
             return ExitCode::from(2);
         }
     };
     if o.command == "exec" {
         if o.prompt.trim().is_empty() && session.interrupted().is_none() {
             let which = session.task_id.as_deref().map_or("no task to continue".to_owned(), |id| format!("task {id} was not interrupted"));
-            eprintln!("task-x: {which}; give a prompt");
+            eprintln!("cortex: {which}; give a prompt");
             return ExitCode::from(2);
         }
         return match session.run(&o.prompt).await {
@@ -1261,7 +1261,7 @@ pub async fn main(args: &[String]) -> ExitCode {
                 status_code(rec.status)
             }
             Err(e) => {
-                eprintln!("task-x: {e}");
+                eprintln!("cortex: {e}");
                 ExitCode::FAILURE
             }
         };
@@ -1277,7 +1277,7 @@ pub async fn main(args: &[String]) -> ExitCode {
         });
     }
     eprintln!(
-        "task-x chat ({} {}). Type /exit to leave.",
+        "cortex chat ({} {}). Type /exit to leave.",
         serde_json::to_value(session.provider.kind).unwrap_or_default().as_str().unwrap_or(""),
         session.provider.model
     );
@@ -1300,7 +1300,7 @@ pub async fn main(args: &[String]) -> ExitCode {
         if line.is_empty() || line == "/continue" {
             if session.interrupted().is_none() {
                 if line == "/continue" {
-                    eprintln!("task-x: there is no interrupted task to continue");
+                    eprintln!("cortex: there is no interrupted task to continue");
                 }
                 continue;
             }
@@ -1309,7 +1309,7 @@ pub async fn main(args: &[String]) -> ExitCode {
         if let Some(r) = session.command(line).await {
             match r {
                 Ok(t) => eprintln!("{t}"),
-                Err(e) => eprintln!("task-x: {e}"),
+                Err(e) => eprintln!("cortex: {e}"),
             }
             continue;
         }
@@ -1318,7 +1318,7 @@ pub async fn main(args: &[String]) -> ExitCode {
                 eprintln!("\n(task {}: {:?}{})", rec.id, rec.status, rec.error.map(|e| format!(": {e}")).unwrap_or_default())
             }
             Ok(_) => println!(),
-            Err(e) => eprintln!("task-x: {e}"),
+            Err(e) => eprintln!("cortex: {e}"),
         }
     }
     ExitCode::SUCCESS
@@ -1401,7 +1401,7 @@ mod tests {
         assert_eq!(l.kind, ProviderKind::Ollama, "no key: a local model");
         let with_ctx = parse_args(&args("chat --provider ollama --context-window 65536")).unwrap();
         assert_eq!(provider(&with_ctx, &env(&[])).unwrap().context_window, Some(65_536));
-        assert_eq!(provider(&o, &env(&[("TASK_X_CONTEXT_WINDOW", "16384")])).unwrap().context_window, Some(16_384));
+        assert_eq!(provider(&o, &env(&[("CORTEX_CONTEXT_WINDOW", "16384")])).unwrap().context_window, Some(16_384));
         assert!(provider(&parse_args(&args("chat --provider ollama --context-window 100")).unwrap(), &env(&[])).is_err());
         let missing = parse_args(&args("chat --provider openai")).unwrap();
         assert!(provider(&missing, &env(&[])).unwrap_err().contains("OPENAI_API_KEY"));

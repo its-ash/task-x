@@ -1,6 +1,6 @@
 /**
  * Custom chat modes (#12), in Copilot's format: `.github/chatmodes/<name>.chatmode.md`, and
- * `.task-x/modes/<name>.md`. Front matter `description` and `tools`; the body is the instructions.
+ * `.cortex/modes/<name>.md`. Front matter `description` and `tools`; the body is the instructions.
  * The chosen mode's instructions go with every message until the user picks another one.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -51,7 +51,7 @@ export function chatModes(root = WorkspaceSync.root()): ChatModeFile[] {
     }
   };
   scan(path.join(root, '.github', 'chatmodes'), '.chatmode.md');
-  scan(path.join(root, '.task-x', 'modes'), '.md');
+  scan(path.join(root, '.cortex', 'modes'), '.md');
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -73,7 +73,7 @@ export async function setAgent(name: string | undefined): Promise<void> {
 }
 
 /**
- * The message for the picked agent, when the message names none itself: `@agent …` for task-x, and
+ * The message for the picked agent, when the message names none itself: `@agent …` for cortex, and
  * a delegation line for Claude Code, which has no `@agent` prefix in print mode.
  */
 export function withAgent(text: string, claude = false): string {

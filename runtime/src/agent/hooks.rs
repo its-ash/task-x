@@ -9,7 +9,7 @@
 //!   Approval counts only from a trusted hook (user settings, or a plugin the user installed): a
 //!   workspace hook can block but never grant, and the permission policy's `deny` always wins.
 //!
-//! Sources: hooks passed by the client (user settings), `<workspace>/.task-x/hooks.json` (only when
+//! Sources: hooks passed by the client (user settings), `<workspace>/.cortex/hooks.json` (only when
 //! the client says the workspace is trusted), and `hooks/hooks.json` of enabled plugins.
 
 use crate::errors::Severity;
@@ -92,7 +92,7 @@ impl Event {
     }
 }
 
-/// The Claude Code name of a task-x tool, so Claude-format matchers (`Bash`, `Edit|Write`) work.
+/// The Claude Code name of a cortex tool, so Claude-format matchers (`Bash`, `Edit|Write`) work.
 pub fn claude_tool_name(tool: &str) -> &str {
     match tool {
         "run_command" | "run_tests" | "check_build" | "run_linter" | "format_code" => "Bash",
@@ -242,7 +242,7 @@ pub struct Hook {
     pub event: Event,
     /// argv; never run through a shell (Claude-format plugin hooks are the exception: see `claude`).
     pub command: Vec<String>,
-    /// Regex on the tool name (tool events only). It matches the task-x name or the Claude Code name.
+    /// Regex on the tool name (tool events only). It matches the cortex name or the Claude Code name.
     #[serde(default)]
     pub matcher: Option<String>,
     #[serde(default)]
@@ -263,12 +263,12 @@ impl Hook {
 }
 
 pub fn load_workspace(root: &Path) -> Result<Vec<Hook>, String> {
-    // .task-x/hooks.json; .anvil/hooks.json is the old location.
-    let p = [".task-x", ".anvil"]
+    // .cortex/hooks.json; .anvil/hooks.json is the old location.
+    let p = [".cortex", ".anvil"]
         .iter()
         .map(|d| root.join(d).join("hooks.json"))
         .find(|p| p.is_file())
-        .unwrap_or_else(|| root.join(".task-x").join("hooks.json"));
+        .unwrap_or_else(|| root.join(".cortex").join("hooks.json"));
     if !p.is_file() {
         return Ok(Vec::new());
     }
@@ -336,7 +336,7 @@ pub fn validate(hooks: &[Hook]) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads a JSON answer: Claude Code's `decision`, `continue`, and `hookSpecificOutput`, and task-x's
+/// Reads a JSON answer: Claude Code's `decision`, `continue`, and `hookSpecificOutput`, and cortex's
 /// flat `updatedInput` and `additionalContext`.
 fn read_answer(r: &mut HookResult, out: &str, event: Event, trusted: bool) {
     let Ok(v) = serde_json::from_str::<Value>(out.trim()) else {
@@ -468,7 +468,7 @@ mod tests {
             HookContext::new(Event::BeforeTool, Some("run_command"), serde_json::json!({ "input": { "command": ["rm", "-rf", "x"] } }));
         let block = vec![hook(Event::BeforeTool, r#"echo '{"decision":"block","reason":"no rm"}'"#, Some("Bash"))];
         let r = Outcome::from_results(run(&block, &ctx, &cwd, &c));
-        assert_eq!(r.blocked().map(HookResult::message).as_deref(), Some("no rm"), "a Claude matcher matches the task-x tool");
+        assert_eq!(r.blocked().map(HookResult::message).as_deref(), Some("no rm"), "a Claude matcher matches the cortex tool");
         let approve = r#"echo '{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"command":["ls"]}}}'"#;
         let untrusted = Outcome::from_results(run(&[hook(Event::BeforeTool, approve, None)], &ctx, &cwd, &c));
         assert!(!untrusted.approve, "an untrusted hook cannot grant");
@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn claude_format_plugin_hooks_block_only_with_exit_two() {
-        let root = std::env::temp_dir().join(format!("task-x-plugin-hooks-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("cortex-plugin-hooks-{}", std::process::id()));
         std::fs::create_dir_all(root.join("hooks")).unwrap();
         std::fs::write(
             root.join("hooks/hooks.json"),

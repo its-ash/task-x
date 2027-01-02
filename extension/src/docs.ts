@@ -42,7 +42,7 @@ export async function addDocs(client: JsonRpcClient, secrets: vscode.SecretStora
   const pages = await vscode.window.showQuickPick(['20', '40', '100', '300'], { title: 'Add docs (3/3)', placeHolder: 'How many pages at most?', ignoreFocusOut: true });
   if (!pages) return undefined;
   const embeddings = await embeddingsProvider(secrets);
-  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `task-x: indexing ${name}`, cancellable: true }, async (progress, token) => {
+  return vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `cortex: indexing ${name}`, cancellable: true }, async (progress, token) => {
     const off = client.onNotification('docs/progress', (p) => {
       const { name: n, pages: done, total } = p as { name: string; pages: number; total: number };
       if (n === name) progress.report({ message: `${done} of about ${total} pages` });
@@ -52,11 +52,11 @@ export async function addDocs(client: JsonRpcClient, secrets: vscode.SecretStora
     try {
       const r = await client.request<{ name: string; url: string; pages: number; chunks: number; semantic: boolean; skipped: number }>('docs/add', { name, url, maxPages: Number(pages), embeddings }, { signal: abort.signal });
       vscode.window.showInformationMessage(
-        `task-x: indexed ${r.pages} pages of ${r.name} (${r.chunks} passages, ${r.semantic ? 'semantic search' : 'keyword search: set task-x.embeddings for semantic search'}${r.skipped ? `, ${r.skipped} pages skipped` : ''}). Use @docs:${r.name} in the chat.`,
+        `cortex: indexed ${r.pages} pages of ${r.name} (${r.chunks} passages, ${r.semantic ? 'semantic search' : 'keyword search: set cortex.embeddings for semantic search'}${r.skipped ? `, ${r.skipped} pages skipped` : ''}). Use @docs:${r.name} in the chat.`,
       );
       return { name: r.name, url: r.url, pages: r.pages, chunks: r.chunks, semantic: r.semantic };
     } catch (e) {
-      if (!token.isCancellationRequested) vscode.window.showErrorMessage(`task-x: could not index ${url}: ${e instanceof Error ? e.message : String(e)}`);
+      if (!token.isCancellationRequested) vscode.window.showErrorMessage(`cortex: could not index ${url}: ${e instanceof Error ? e.message : String(e)}`);
       return undefined;
     } finally {
       off();
@@ -66,7 +66,7 @@ export async function addDocs(client: JsonRpcClient, secrets: vscode.SecretStora
 
 export async function removeDocs(client: JsonRpcClient): Promise<void> {
   const list = await listDocs(client);
-  if (!list.length) return void vscode.window.showInformationMessage('task-x: no docs are indexed. Use "task-x: Add Docs…".');
+  if (!list.length) return void vscode.window.showInformationMessage('cortex: no docs are indexed. Use "cortex: Add Docs…".');
   const pick = await vscode.window.showQuickPick(
     list.map((d) => ({ label: d.name, description: d.url, detail: `${d.pages} pages, ${d.chunks} passages, ${d.semantic ? 'semantic' : 'keyword'} search` })),
     { title: 'Remove docs' },

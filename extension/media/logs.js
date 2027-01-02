@@ -1,4 +1,4 @@
-// task-x logs webview. Log text is always inserted with textContent.
+// cortex logs webview. Log text is always inserted with textContent.
 (() => {
   const vscode = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);

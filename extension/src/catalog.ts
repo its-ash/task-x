@@ -37,7 +37,7 @@ export interface PluginEntry {
 
 /** MCP servers of enabled plugins, from the last `plugins()` call; read without waiting for the CLI. */
 let pluginMcp: { plugin: string; servers: unknown }[] = [];
-/** MCP servers of plugins the runtime found outside Claude Code (`~/.task-x/plugins`, `.task-x/plugins`, `task-x.plugins.dirs`). */
+/** MCP servers of plugins the runtime found outside Claude Code (`~/.cortex/plugins`, `.cortex/plugins`, `cortex.plugins.dirs`). */
 let localPluginMcp: { plugin: string; servers: unknown }[] = [];
 export const pluginMcpServers = () => [...pluginMcp, ...localPluginMcp.filter((l) => !pluginMcp.some((p) => p.plugin === l.plugin))];
 
@@ -158,7 +158,7 @@ async function scaffold(file: string, text: string): Promise<void> {
 
 /** Creates `.claude/skills/<name>/SKILL.md` in the project and opens it. */
 export async function newSkill(root: string | undefined): Promise<void> {
-  if (!root) return void vscode.window.showWarningMessage('task-x: open a folder to add a skill to it.');
+  if (!root) return void vscode.window.showWarningMessage('cortex: open a folder to add a skill to it.');
   const name = await askName('skill');
   if (!name) return;
   await scaffold(
@@ -169,7 +169,7 @@ export async function newSkill(root: string | undefined): Promise<void> {
 
 /** Creates `.claude/commands/<name>.md` in the project and opens it. */
 export async function newCommand(root: string | undefined): Promise<void> {
-  if (!root) return void vscode.window.showWarningMessage('task-x: open a folder to add a command to it.');
+  if (!root) return void vscode.window.showWarningMessage('cortex: open a folder to add a command to it.');
   const name = await askName('command');
   if (!name) return;
   await scaffold(
@@ -180,7 +180,7 @@ export async function newCommand(root: string | undefined): Promise<void> {
 
 /** Creates `.claude/agents/<name>.md` in the project and opens it. */
 export async function newAgent(root: string | undefined): Promise<void> {
-  if (!root) return void vscode.window.showWarningMessage('task-x: open a folder to add an agent to it.');
+  if (!root) return void vscode.window.showWarningMessage('cortex: open a folder to add an agent to it.');
   const name = await askName('agent');
   if (!name) return;
   await scaffold(
@@ -191,7 +191,7 @@ export async function newAgent(root: string | undefined): Promise<void> {
 
 interface Marketplace {
   name: string;
-  owner: 'task-x' | 'claude';
+  owner: 'cortex' | 'claude';
   plugins: { name: string; description?: string | null; version?: string | null }[];
 }
 
@@ -210,19 +210,19 @@ export async function addMarketplace(client: RpcLike): Promise<boolean> {
   });
   if (!source) return false;
   try {
-    const m = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `task-x: adding ${source.trim()}…` }, () =>
+    const m = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `cortex: adding ${source.trim()}…` }, () =>
       client.request<Marketplace>('plugins/marketplaceAdd', { source: source.trim() }),
     );
-    void vscode.window.showInformationMessage(`task-x: added the marketplace ${m.name} (${m.plugins.length} plugins).`);
+    void vscode.window.showInformationMessage(`cortex: added the marketplace ${m.name} (${m.plugins.length} plugins).`);
     return true;
   } catch (e) {
-    void vscode.window.showErrorMessage(`task-x: could not add the marketplace: ${describe(e)}`);
+    void vscode.window.showErrorMessage(`cortex: could not add the marketplace: ${describe(e)}`);
     return false;
   }
 }
 
 /**
- * Installs a plugin without the Claude Code CLI: pick one from a marketplace (task-x's or Claude
+ * Installs a plugin without the Claude Code CLI: pick one from a marketplace (cortex's or Claude
  * Code's), or give `name@marketplace`, a git URL, `owner/repo`, or a folder. Returns whether a plugin
  * was installed.
  */
@@ -241,7 +241,7 @@ export async function installPlugin(client: RpcLike, root: string | undefined): 
     { label: '$(add) Add a marketplace…', action: 'add' },
     { label: '$(cloud-download) Install from a git URL, owner/repo, or folder…', action: 'manual' },
   ];
-  const pick = await vscode.window.showQuickPick(items, { title: 'task-x: Install a plugin', matchOnDescription: true, matchOnDetail: true });
+  const pick = await vscode.window.showQuickPick(items, { title: 'cortex: Install a plugin', matchOnDescription: true, matchOnDetail: true });
   if (!pick) return false;
   if (pick.action === 'add') return (await addMarketplace(client)) && installPlugin(client, root);
   const spec =
@@ -249,35 +249,35 @@ export async function installPlugin(client: RpcLike, root: string | undefined): 
     (await vscode.window.showInputBox({ title: 'Install a plugin', prompt: 'name@marketplace, a git URL, owner/repo, or an absolute folder', validateInput: (s) => (s.trim() ? undefined : 'Required') }))?.trim();
   if (!spec) return false;
   const scope = root
-    ? (await vscode.window.showQuickPick([{ label: 'For me', description: '~/.task-x/plugins', scope: 'user' }, { label: 'For this project', description: '.task-x/plugins (shared through the repository)', scope: 'workspace' }], { title: `Install ${spec}` }))?.scope
+    ? (await vscode.window.showQuickPick([{ label: 'For me', description: '~/.cortex/plugins', scope: 'user' }, { label: 'For this project', description: '.cortex/plugins (shared through the repository)', scope: 'workspace' }], { title: `Install ${spec}` }))?.scope
     : 'user';
   if (!scope) return false;
   try {
-    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `task-x: installing ${spec}…` }, () =>
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `cortex: installing ${spec}…` }, () =>
       client.request<{ name: string; version?: string }>('plugins/install', { spec, scope }),
     );
-    void vscode.window.showInformationMessage(`task-x: installed ${r.name}${r.version ? ` v${r.version}` : ''}.`);
+    void vscode.window.showInformationMessage(`cortex: installed ${r.name}${r.version ? ` v${r.version}` : ''}.`);
     return true;
   } catch (e) {
-    void vscode.window.showErrorMessage(`task-x: could not install ${spec}: ${describe(e)}`);
+    void vscode.window.showErrorMessage(`cortex: could not install ${spec}: ${describe(e)}`);
     return false;
   }
 }
 
-/** Updates or removes a plugin task-x installed. */
+/** Updates or removes a plugin cortex installed. */
 export async function managePlugin(client: RpcLike, name: string, source: string): Promise<boolean> {
   if (source !== 'user' && source !== 'workspace') {
-    void vscode.window.showInformationMessage(`task-x: ${name} is managed by ${source === 'claude' ? 'Claude Code (claude plugin)' : 'your settings'}.`);
+    void vscode.window.showInformationMessage(`cortex: ${name} is managed by ${source === 'claude' ? 'Claude Code (claude plugin)' : 'your settings'}.`);
     return false;
   }
-  const act = await vscode.window.showQuickPick(['Update', 'Uninstall'], { title: `task-x: ${name}` });
+  const act = await vscode.window.showQuickPick(['Update', 'Uninstall'], { title: `cortex: ${name}` });
   if (!act) return false;
   try {
     await client.request(act === 'Update' ? 'plugins/update' : 'plugins/uninstall', { name, scope: source });
-    void vscode.window.showInformationMessage(`task-x: ${act === 'Update' ? 'updated' : 'removed'} ${name}.`);
+    void vscode.window.showInformationMessage(`cortex: ${act === 'Update' ? 'updated' : 'removed'} ${name}.`);
     return true;
   } catch (e) {
-    void vscode.window.showErrorMessage(`task-x: ${describe(e)}`);
+    void vscode.window.showErrorMessage(`cortex: ${describe(e)}`);
     return false;
   }
 }
@@ -290,7 +290,7 @@ export async function setPlugin(id: string, enable: boolean): Promise<boolean> {
     await run(cli, ['plugin', enable ? 'enable' : 'disable', id]);
     return true;
   } catch (e) {
-    vscode.window.showErrorMessage(`task-x: could not ${enable ? 'enable' : 'disable'} ${id}: ${e instanceof Error ? e.message : String(e)}`);
+    vscode.window.showErrorMessage(`cortex: could not ${enable ? 'enable' : 'disable'} ${id}: ${e instanceof Error ? e.message : String(e)}`);
     return false;
   }
 }

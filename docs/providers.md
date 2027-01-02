@@ -11,13 +11,13 @@ All providers go through the same internal types (`runtime/src/provider/types.rs
 
 ## Setup in VS Code
 
-1. Run **task-x: Add LLM Provider…** (or click **+** in the Chat view title). The dialog has fields for provider type, base URL, API key, and model.
+1. Run **Cortex: Add LLM Provider…** (or click **+** in the Chat view title). The dialog has fields for provider type, base URL, API key, and model.
 2. Click **Fetch models** to load the model list from the endpoint, or type a model id.
 3. Click **Test connection**, then **Save and use**. The key goes into VS Code SecretStorage (the OS keychain). It is not written to settings. Leave the key field empty to keep a saved key.
 
-**task-x: Select Provider and Model** and **task-x: Set API Key** stay available as quick commands.
+**Cortex: Select Provider and Model** and **Cortex: Set API Key** stay available as quick commands.
 
-Settings: `task-x.provider`, `task-x.<kind>.model`, `task-x.<kind>.baseUrl`, `task-x.requestTimeoutMs`, `task-x.maxTokens`, `task-x.systemPrompt`, `task-x.runtimePath`.
+Settings: `Cortex.provider`, `Cortex.<kind>.model`, `Cortex.<kind>.baseUrl`, `Cortex.requestTimeoutMs`, `Cortex.maxTokens`, `Cortex.systemPrompt`, `Cortex.runtimePath`.
 
 ## Local Ollama
 

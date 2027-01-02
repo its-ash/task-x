@@ -144,7 +144,7 @@ mod tests {
 
     #[test]
     fn a_fork_is_a_new_task_without_edits() {
-        let dir = std::env::temp_dir().join(format!("task-x-fork-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-fork-{}", std::process::id()));
         let store = Store::new(Some(&dir));
         store.save(&two_turns()).unwrap();
         let f = fork(&store, "t1", Some(1)).unwrap();

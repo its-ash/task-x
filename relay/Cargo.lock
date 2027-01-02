@@ -136,6 +136,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortex-relay"
+version = "1.0.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "futures-util",
+ "hex",
+ "rand 0.9.5",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "tower-http",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1151,25 +1170,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
-]
-
-[[package]]
-name = "task-x-relay"
-version = "1.0.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "futures-util",
- "hex",
- "rand 0.9.5",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-tungstenite 0.26.2",
- "tower-http",
 ]
 
 [[package]]

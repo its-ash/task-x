@@ -160,7 +160,7 @@ async fn fetch_engine_limits(engine: &str, cli_path: &Path) -> Result<Value, Str
 async fn fetch_claude_limits(cli_path: &Path) -> Result<Value, String> {
     let mut cmd = Command::new(cli_path);
     cmd.args(["-p", "/usage", "--output-format", "stream-json", "--verbose", "--no-session-persistence"])
-        .env("TASK_X_TOOLS", "0")
+        .env("CORTEX_TOOLS", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -234,7 +234,7 @@ async fn fetch_codex_limits(cli_path: &Path) -> Result<Value, String> {
     let mut stdin = child.stdin.take().ok_or_else(|| "Codex stdin unavailable".to_owned())?;
     let stdout = child.stdout.take().ok_or_else(|| "Codex stdout unavailable".to_owned())?;
     let payload = concat!(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"task-x","version":"0.1.0"}}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"cortex","version":"0.1.0"}}}"#,
         "\n",
         r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
         "\n",

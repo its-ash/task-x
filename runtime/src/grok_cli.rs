@@ -88,10 +88,10 @@ pub struct Params {
     /// Images attached to the prompt; passed via `--prompt-json` content blocks.
     #[serde(default)]
     pub images: Vec<crate::provider::types::ImageInput>,
-    /// `task-x.agent.denyTools`. A non-empty list turns off `bypassPermissions` and `--always-approve`.
+    /// `cortex.agent.denyTools`. A non-empty list turns off `bypassPermissions` and `--always-approve`.
     #[serde(default)]
     pub deny_tools: Vec<String>,
-    /// `task-x.agent.allowTools`. Grok owns its approvals, so this list cannot skip a prompt.
+    /// `cortex.agent.allowTools`. Grok owns its approvals, so this list cannot skip a prompt.
     /// A non-empty `denyTools` still turns bypass and always-approve off.
     #[serde(default)]
     #[expect(dead_code, reason = "Grok owns approvals; allowTools is accepted from the client")]
@@ -183,7 +183,7 @@ impl Drop for TempPromptFile {
 
 fn write_prompt_file(task_id: &str, text: &str) -> Result<TempPromptFile, String> {
     let safe_id: String = task_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
-    let path = std::env::temp_dir().join(format!("task-x-grok-{}-{}.txt", std::process::id(), safe_id));
+    let path = std::env::temp_dir().join(format!("cortex-grok-{}-{}.txt", std::process::id(), safe_id));
     std::fs::write(&path, text).map_err(|e| format!("could not write prompt file: {e}"))?;
     #[cfg(unix)]
     {

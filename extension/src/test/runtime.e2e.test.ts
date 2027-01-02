@@ -133,7 +133,7 @@ test('ports/list leaves out the client, and ports/stop refuses a process it does
 });
 
 test('ENV_ALLOWLIST forwards macOS, SSH, Vertex/Bedrock, and Chrome socket variables', () => {
-  for (const key of ['TASKX_LOG', 'TASK_X_CHROME_SOCKET', 'SSH_AUTH_SOCK', 'HOME', 'TMPDIR', 'CLAUDE_CODE_USE_VERTEX', 'GOOGLE_CLOUD_PROJECT']) {
+  for (const key of ['TASKX_LOG', 'CORTEX_CHROME_SOCKET', 'SSH_AUTH_SOCK', 'HOME', 'TMPDIR', 'CLAUDE_CODE_USE_VERTEX', 'GOOGLE_CLOUD_PROJECT']) {
     assert.ok(ENV_ALLOWLIST.includes(key), `missing ${key} in ENV_ALLOWLIST`);
   }
 });
@@ -141,7 +141,7 @@ test('ENV_ALLOWLIST forwards macOS, SSH, Vertex/Bedrock, and Chrome socket varia
 test('provider/complete and prompt/refine accept cliFallback without an API provider', { skip: !binary && 'runtime not built' }, async () => {
   const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
-  const dir = mkdtempSync(path.join(tmpdir(), 'taskx-cli-fb-e2e-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'cortex-cli-fb-e2e-'));
   try {
     const cliPath = path.join(dir, 'mock-agy.sh');
     writeFileSync(

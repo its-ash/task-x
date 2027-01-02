@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(60);
-const BRANCH_PREFIX: &str = "task-x/";
+const BRANCH_PREFIX: &str = "cortex/";
 static WORKTREE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -60,7 +60,7 @@ impl Role {
                 "You are a testing subagent working in an isolated git worktree. Add or fix tests for the objective and run them."
             }
             Self::Review => {
-                "You are a code review subagent. Review with read-only tools; report concrete defects with file:line, severity, and confidence. Do not edit. End with a fenced ```task-x-findings block: a JSON array of { \"path\", \"line\", \"severity\": \"error\"|\"warning\"|\"info\", \"message\" }."
+                "You are a code review subagent. Review with read-only tools; report concrete defects with file:line, severity, and confidence. Do not edit. End with a fenced ```cortex-findings block: a JSON array of { \"path\", \"line\", \"severity\": \"error\"|\"warning\"|\"info\", \"message\" }."
             }
             Self::Documentation => {
                 "You are a documentation subagent working in an isolated git worktree. Update documentation to match the code."
@@ -82,7 +82,7 @@ fn git(args: &[&str], cwd: &Path, cancel: &CancellationToken) -> Result<String, 
     argv.extend(crate::tools::git::SAFE_GIT.iter().map(|s| s.to_string()));
     argv.extend(args.iter().map(|s| s.to_string()));
     // Isolate git from the user's global and system config, as the timeline does: a bad
-    // `gpg.format` or a hook must not stop worktree commits that task-x makes itself.
+    // `gpg.format` or a hook must not stop worktree commits that cortex makes itself.
     let o = exec::run_with_env(&argv, cwd, ".", GIT_TIMEOUT, cancel, &[("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null")])
         .map_err(|e| e.message)?;
     if o.success { Ok(o.stdout) } else { Err(format!("git {}: {}", args.first().unwrap_or(&""), o.stderr.trim())) }
@@ -95,12 +95,12 @@ pub fn valid_name(n: &str) -> bool {
 /// Worktrees live outside the workspace (so the index and tools never see them).
 pub fn worktree_dir(repo: &Path, name: &str) -> PathBuf {
     let base = repo.file_name().and_then(|n| n.to_str()).unwrap_or("repo");
-    repo.parent().unwrap_or(repo).join(".task-x-worktrees").join(base).join(name)
+    repo.parent().unwrap_or(repo).join(".cortex-worktrees").join(base).join(name)
 }
 
 /// Git config key that stores a worktree's base commit, so its patch leaves out the base patches.
 fn base_key(name: &str) -> String {
-    format!("branch.{BRANCH_PREFIX}{name}.taskxbase")
+    format!("branch.{BRANCH_PREFIX}{name}.cortexbase")
 }
 
 /// Creates a worktree and applies `base` patches (work of steps this one depends on) as a
@@ -116,7 +116,7 @@ pub fn create_with_base(repo: &Path, name: &str, base: &[String], cancel: &Cance
         for (i, p) in patches.iter().enumerate() {
             static PATCH_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let seq = PATCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let file = std::env::temp_dir().join(format!("task-x-base-{name}-{i}-{}-{seq}.patch", std::process::id()));
+            let file = std::env::temp_dir().join(format!("cortex-base-{name}-{i}-{}-{seq}.patch", std::process::id()));
             std::fs::write(&file, p).map_err(|e| e.to_string())?;
             let res = git(&["apply", "--whitespace=nowarn", &file.to_string_lossy()], &dir, cancel);
             let _ = std::fs::remove_file(&file);
@@ -125,16 +125,16 @@ pub fn create_with_base(repo: &Path, name: &str, base: &[String], cancel: &Cance
         git(&["add", "-A"], &dir, cancel)?;
         let commit = [
             "-c",
-            "user.name=task-x",
+            "user.name=cortex",
             "-c",
-            "user.email=task-x@localhost",
+            "user.email=cortex@localhost",
             "-c",
             "commit.gpgsign=false",
             "commit",
             "-q",
             "--no-verify",
             "-m",
-            "task-x: work of earlier steps",
+            "cortex: work of earlier steps",
         ];
         git(&commit, &dir, cancel)?;
         let sha = git(&["rev-parse", "HEAD"], &dir, cancel)?;
@@ -236,7 +236,7 @@ fn read_text(abs: &Path) -> Result<Option<String>, ()> {
 fn apply_patch(repo: &Path, name: &str, patch: &str, cancel: &CancellationToken) -> Result<(), String> {
     static PATCH_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = PATCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let file = std::env::temp_dir().join(format!("task-x-{name}-{}-{seq}.patch", std::process::id()));
+    let file = std::env::temp_dir().join(format!("cortex-{name}-{}-{seq}.patch", std::process::id()));
     std::fs::write(&file, patch).map_err(|e| e.to_string())?;
     let f = file.to_string_lossy().to_string();
     let res = git(&["apply", "--check", &f], repo, cancel).and_then(|_| git(&["apply", &f], repo, cancel));

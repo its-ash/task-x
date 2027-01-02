@@ -8,7 +8,7 @@ import { RuntimeProcess, findRuntime } from '../out/runtime.js';
 
 const extension = fileURLToPath(new URL('..', import.meta.url));
 const project = resolve(extension, '..');
-const dir = mkdtempSync(join(tmpdir(), 'task-x-bench-'));
+const dir = mkdtempSync(join(tmpdir(), 'cortex-bench-'));
 const root = join(dir, 'workspace');
 const patterns = ['run_calls', 'toolFinished', 'take_steers', 'BackgroundJob', 'run_tests'];
 const query = 'parallel background commands tool execution search agent';

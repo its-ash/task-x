@@ -44,10 +44,10 @@ pub struct Params {
     /// Images attached to the prompt; saved to a temp folder and passed via `-i <FILE>`.
     #[serde(default)]
     pub images: Vec<crate::provider::types::ImageInput>,
-    /// `task-x.agent.denyTools`. A non-empty list turns off `--dangerously-bypass-approvals-and-sandbox`.
+    /// `cortex.agent.denyTools`. A non-empty list turns off `--dangerously-bypass-approvals-and-sandbox`.
     #[serde(default)]
     pub deny_tools: Vec<String>,
-    /// `task-x.agent.allowTools`. Codex owns its approvals, so this list cannot skip a prompt.
+    /// `cortex.agent.allowTools`. Codex owns its approvals, so this list cannot skip a prompt.
     /// A non-empty `denyTools` still turns skip-permissions off.
     #[serde(default)]
     #[expect(dead_code, reason = "Codex owns approvals; allowTools is accepted from the client")]
@@ -158,7 +158,7 @@ fn save_images(images: &[crate::provider::types::ImageInput]) -> Option<(TempIma
     if images.is_empty() {
         return None;
     }
-    let dir = std::env::temp_dir().join(format!("task-x-codex-img-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cortex-codex-img-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let mut paths = Vec::new();
     for (i, img) in images.iter().take(4).enumerate() {

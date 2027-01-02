@@ -1,4 +1,4 @@
-//! MCP server mode (`task-x-runtime --mcp-server --root <dir>`): serves the runtime's tool registry
+//! MCP server mode (`cortex-runtime --mcp-server --root <dir>`): serves the runtime's tool registry
 //! over stdio (newline-delimited JSON-RPC, the MCP stdio transport). The Claude Code engine starts
 //! it so Claude reads, searches, and edits through the same Rust tools as the built-in agent, with
 //! the same protections: workspace-only paths, stale-edit checks, atomic
@@ -19,11 +19,11 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::codec::{FramedRead, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
-pub const SERVER_NAME: &str = "task-x";
-pub const DISABLED_TOOLS_ENV: &str = "TASK_X_DISABLED_TOOLS";
-pub const DENY_TOOLS_ENV: &str = "TASK_X_DENY_TOOLS";
-pub const READ_ONLY_ENV: &str = "TASK_X_READ_ONLY";
-pub const ALLOW_OUTSIDE_EDIT_ENV: &str = "TASK_X_ALLOW_OUTSIDE_EDIT";
+pub const SERVER_NAME: &str = "cortex";
+pub const DISABLED_TOOLS_ENV: &str = "CORTEX_DISABLED_TOOLS";
+pub const DENY_TOOLS_ENV: &str = "CORTEX_DENY_TOOLS";
+pub const READ_ONLY_ENV: &str = "CORTEX_READ_ONLY";
+pub const ALLOW_OUTSIDE_EDIT_ENV: &str = "CORTEX_ALLOW_OUTSIDE_EDIT";
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const MAX_LINE: usize = 32 * 1024 * 1024;
 /// Other processes (builds, the user) change files too; search tools rescan at most this often.
@@ -52,14 +52,14 @@ pub struct McpServer {
     edits: Arc<Mutex<EditLog>>,
     root: PathBuf,
     scanned: Arc<Mutex<Instant>>,
-    /// Serve the tool registry (off with `--no-tools` or `TASK_X_TOOLS=0`: only the approval tool).
+    /// Serve the tool registry (off with `--no-tools` or `CORTEX_TOOLS=0`: only the approval tool).
     tools: bool,
     disabled: HashSet<String>,
-    /// `task-x.agent.denyTools` patterns (`*` suffix allowed).
+    /// `cortex.agent.denyTools` patterns (`*` suffix allowed).
     deny: Vec<String>,
     /// Ask/Plan and `--read-only`: writes and commands are refused.
     read_only: bool,
-    /// `TASK_X_ALLOW_OUTSIDE_EDIT=1`: edit tools may write files outside the workspace that the user owns.
+    /// `CORTEX_ALLOW_OUTSIDE_EDIT=1`: edit tools may write files outside the workspace that the user owns.
     allow_outside_edit: bool,
     /// Where the `approve` tool and forwarded tool calls reach the live runtime (`<addr> <token>`).
     approval: Option<(String, String)>,
@@ -148,7 +148,7 @@ impl McpServer {
         if self.approval.is_some() {
             list.push(json!({
                 "name": APPROVE_TOOL,
-                "description": "Asks the task-x user to approve or deny a tool call. Claude Code calls it for permission prompts.",
+                "description": "Asks the cortex user to approve or deny a tool call. Claude Code calls it for permission prompts.",
                 "inputSchema": { "type": "object", "properties": { "tool_name": { "type": "string" }, "input": { "type": "object" }, "tool_use_id": { "type": "string" } }, "required": ["tool_name", "input"] },
             }));
         }
@@ -250,7 +250,7 @@ impl McpServer {
                 return json!({ "content": [{ "type": "text", "text": "query is required" }], "isError": true });
             };
             let limit = input["limit"].as_u64().unwrap_or(5).clamp(1, 20) as usize;
-            let data_dir = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".task-x"));
+            let data_dir = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cortex"));
             let res = crate::agent::recall::recall(data_dir.as_deref(), &self.root, query, limit);
             return format_tool_ok(name, res);
         }
@@ -298,7 +298,7 @@ impl McpServer {
                 "protocolVersion": p["protocolVersion"].as_str().unwrap_or(LATEST_PROTOCOL),
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Workspace tools from task-x. Use them to read, search, and edit files: edits are atomic, checked against what you last read, and limited to the workspace.",
+                "instructions": "Workspace tools from cortex. Use them to read, search, and edit files: edits are atomic, checked against what you last read, and limited to the workspace.",
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": self.list() })),
@@ -324,7 +324,7 @@ pub async fn serve(root: PathBuf, tools: bool, approval: Option<(String, String)
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[task-x-runtime] mcp server: {e}");
+            eprintln!("[cortex-runtime] mcp server: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -360,7 +360,7 @@ mod tests {
         let s = McpServer::open(root.clone(), true, None).unwrap();
         let init =
             rpc(&s, 1, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t" } })).await;
-        assert_eq!(init["result"]["serverInfo"]["name"], "task-x");
+        assert_eq!(init["result"]["serverInfo"]["name"], "cortex");
         assert!(s.handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).await.is_none());
         let list = rpc(&s, 2, "tools/list", json!({})).await;
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();

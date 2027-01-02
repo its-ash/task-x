@@ -1,6 +1,6 @@
 // Wire types mirroring runtime/src/provider/types.rs and docs/protocol.md.
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const ErrorCode = {
   ParseError: -32700,
@@ -348,7 +348,7 @@ export type Effort = (typeof EFFORTS)[number];
 
 /**
  * `agent/run` `isolated`: a fresh session that knows nothing of other tasks: no `recall`, and the
- * finished task stays out of the recall store. Project memory (`.task-x/memory.md`, `remember`) is
+ * finished task stays out of the recall store. Project memory (`.cortex/memory.md`, `remember`) is
  * kept. Subagents inherit it. Chat tabs send it.
  */
 export interface RunScope {
@@ -365,7 +365,7 @@ export interface EditsScope {
 }
 
 /**
- * `chrome/status` result: whether the task-x Chrome extension answers. `agent/run` and `claude/run`
+ * `chrome/status` result: whether the cortex Chrome extension answers. `agent/run` and `claude/run`
  * take `chrome: true` (Chrome mode) to do the task's web work in that Chrome, asking before every
  * browser call.
  */
@@ -384,7 +384,7 @@ export interface ChromeStatus {
 }
 
 /**
- * One port in use (`ports/list`): a process task-x started (`origin: 'taskX'`: the agent's commands,
+ * One port in use (`ports/list`): a process Cortex started (`origin: 'cortex'`: the agent's commands,
  * Claude Code's shells, MCP servers) or one running in the workspace folder (`'workspace'`).
  * `addresses` are the local addresses it listens on (`*`, `0.0.0.0`, and `::` mean every interface).
  */
@@ -394,7 +394,7 @@ export interface PortInfo {
   pid: number;
   name: string;
   command: string;
-  origin: 'taskX' | 'workspace';
+  origin: 'cortex' | 'workspace';
   cwd?: string;
 }
 
@@ -418,21 +418,21 @@ export interface AgyRunParams {
   effort?: Effort;
   /** `--sandbox`: agy's terminal restrictions. */
   sandbox?: boolean;
-  /** Prefer task-x's Rust MCP tools (index, graph, memory, browser, safe edits). */
+  /** Prefer cortex's Rust MCP tools (index, graph, memory, browser, safe edits). */
   useTaskTools?: boolean;
   /** Task-x tool names disabled in the Tools chip for this window. */
   disabledTools?: string[];
-  /** MCP server names turned off in `task-x.mcp.disabled` (synced to Antigravity's `mcp_config.json`). */
+  /** MCP server names turned off in `cortex.mcp.disabled` (synced to Antigravity's `mcp_config.json`). */
   disabledMcp?: string[];
-  /** Chrome mode: drive the user's Chrome through the task-x `browser` MCP tool. */
+  /** Chrome mode: drive the user's Chrome through the cortex `browser` MCP tool. */
   chrome?: boolean;
   /** Images attached to the prompt; saved to a temp folder exposed via `--add-dir`. */
   images?: ImageInput[];
-  /** `task-x.agent.denyTools`. A non-empty list turns off skip-permissions. */
+  /** `cortex.agent.denyTools`. A non-empty list turns off skip-permissions. */
   denyTools?: string[];
-  /** `task-x.agent.allowTools`. Matching task-x tools never ask. */
+  /** `cortex.agent.allowTools`. Matching cortex tools never ask. */
   allowTools?: string[];
-  /** Auto mode: task-x edit tools may write files outside the workspace that the user owns. */
+  /** Auto mode: cortex edit tools may write files outside the workspace that the user owns. */
   allowOutsideEdit?: boolean;
 }
 
@@ -891,7 +891,7 @@ export interface RewindResult {
 export interface MarketplaceInfo {
   name: string;
   path: string;
-  owner: 'task-x' | 'claude';
+  owner: 'cortex' | 'claude';
   plugins: { name: string; description?: string | null; version?: string | null; source: unknown }[];
 }
 
@@ -906,7 +906,7 @@ export interface MemoryEntry {
   score: number;
 }
 
-/** The hook events (`task-x.hooks`); Claude Code's names (`PreToolUse`, `Stop`, …) are accepted too. */
+/** The hook events (`cortex.hooks`); Claude Code's names (`PreToolUse`, `Stop`, …) are accepted too. */
 export const HOOK_EVENTS = ['beforeTask', 'afterTask', 'beforeTool', 'afterTool', 'beforeEdit', 'afterEdit', 'beforeValidation', 'afterValidation', 'userPromptSubmit', 'stop', 'subagentStop', 'preCompact', 'notification'] as const;
 
 /** One entry of `skills/resolve`: a skill that applies to the prompt, with params filled in. */

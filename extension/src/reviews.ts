@@ -16,7 +16,7 @@ export async function reviews(ctx: vscode.ExtensionContext, chat: ChatViewProvid
     void vscode.window.showWarningMessage('Open a trusted project with the shared runtime enabled.');
     return;
   }
-  const storageKey = 'task-x.reviews';
+  const storageKey = 'cortex.reviews';
   const ids = ctx.workspaceState.get<string[]>(storageKey, []);
   const list = await Promise.all(
     ids.map(async (id) => {
@@ -52,7 +52,7 @@ export async function reviews(ctx: vscode.ExtensionContext, chat: ChatViewProvid
   }
   const { engine, provider: ref, model } = chat.currentSelection;
   if (engine !== 'anvil' || !isProviderRef(ref) || !model) {
-    void vscode.window.showInformationMessage('Select a task-x API or local model for a detached review.');
+    void vscode.window.showInformationMessage('Select a cortex API or local model for a detached review.');
     return;
   }
   const prompt = await vscode.window.showInputBox({
@@ -62,7 +62,7 @@ export async function reviews(ctx: vscode.ExtensionContext, chat: ChatViewProvid
   if (!prompt?.trim() || WorkspaceSync.root() !== root || !vscode.workspace.isTrusted) return;
   const provider = await providerConfigWith(ctx.secrets, ref, model);
   const key = randomBytes(32).toString('hex');
-  const id = `task-x.review.${Date.now()}.${randomBytes(5).toString('hex')}`;
+  const id = `cortex.review.${Date.now()}.${randomBytes(5).toString('hex')}`;
   await ctx.secrets.store(id, key);
   await ctx.workspaceState.update(storageKey, [id, ...ids]);
   const exclude = vscode.workspace.getConfiguration(SECTION).get<string[]>('index.exclude', []);
@@ -79,5 +79,5 @@ export async function reviews(ctx: vscode.ExtensionContext, chat: ChatViewProvid
     },
     { timeoutMs: 4000 },
   );
-  void vscode.window.showInformationMessage('Review started. Use task-x Background Reviews to check the result or stop it.');
+  void vscode.window.showInformationMessage('Review started. Use cortex Background Reviews to check the result or stop it.');
 }

@@ -3,11 +3,11 @@ import { execFile } from 'node:child_process';
 
 const MAX_SUBJECT = 72;
 
-/** Commit subject for a task: `task-x:` and the first line of the request, shortened. */
+/** Commit subject for a task: `cortex:` and the first line of the request, shortened. */
 export function commitSubject(prompt: string): string {
   const line = prompt.split('\n')[0].trim();
-  const short = line.length > MAX_SUBJECT - 'task-x: '.length ? `${line.slice(0, MAX_SUBJECT - 'task-x: '.length - 1)}…` : line;
-  return `task-x: ${short || 'agent changes'}`;
+  const short = line.length > MAX_SUBJECT - 'cortex: '.length ? `${line.slice(0, MAX_SUBJECT - 'cortex: '.length - 1)}…` : line;
+  return `cortex: ${short || 'agent changes'}`;
 }
 
 const git = (cwd: string, args: string[]) =>

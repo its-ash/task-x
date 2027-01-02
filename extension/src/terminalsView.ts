@@ -4,7 +4,7 @@ import type { JsonRpcClient } from './rpc.js';
 import { type ProcGroup, endLine, groupProcs, headerLines, procDescription, procStatusText, shortCommand, toTerminal } from './terminalsFormat.js';
 
 /**
- * The Terminals view in the task-x side bar: every command the agent runs (`run_command`,
+ * The Terminals view in the cortex side bar: every command the agent runs (`run_command`,
  * `run_tests`, `check_build`, ...), grouped by chat, live. Each one opens as a VS Code terminal
  * that shows its output so far and then follows it; the terminal exists only once it is opened, so
  * the terminal panel never fills up with the agent's commands. Ctrl+C in it, or Stop, ends the command.
@@ -63,7 +63,7 @@ class ProcTerminal {
       },
       handleInput: (d) => this.input(d),
     };
-    this.terminal = vscode.window.createTerminal({ name: `task-x: ${shortCommand(proc.command, 40)}`, pty, iconPath: new vscode.ThemeIcon('terminal'), isTransient: true });
+    this.terminal = vscode.window.createTerminal({ name: `cortex: ${shortCommand(proc.command, 40)}`, pty, iconPath: new vscode.ThemeIcon('terminal'), isTransient: true });
   }
 
   private async fill(): Promise<void> {
@@ -114,7 +114,7 @@ class ProcTerminal {
   lost(): void {
     if (this.ended || this.proc.status !== 'running') return;
     this.ended = true;
-    this.writer.fire('\r\n\x1b[2m[the task-x runtime stopped; no more output from this command]\x1b[0m\r\n');
+    this.writer.fire('\r\n\x1b[2m[the cortex runtime stopped; no more output from this command]\x1b[0m\r\n');
   }
 
   private input(d: string): void {
@@ -124,7 +124,7 @@ class ProcTerminal {
     }
     if (this.hinted) return;
     this.hinted = true;
-    this.writer.fire(`\r\n\x1b[2m[this terminal shows a command task-x runs; it takes no input${this.proc.status === 'running' ? '. Ctrl+C stops the command' : ''}]\x1b[0m\r\n`);
+    this.writer.fire(`\r\n\x1b[2m[this terminal shows a command cortex runs; it takes no input${this.proc.status === 'running' ? '. Ctrl+C stops the command' : ''}]\x1b[0m\r\n`);
   }
 
   dispose(): void {
@@ -137,7 +137,7 @@ class ProcTerminal {
 }
 
 export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disposable {
-  static readonly viewId = 'task-x.terminals';
+  static readonly viewId = 'cortex.terminals';
   private readonly changed = new vscode.EventEmitter<Node | undefined | void>();
   readonly onDidChangeTreeData = this.changed.event;
   private readonly countChanged = new vscode.EventEmitter<number>();
@@ -165,12 +165,12 @@ export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disp
     this.tree = vscode.window.createTreeView(TerminalsView.viewId, { treeDataProvider: this, showCollapseAll: true });
     this.subs.push(
       this.tree,
-      vscode.commands.registerCommand('task-x.terminals.open', (n?: Node) => this.open(n)),
-      vscode.commands.registerCommand('task-x.terminals.stop', (n?: Node) => this.stop(n)),
-      vscode.commands.registerCommand('task-x.terminals.copyCommand', (n?: Node) => this.copy(n)),
-      vscode.commands.registerCommand('task-x.terminals.stopAll', () => this.stopAll()),
-      vscode.commands.registerCommand('task-x.terminals.clear', () => this.clear()),
-      vscode.commands.registerCommand('task-x.terminals.refresh', () => this.reload()),
+      vscode.commands.registerCommand('cortex.terminals.open', (n?: Node) => this.open(n)),
+      vscode.commands.registerCommand('cortex.terminals.stop', (n?: Node) => this.stop(n)),
+      vscode.commands.registerCommand('cortex.terminals.copyCommand', (n?: Node) => this.copy(n)),
+      vscode.commands.registerCommand('cortex.terminals.stopAll', () => this.stopAll()),
+      vscode.commands.registerCommand('cortex.terminals.clear', () => this.clear()),
+      vscode.commands.registerCommand('cortex.terminals.refresh', () => this.reload()),
     );
     if (titlesChanged) this.subs.push(titlesChanged(() => this.refresh()));
   }
@@ -201,7 +201,7 @@ export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disp
       this.open({ kind: 'proc', proc: match });
       return true;
     }
-    void vscode.commands.executeCommand('task-x.terminals.focus');
+    void vscode.commands.executeCommand('cortex.terminals.focus');
     return false;
   }
 
@@ -259,7 +259,7 @@ export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disp
       this.attach(client);
       await this.load(client);
     } catch (e) {
-      void vscode.window.showErrorMessage(`task-x: listing the terminals failed: ${message(e)}`);
+      void vscode.window.showErrorMessage(`cortex: listing the terminals failed: ${message(e)}`);
     }
   }
 
@@ -275,7 +275,7 @@ export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disp
       this.refreshTimer = undefined;
       const running = [...this.procs.values()].filter((p) => p.status === 'running').length;
       this.tree.badge = running ? { value: running, tooltip: `${running} command${running === 1 ? '' : 's'} running` } : undefined;
-      void vscode.commands.executeCommand('setContext', 'task-x.terminalsRunning', running > 0);
+      void vscode.commands.executeCommand('setContext', 'cortex.terminalsRunning', running > 0);
       if (running && !this.tick) this.tick = setInterval(() => this.tree.visible && this.changed.fire(), TICK_MS);
       if (!running && this.tick) {
         clearInterval(this.tick);
@@ -315,7 +315,7 @@ export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disp
     tip.appendText(`Started ${new Date(p.startedMs).toLocaleTimeString()}${p.endedMs ? `, ended ${new Date(p.endedMs).toLocaleTimeString()}` : ''}`);
     item.tooltip = tip;
     item.contextValue = p.status === 'running' ? 'proc:run' : 'proc';
-    item.command = { command: 'task-x.terminals.open', title: 'Open Terminal', arguments: [n] };
+    item.command = { command: 'cortex.terminals.open', title: 'Open Terminal', arguments: [n] };
     return item;
   }
 
@@ -329,7 +329,7 @@ export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disp
     const p = this.pick(n);
     const client = this.client;
     if (!p) return;
-    if (!client) return void vscode.window.showInformationMessage('task-x: that command ran in a runtime that has stopped; its output is gone.');
+    if (!client) return void vscode.window.showInformationMessage('cortex: that command ran in a runtime that has stopped; its output is gone.');
     let t = this.terms.get(p.id);
     if (!t) {
       const made: ProcTerminal = new ProcTerminal(
@@ -350,7 +350,7 @@ export class TerminalsView implements vscode.TreeDataProvider<Node>, vscode.Disp
     try {
       await this.client?.request<{ stopped: boolean }>('procs/stop', { id });
     } catch (e) {
-      void vscode.window.showErrorMessage(`task-x: stopping the command failed: ${message(e)}`);
+      void vscode.window.showErrorMessage(`cortex: stopping the command failed: ${message(e)}`);
     }
   }
 

@@ -1,4 +1,4 @@
-//! The commands task-x runs for the agent (`run_command`, `run_tests`, `check_build`, ...), kept
+//! The commands cortex runs for the agent (`run_command`, `run_tests`, `check_build`, ...), kept
 //! with their live output so a client can show each one as a terminal: `procs/list`,
 //! `procs/output`, `procs/stop`, `procs/clear`, and the notifications `procs/started`,
 //! `procs/output`, and `procs/ended`.

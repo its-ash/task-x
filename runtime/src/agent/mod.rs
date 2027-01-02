@@ -238,12 +238,12 @@ pub struct RunParams {
     #[serde(default)]
     pub embeddings: Option<ProviderConfig>,
     /// A fresh session that knows nothing of other tasks: no `recall` of earlier tasks, and the
-    /// finished task is not added to the recall store. Project memory (`.task-x/memory.md`,
+    /// finished task is not added to the recall store. Project memory (`.cortex/memory.md`,
     /// `remember`) stays: it holds facts about the project, not other conversations. Its subagents
     /// inherit it (they still get the lead's context).
     #[serde(default)]
     pub isolated: bool,
-    /// Chrome mode: web work goes to the user's Chrome through the task-x extension. `browser` is
+    /// Chrome mode: web work goes to the user's Chrome through the cortex extension. `browser` is
     /// offered from the start and uses only that Chrome, other browser tools (chrome-devtools,
     /// Playwright, Puppeteer MCP servers) are left out, and every `browser` call asks the user
     /// (no mode or allow list approves it). Its subagents inherit it.
@@ -820,7 +820,7 @@ fn changes_files(name: &str) -> bool {
     }
 }
 
-/// An MCP tool that drives a browser other than the user's Chrome through the task-x extension
+/// An MCP tool that drives a browser other than the user's Chrome through the cortex extension
 /// (chrome-devtools, Playwright, Puppeteer, VS Code's copies of them): left out in Chrome mode.
 fn other_browser_tool(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -1527,7 +1527,7 @@ impl Run {
             if repair_history(&mut self.rec.messages) > 0 {
                 self.emit(json!({
                     "type": "warning",
-                    "message": "The earlier history was missing tool results (the run was interrupted). task-x filled them in and continues.",
+                    "message": "The earlier history was missing tool results (the run was interrupted). cortex filled them in and continues.",
                 }));
                 self.save();
             }
@@ -1616,7 +1616,7 @@ impl Run {
 
     /// Puts the questions to the user and waits for the answers (or a dismissal).
     async fn ask(&self, call: &ToolCall, qs: &[Question]) -> Value {
-        let note = json!({ "taskId": self.rec.id, "kind": "question", "message": qs.first().map_or("task-x has a question", |q| q.text.as_str()) });
+        let note = json!({ "taskId": self.rec.id, "kind": "question", "message": qs.first().map_or("cortex has a question", |q| q.text.as_str()) });
         let _ = self.hook_event(hooks::Event::Notification, None, note, None).await;
         let req = AskRequest { task_id: self.rec.id.clone(), call_id: call.id.clone(), questions: qs.to_vec() };
         activity::asking(&self.rec.id, true);
@@ -1651,7 +1651,7 @@ impl Run {
                 Ok(())
             }
             Decision::Ask => {
-                let note = json!({ "taskId": self.rec.id, "kind": "approval", "tool": name, "message": format!("task-x needs your approval to run {name}") });
+                let note = json!({ "taskId": self.rec.id, "kind": "approval", "tool": name, "message": format!("cortex needs your approval to run {name}") });
                 let _ = self.hook_event(hooks::Event::Notification, Some(name), note, None).await;
                 let req = ApprovalRequest {
                     task_id: self.rec.id.clone(),
@@ -3300,7 +3300,7 @@ impl Run {
                 // A tool call cut off at the output limit (or malformed): ask for it again, smaller.
                 Err(e) if e.kind == ErrorKind::BadToolCall && bad_calls < MAX_CUT_OFFS => {
                     bad_calls += 1;
-                    self.emit(json!({ "type": "warning", "message": format!("The model's tool call could not be read ({}); task-x asks it to send it again.", e.message) }));
+                    self.emit(json!({ "type": "warning", "message": format!("The model's tool call could not be read ({}); cortex asks it to send it again.", e.message) }));
                     // The history ends with the user's turn (a prompt or tool results): the note
                     // joins it, since some providers refuse two user messages in a row.
                     let note = ContentPart::Text { text: BAD_TOOL_CALL_NUDGE.into() };
@@ -3340,7 +3340,7 @@ impl Run {
                 self.rec.messages.push(Message { role: Role::Assistant, content });
                 self.emit(json!({ "type": "assistantMessage", "text": out.text, "toolCalls": 0 }));
                 self.emit(
-                    json!({ "type": "warning", "message": "The reply reached the model's output limit; task-x asks it to continue." }),
+                    json!({ "type": "warning", "message": "The reply reached the model's output limit; cortex asks it to continue." }),
                 );
                 self.rec.messages.push(Message { role: Role::User, content: vec![ContentPart::Text { text: CONTINUE_NUDGE.into() }] });
                 continue;
@@ -3369,7 +3369,7 @@ impl Run {
                     empty_answers += 1;
                     if empty_answers <= MAX_EMPTY_ANSWERS {
                         self.emit(
-                            json!({ "type": "warning", "message": "The model replied with no text. task-x asks it for the answer." }),
+                            json!({ "type": "warning", "message": "The model replied with no text. cortex asks it for the answer." }),
                         );
                         self.rec
                             .messages
@@ -3822,7 +3822,7 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
     if host.store.data_dir().is_some_and(|d| d.join("docs").is_dir()) {
         tool_specs.push(docs_spec());
     }
-    // Lazy tool list: the core tools, the task-x tools that are not registry tools (subagents,
+    // Lazy tool list: the core tools, the cortex tools that are not registry tools (subagents,
     // questions, skills, summaries), and the tools a skill needs; everything else waits behind
     // find_tool. MCP tools wait too: their schemas are often the largest.
     let mut deferred = Vec::new();
@@ -4576,7 +4576,7 @@ mod tests {
     #[tokio::test]
     async fn a_read_image_reaches_the_model_as_an_image() {
         let root = temp_repo(&[("a.txt", "x\n")]);
-        let dir = std::env::temp_dir().join(format!("task-x-agent-image-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-agent-image-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("panel.png");
         std::fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
@@ -4930,7 +4930,7 @@ mod tests {
     /// and at the end. It can go back to any step, and it exports as one HTML page.
     #[tokio::test]
     async fn a_task_leaves_a_timeline_and_exports_as_html() {
-        // The test store lives in the workspace; a real one does not (`initialize.dataDir`, ~/.task-x).
+        // The test store lives in the workspace; a real one does not (`initialize.dataDir`, ~/.cortex).
         let root = temp_repo(&[("greet.txt", "hi\n"), (".gitignore", ".anvil-data/\n")]);
         let (base, _) = mock(vec![
             sse_tool("c1", "read_file", json!({ "path": "greet.txt" })),
@@ -5170,7 +5170,7 @@ mod tests {
         .unwrap();
         assert_eq!(r.status, Status::Completed);
         assert_eq!(r.final_text, "Completed cleanly.");
-        assert!(std::fs::read_to_string(root.join(".task-x/memory.md")).unwrap().contains("Build: make build"));
+        assert!(std::fs::read_to_string(root.join(".cortex/memory.md")).unwrap().contains("Build: make build"));
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -5994,8 +5994,8 @@ mod tests {
     #[tokio::test]
     async fn project_memory_starts_the_next_task() {
         let root = temp_repo(&[("a.txt", "x\n")]);
-        std::fs::create_dir_all(root.join(".task-x")).unwrap();
-        std::fs::write(root.join(".task-x/memory.md"), "# Project memory\n\n- Tests: cargo test --workspace\n").unwrap();
+        std::fs::create_dir_all(root.join(".cortex")).unwrap();
+        std::fs::write(root.join(".cortex/memory.md"), "# Project memory\n\n- Tests: cargo test --workspace\n").unwrap();
         let (base, seen) = mock(vec![sse_text("I used the saved test command.")]);
         let r = run(
             host(&root, ApprovalDecision::Allow, Arc::default()),
@@ -6015,8 +6015,8 @@ mod tests {
     #[tokio::test]
     async fn an_isolated_run_knows_nothing_of_other_tasks() {
         let root = temp_repo(&[("a.txt", "x\n")]);
-        std::fs::create_dir_all(root.join(".task-x")).unwrap();
-        std::fs::write(root.join(".task-x/memory.md"), "# Project memory\n\n- Tests: cargo test --workspace\n").unwrap();
+        std::fs::create_dir_all(root.join(".cortex")).unwrap();
+        std::fs::write(root.join(".cortex/memory.md"), "# Project memory\n\n- Tests: cargo test --workspace\n").unwrap();
         let names = |req: &Value| -> Vec<String> {
             req["tools"]
                 .as_array()

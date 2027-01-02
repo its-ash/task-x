@@ -128,7 +128,7 @@ pub fn output_tokens(model: &str) -> u32 {
 }
 
 /// Context window in tokens. Conservative: model families with a known larger window, else 128K.
-/// Users can set the exact value (`task-x.context.windowTokens`).
+/// Users can set the exact value (`cortex.context.windowTokens`).
 pub fn context_window(model: &str) -> usize {
     if model.starts_with("gpt-4.1") {
         1_000_000

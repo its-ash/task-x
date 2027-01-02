@@ -7,11 +7,11 @@ flowchart TD
     Index["Workspace Index & Symbol Graph"]
     Edits["Edit Log & Timeline Snapshots"]
     Procs["Process Tracker (procs.rs / ProcTracker)"]
-    McpSrv["task-x MCP Server (--mcp-server)"]
+    McpSrv["Cortex MCP Server (--mcp-server)"]
     Builtin["Built-in Providers (OpenAI, Anthropic, Ollama, Custom)"]
     Claude["Claude Code CLI (claude_cli.rs)"]
     Agy["Antigravity / Gemini CLI (agy_cli.rs)"]
-    Chrome["Chrome Extension Bridge (~/.task-x/chrome.sock)"]
+    Chrome["Chrome Extension Bridge (~/.cortex/chrome.sock)"]
     ExtMcp["External MCP Servers (Claude, VS Code, Copilot, Gemini, Google GenMedia)"]
     Usage["Live Quota Polling (agy /usage, claude /usage)"]
     Chat -->|"agent/run, claude/run, agy/run"| RPC
@@ -22,7 +22,7 @@ flowchart TD
     Builtin -->|"Native Rust tools"| Index
     Builtin -->|"Native Rust tools"| Edits
     Builtin -->|"Native browser tool"| Chrome
-    Claude -->|"--mcp-config (task-x.useTaskXTools)"| McpSrv
+    Claude -->|"--mcp-config (Cortex.useCortexTools)"| McpSrv
     Agy -->|"mcp_config.json (auto-registered)"| McpSrv
     McpSrv --> Index
     McpSrv --> Edits

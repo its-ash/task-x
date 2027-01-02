@@ -1,4 +1,4 @@
-// task-x compare panel. Text is always inserted with textContent.
+// cortex compare panel. Text is always inserted with textContent.
 (() => {
   const vscode = acquireVsCodeApi();
   const grid = document.getElementById('grid');

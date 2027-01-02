@@ -2,7 +2,7 @@
 //! 1. the server answers 401 with `WWW-Authenticate: Bearer resource_metadata="…"`;
 //! 2. the protected-resource metadata names the authorization server, whose metadata gives the
 //!    endpoints (RFC 9728, RFC 8414);
-//! 3. task-x registers itself as a public client (RFC 7591) when the server allows it;
+//! 3. cortex registers itself as a public client (RFC 7591) when the server allows it;
 //! 4. the user signs in in the browser (authorization code with PKCE S256), and the code comes back
 //!    to a one-shot listener on 127.0.0.1;
 //! 5. the code becomes tokens, which the client keeps (VS Code SecretStorage) and sends back with
@@ -189,7 +189,7 @@ async fn register(http: &reqwest::Client, a: &AuthServer, redirect: &str) -> Res
         .clone()
         .ok_or("the authorization server does not allow client registration; put a token in the server's headers instead")?;
     let body = serde_json::json!({
-        "client_name": "task-x",
+        "client_name": "cortex",
         "redirect_uris": [redirect],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
@@ -319,12 +319,12 @@ async fn wait_code(v4: tokio::net::TcpListener, v6: Option<tokio::net::TcpListen
                 "Sign-in failed. You can close this tab.",
             ),
             (Some(code), Some(s), None) if s == state => {
-                (Ok(code.clone()), "Signed in to the MCP server. You can close this tab and return to task-x.")
+                (Ok(code.clone()), "Signed in to the MCP server. You can close this tab and return to cortex.")
             }
             _ => (Err("the sign-in answer did not match this request (state)".to_owned()), "This sign-in link is not valid."),
         };
         let body =
-            format!("<!doctype html><meta charset=utf-8><title>task-x</title><p style=\"font:16px system-ui;margin:3em\">{page}</p>");
+            format!("<!doctype html><meta charset=utf-8><title>cortex</title><p style=\"font:16px system-ui;margin:3em\">{page}</p>");
         let _ = sock
             .write_all(
                 format!(

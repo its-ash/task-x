@@ -214,6 +214,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
+name = "cortex-runtime"
+version = "1.0.0"
+dependencies = [
+ "futures-util",
+ "globset",
+ "ignore",
+ "libc",
+ "regex",
+ "reqwest",
+ "resvg",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "similar",
+ "streaming-iterator",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "tree-sitter",
+ "tree-sitter-go",
+ "tree-sitter-javascript",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+ "url",
+]
+
+[[package]]
 name = "cpufeatures"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1723,38 +1755,6 @@ checksum = "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4"
 dependencies = [
  "core-foundation-sys",
  "libc",
-]
-
-[[package]]
-name = "task-x-runtime"
-version = "0.1.96"
-dependencies = [
- "futures-util",
- "globset",
- "ignore",
- "libc",
- "regex",
- "reqwest",
- "resvg",
- "ring",
- "rustls",
- "serde",
- "serde_json",
- "similar",
- "streaming-iterator",
- "thiserror",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "tree-sitter",
- "tree-sitter-go",
- "tree-sitter-javascript",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
- "url",
 ]
 
 [[package]]

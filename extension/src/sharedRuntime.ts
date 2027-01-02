@@ -32,7 +32,7 @@ export class SharedRuntime {
   private readonly listeners = new Set<(client?: JsonRpcClient) => void>();
   private readonly watches = new Map<string, () => void>();
 
-  start(binary: string, profile: string, dir = path.join(homedir(), '.task-x', 'service')) {
+  start(binary: string, profile: string, dir = path.join(homedir(), '.cortex', 'service')) {
     this.unavailableUntil = 0;
     this.options = { binary, profile, dir };
     return this.ready();

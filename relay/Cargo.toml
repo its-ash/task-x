@@ -1,5 +1,5 @@
 [package]
-name = "task-x-relay"
+name = "cortex-relay"
 version = "1.0.0"
 edition = "2024"
 

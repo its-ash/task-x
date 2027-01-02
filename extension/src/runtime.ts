@@ -4,7 +4,7 @@ import path from 'node:path';
 import { type InitializeParams, type InitializeResult, PROTOCOL_VERSION } from './protocol.js';
 import { JsonRpcClient } from './rpc.js';
 
-const BINARY = 'task-x-runtime';
+const BINARY = 'cortex-runtime';
 const INIT_TIMEOUT_MS = 10_000;
 const SHUTDOWN_TIMEOUT_MS = 3_000;
 // Only these variables reach the runtime; it needs network/proxy/locale settings, not the full host env.
@@ -32,9 +32,9 @@ export const ENV_ALLOWLIST = [
   'SSL_CERT_DIR',
   'ANVIL_LOG',
   'TASKX_LOG',
-  'TASK_X_LOG',
-  'TASK_X_CDP_ENDPOINT',
-  'TASK_X_CHROME_SOCKET',
+  'CORTEX_LOG',
+  'CORTEX_CDP_ENDPOINT',
+  'CORTEX_CHROME_SOCKET',
   'CLAUDE_CODE_USE_VERTEX',
   'CLAUDE_CODE_USE_BEDROCK',
   'CLOUD_ML_REGION',
@@ -59,14 +59,14 @@ function isExecutable(p: string): boolean {
 export function findRuntime(extensionPath: string, configured?: string): string {
   if (configured?.trim()) {
     const p = configured.trim();
-    if (!path.isAbsolute(p)) throw new Error('task-x.runtimePath must be an absolute path');
-    if (!isExecutable(p)) throw new Error(`task-x.runtimePath is not an executable file: ${p}`);
+    if (!path.isAbsolute(p)) throw new Error('cortex.runtimePath must be an absolute path');
+    if (!isExecutable(p)) throw new Error(`cortex.runtimePath is not an executable file: ${p}`);
     return p;
   }
   const target = path.resolve(extensionPath, '..', 'runtime', 'target');
   const candidates = [path.join(extensionPath, 'bin', BINARY), path.join(target, 'release', BINARY), path.join(target, 'debug', BINARY)];
   const found = candidates.find(isExecutable);
-  if (!found) throw new Error(`task-x-runtime not found. Build it with "make build" or set task-x.runtimePath. Looked in:\n${candidates.join('\n')}`);
+  if (!found) throw new Error(`cortex-runtime not found. Build it with "make build" or set cortex.runtimePath. Looked in:\n${candidates.join('\n')}`);
   return found;
 }
 
@@ -121,11 +121,11 @@ export class RuntimeProcess {
   ): Promise<{ runtime: RuntimeProcess; info: InitializeResult }> {
     const env = runtimeEnv();
     // The browser tool's DevTools endpoint: the setting wins over the host environment.
-    if (opts.cdpEndpoint?.trim()) env.TASK_X_CDP_ENDPOINT = opts.cdpEndpoint.trim();
+    if (opts.cdpEndpoint?.trim()) env.CORTEX_CDP_ENDPOINT = opts.cdpEndpoint.trim();
     // Without a DevTools endpoint, the browser tool drives VS Code's integrated browser through this bridge.
     if (opts.vscodeBrowser) {
-      env.TASK_X_VSCODE_BROWSER = opts.vscodeBrowser.url;
-      env.TASK_X_VSCODE_BROWSER_TOKEN = opts.vscodeBrowser.token;
+      env.CORTEX_VSCODE_BROWSER = opts.vscodeBrowser.url;
+      env.CORTEX_VSCODE_BROWSER_TOKEN = opts.vscodeBrowser.token;
     }
     const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true });
     await new Promise<void>((resolve, reject) => {
@@ -144,7 +144,7 @@ export class RuntimeProcess {
     try {
       const info = await runtime.client.request<InitializeResult>(
         'initialize',
-        { protocolVersion: PROTOCOL_VERSION, clientInfo: { name: 'task-x-vscode', version: opts.clientVersion }, dataDir: opts.dataDir, taskScope: opts.taskScope, sandbox: opts.sandbox } satisfies InitializeParams,
+        { protocolVersion: PROTOCOL_VERSION, clientInfo: { name: 'cortex-vscode', version: opts.clientVersion }, dataDir: opts.dataDir, taskScope: opts.taskScope, sandbox: opts.sandbox } satisfies InitializeParams,
         { timeoutMs: INIT_TIMEOUT_MS },
       );
       return { runtime, info };

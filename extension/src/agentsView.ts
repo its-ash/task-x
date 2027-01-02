@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import type { AgentChat, Lane, LaneAction } from './chatView.js';
 
 /**
- * The Agents view in the task-x side bar: the subagents of every chat tab, grouped by chat, with
+ * The Agents view in the cortex side bar: the subagents of every chat tab, grouped by chat, with
  * live state and Show / Open / Message / Stop / Retry / Apply / Discard. The chat view owns the
  * subagents; this view reads them and sends actions back.
  */
@@ -61,7 +61,7 @@ function contextValue(l: Lane): string {
 }
 
 export class AgentsView implements vscode.TreeDataProvider<Node>, vscode.Disposable {
-  static readonly viewId = 'task-x.agents';
+  static readonly viewId = 'cortex.agents';
   private readonly changed = new vscode.EventEmitter<Node | undefined | void>();
   readonly onDidChangeTreeData = this.changed.event;
   private readonly tree: vscode.TreeView<Node>;
@@ -74,19 +74,19 @@ export class AgentsView implements vscode.TreeDataProvider<Node>, vscode.Disposa
     this.subs.push(
       this.tree,
       source.onDidChangeLanes(() => this.refresh()),
-      vscode.commands.registerCommand('task-x.agents.refresh', () => this.refresh()),
-      vscode.commands.registerCommand('task-x.agents.showChat', (n?: Node) => {
+      vscode.commands.registerCommand('cortex.agents.refresh', () => this.refresh()),
+      vscode.commands.registerCommand('cortex.agents.showChat', (n?: Node) => {
         const node = n ?? this.tree.selection[0];
         if (node?.kind === 'chat') void this.source.revealChatTab(node.chat.tabId);
       }),
-      vscode.commands.registerCommand('task-x.agents.show', (n?: Node) => this.act(n, 'show')),
-      vscode.commands.registerCommand('task-x.agents.open', (n?: Node) => this.act(n, 'open')),
-      vscode.commands.registerCommand('task-x.agents.stop', (n?: Node) => this.act(n, 'stop')),
-      vscode.commands.registerCommand('task-x.agents.retry', (n?: Node) => this.act(n, 'retry')),
-      vscode.commands.registerCommand('task-x.agents.apply', (n?: Node) => this.act(n, 'apply')),
-      vscode.commands.registerCommand('task-x.agents.discard', (n?: Node) => this.act(n, 'discard')),
-      vscode.commands.registerCommand('task-x.agents.message', (n?: Node) => this.message(n)),
-      vscode.commands.registerCommand('task-x.agents.stopAll', () => this.stopAll()),
+      vscode.commands.registerCommand('cortex.agents.show', (n?: Node) => this.act(n, 'show')),
+      vscode.commands.registerCommand('cortex.agents.open', (n?: Node) => this.act(n, 'open')),
+      vscode.commands.registerCommand('cortex.agents.stop', (n?: Node) => this.act(n, 'stop')),
+      vscode.commands.registerCommand('cortex.agents.retry', (n?: Node) => this.act(n, 'retry')),
+      vscode.commands.registerCommand('cortex.agents.apply', (n?: Node) => this.act(n, 'apply')),
+      vscode.commands.registerCommand('cortex.agents.discard', (n?: Node) => this.act(n, 'discard')),
+      vscode.commands.registerCommand('cortex.agents.message', (n?: Node) => this.message(n)),
+      vscode.commands.registerCommand('cortex.agents.stopAll', () => this.stopAll()),
     );
     this.refresh();
   }
@@ -108,7 +108,7 @@ export class AgentsView implements vscode.TreeDataProvider<Node>, vscode.Disposa
       const runningChats = chats.filter((c) => c.running).length;
       const running = runningChats + runningSubagents;
       this.tree.badge = running ? { value: running, tooltip: `${running} active agent${running === 1 ? '' : 's'}` } : undefined;
-      void vscode.commands.executeCommand('setContext', 'task-x.agentsRunning', running > 0);
+      void vscode.commands.executeCommand('setContext', 'cortex.agentsRunning', running > 0);
       if (running && !this.tick) this.tick = setInterval(() => this.changed.fire(), TICK_MS);
       if (!running && this.tick) {
         clearInterval(this.tick);
@@ -137,7 +137,7 @@ export class AgentsView implements vscode.TreeDataProvider<Node>, vscode.Disposa
       item.id = `chat:${chat.tabId}`;
       item.iconPath = chat.running
         ? new vscode.ThemeIcon('loading~spin', new vscode.ThemeColor('charts.blue'))
-        : new vscode.ThemeIcon('task-x');
+        : new vscode.ThemeIcon('cortex');
       item.description = chat.lanes.length
         ? running
           ? `${running} running · ${chat.lanes.length} subtask${chat.lanes.length === 1 ? '' : 's'}`
@@ -146,7 +146,7 @@ export class AgentsView implements vscode.TreeDataProvider<Node>, vscode.Disposa
           ? 'Running'
           : 'Idle';
       item.contextValue = chat.running ? 'chat:run' : 'chat';
-      item.command = { command: 'task-x.agents.showChat', title: 'Show Chat', arguments: [n] };
+      item.command = { command: 'cortex.agents.showChat', title: 'Show Chat', arguments: [n] };
       return item;
     }
     const l = n.lane;
@@ -164,7 +164,7 @@ export class AgentsView implements vscode.TreeDataProvider<Node>, vscode.Disposa
     if (l.cost) tip.appendText(`Cost: ${l.cost}\n`);
     item.tooltip = tip;
     item.contextValue = contextValue(l);
-    item.command = { command: 'task-x.agents.show', title: 'Show in Chat', arguments: [n] };
+    item.command = { command: 'cortex.agents.show', title: 'Show in Chat', arguments: [n] };
     return item;
   }
 
@@ -190,7 +190,7 @@ export class AgentsView implements vscode.TreeDataProvider<Node>, vscode.Disposa
     const node = n ?? this.tree.selection[0];
     if (node?.kind !== 'lane') return;
     const text = await vscode.window.showInputBox({
-      title: `task-x: Message ${node.lane.agent || node.lane.name}`,
+      title: `cortex: Message ${node.lane.agent || node.lane.name}`,
       prompt: 'The subtask reads it before its next step. The lead agent does not see it.',
       placeHolder: 'For example: also cover the error path',
       validateInput: (v) => (v.length > 4000 ? 'At most 4000 characters' : undefined),

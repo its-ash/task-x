@@ -24,7 +24,7 @@ export const PREVIEW_SIZE = 320;
  * Absolute paths and paths that climb out of the workspace get no preview.
  */
 export function svgPathFrom(tool: string, ok: boolean, raw: string): string | undefined {
-  const base = (tool.split(' › ').pop() ?? tool).replace(/^mcp__task-x__/, '');
+  const base = (tool.split(' › ').pop() ?? tool).replace(/^mcp__cortex__/, '');
   if (!ok || base !== 'render_svg') return undefined;
   const m = /\\?"path\\?"\s*:\s*\\?"((?:[^"\\]|\\\\)+?)\\?"/.exec(raw);
   const path = m?.[1].replace(/\\\\/g, '\\');

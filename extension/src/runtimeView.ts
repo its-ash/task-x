@@ -5,7 +5,7 @@ import { SECTION } from './config.js';
 export class RuntimeView implements vscode.TreeDataProvider<vscode.TreeItem>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeTreeData = this.changed.event;
-  private readonly view = vscode.window.createTreeView('task-x.runtime', { treeDataProvider: this });
+  private readonly view = vscode.window.createTreeView('cortex.runtime', { treeDataProvider: this });
   private readonly timer = setInterval(() => {
     if (this.view.visible) this.changed.fire();
   }, 5000);

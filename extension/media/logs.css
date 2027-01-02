@@ -1,4 +1,4 @@
-/* task-x logs — Native VS Code Panel styling. */
+/* cortex logs — Native VS Code Panel styling. */
 body {
   --c-trace: var(--outline);
   --c-debug: var(--debug);

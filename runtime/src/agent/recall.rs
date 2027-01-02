@@ -1,6 +1,6 @@
 //! Cross-session memory: a searchable log of what earlier tasks in a workspace did. Each finished
 //! task adds an entry (its request, its answer, and the files it changed) to
-//! `<dataDir>/memory/<workspace hash>.jsonl`; the notes in `.task-x/memory.md` are searched too.
+//! `<dataDir>/memory/<workspace hash>.jsonl`; the notes in `.cortex/memory.md` are searched too.
 //! `recall` ranks entries with BM25. The log keeps the newest `MAX_ENTRIES`.
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ const B: f64 = 0.75;
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub id: String,
-    /// `task` (a finished task) or `note` (a line of `.task-x/memory.md`).
+    /// `task` (a finished task) or `note` (a line of `.cortex/memory.md`).
     pub kind: String,
     pub title: String,
     pub text: String,
@@ -140,7 +140,7 @@ pub fn search<'a>(entries: &'a [Entry], query: &str, limit: usize) -> Vec<(f64, 
     scored
 }
 
-/// The notes of `.task-x/memory.md` as entries, so `recall` finds them too.
+/// The notes of `.cortex/memory.md` as entries, so `recall` finds them too.
 pub fn notes(root: &Path) -> Vec<Entry> {
     crate::tools::memory::load(root)
         .map(|m| {
@@ -189,10 +189,10 @@ mod tests {
 
     #[test]
     fn keeps_tasks_and_finds_them_by_words_and_files() {
-        let dir = std::env::temp_dir().join(format!("task-x-recall-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cortex-recall-{}", std::process::id()));
         let root = dir.join("ws");
-        std::fs::create_dir_all(root.join(".task-x")).unwrap();
-        std::fs::write(root.join(".task-x/memory.md"), "# Project memory\n\n- Tests: cargo test in runtime\n").unwrap();
+        std::fs::create_dir_all(root.join(".cortex")).unwrap();
+        std::fs::write(root.join(".cortex/memory.md"), "# Project memory\n\n- Tests: cargo test in runtime\n").unwrap();
         let f = file(&dir, &root);
         add(&f, "t1", "Fix the login redirect", "The redirect loop came from the session cookie path.", &["src/auth/session.rs".into()])
             .unwrap();

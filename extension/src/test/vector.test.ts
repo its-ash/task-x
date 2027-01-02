@@ -8,7 +8,7 @@ test('a finished render_svg call names the SVG to preview', () => {
   assert.equal(svgPathFrom('designer › render_svg', true, raw), 'assets/logo/acme.svg', 'a subagent call');
   // Claude Code calls it over MCP: the JSON arrives inside a text block, with escaped quotes.
   const mcp = JSON.stringify([{ type: 'text', text: raw }]);
-  assert.equal(svgPathFrom('mcp__task-x__render_svg', true, mcp), 'assets/logo/acme.svg');
+  assert.equal(svgPathFrom('mcp__cortex__render_svg', true, mcp), 'assets/logo/acme.svg');
 });
 
 test('no preview for failures, other tools, or paths outside the workspace', () => {

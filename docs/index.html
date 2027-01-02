@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>task-x - Model-agnostic coding agent for VS Code and mobile</title>
-<meta name="description" content="A coding agent for VS Code with a Rust runtime, 44 tools, multi-engine support, atomic undo, and a Flutter mobile companion connected through agent.itsash.in." />
+<title>Cortex - Model-agnostic coding agent for VS Code and mobile</title>
+<meta name="description" content="A coding agent for VS Code with a Rust runtime, 44 tools, multi-engine support, atomic undo, and a Flutter mobile companion connected through cortex.itsash.in." />
 <meta name="color-scheme" content="light dark" />
-<meta property="og:title" content="task-x - Coding agent for VS Code and mobile" />
+<meta property="og:title" content="Cortex - Coding agent for VS Code and mobile" />
 <meta property="og:description" content="Your repository, your models, your rules. Rust runtime, 44 tools, sandboxed commands, worktree subagents, and mobile control." />
 <meta property="og:type" content="website" />
 <link rel="icon" href="logo.svg" type="image/svg+xml" />
@@ -16,7 +16,7 @@
 <script>
   (function () {
     var saved = null;
-    try { saved = localStorage.getItem('taskx-theme'); } catch (e) {}
+    try { saved = localStorage.getItem('cortex-theme'); } catch (e) {}
     if (saved === 'light' || saved === 'dark') {
       document.documentElement.style.colorScheme = saved;
       document.documentElement.dataset.theme = saved;
@@ -394,6 +394,37 @@
     .rows p { grid-column: 2; }
   }
 
+  /* ---------- Benchmark section ---------- */
+  .bench-meta {
+    display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    font-size: 13.5px; color: var(--fg-muted); margin-bottom: 24px;
+  }
+  .bench-card {
+    border: 1px solid var(--border); border-radius: var(--r-md);
+    background: var(--surface-elev); box-shadow: var(--shadow-sm); overflow-x: auto;
+  }
+  .bench-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .bench-table th, .bench-table td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); }
+  .bench-table tbody tr:last-child td { border-bottom: 0; }
+  .bench-table th {
+    font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--fg-muted); background: var(--surface); white-space: nowrap;
+  }
+  .bench-table td { vertical-align: top; }
+  .bench-table td b { font-variant-numeric: tabular-nums; }
+  .bench-table .muted { color: var(--fg-muted); font-size: 13px; }
+  .bench-table code { font-family: var(--font-mono); font-size: 12.5px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 2px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 550; border: 1px solid;
+  }
+  .pill.ok {
+    color: var(--ok); border-color: color-mix(in oklch, var(--ok) 40%, transparent);
+    background: color-mix(in oklch, var(--ok) 10%, transparent);
+  }
+  .pill.bad { color: var(--fg-muted); border-color: var(--border-strong); background: var(--track); }
+  .bench-note { font-size: 13px; color: var(--fg-muted); margin-top: 14px; max-width: 72ch; }
+
   /* ---------- Docs compact grid ---------- */
   .docs-grid {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
@@ -434,10 +465,11 @@
   <div class="wrap bar">
     <a class="brand" href="#main">
       <img src="logo.svg" width="26" height="26" alt="" />
-      <span>task-x</span>
+      <span>Cortex</span>
     </a>
     <nav class="nav" aria-label="Main">
       <a class="nav-link" href="#features">Features</a>
+      <a class="nav-link" href="#benchmark">Benchmark</a>
       <a class="nav-link" href="#mobile">Mobile</a>
       <a class="nav-link" href="#architecture" data-hide="sm">Architecture</a>
       <a class="nav-link" href="#safety" data-hide="sm">Safety</a>
@@ -445,7 +477,7 @@
       <button class="btn ghost" id="themeBtn" type="button" aria-label="Toggle light and dark theme">
         <span class="codicon codicon-color-mode" aria-hidden="true"></span>
       </button>
-      <a class="btn ghost" href="https://github.com/its-ash/task-x" aria-label="GitHub repository">
+      <a class="btn ghost" href="https://github.com/its-ash/cortex" aria-label="GitHub repository">
         <span class="codicon codicon-github" aria-hidden="true"></span>
       </a>
     </nav>
@@ -459,13 +491,13 @@
         <p class="hero-kicker">Open source, MIT licensed, bring your own keys</p>
         <h1>A coding agent that stays on your terms.</h1>
         <p class="hero-lede">
-          <strong>task-x</strong> pairs a fast Rust runtime with VS Code and a mobile companion. Run Claude, OpenAI, Antigravity, or local Ollama models with <strong>44 built-in tools</strong>, sandboxed commands, and undo that keeps your own edits.
+          <strong>Cortex</strong> pairs a fast Rust runtime with VS Code and a mobile companion. Run Claude, OpenAI, Antigravity, or local Ollama models with <strong>44 built-in tools</strong>, sandboxed commands, and undo that keeps your own edits.
         </p>
         <div class="cta-row">
-          <a class="btn primary" href="https://github.com/its-ash/task-x/releases/latest">
+          <a class="btn primary" href="https://github.com/its-ash/cortex/releases/latest">
             <span class="codicon codicon-cloud-download" aria-hidden="true"></span>Install for VS Code
           </a>
-          <a class="btn" href="downloads/task-x-mobile.apk" download>
+          <a class="btn" href="downloads/cortex-mobile.apk" download>
             <span class="codicon codicon-device-mobile" aria-hidden="true"></span>Download Android App
           </a>
         </div>
@@ -490,24 +522,24 @@
 
         <div id="panelMac" role="tabpanel" aria-labelledby="tabMac">
 <pre><code><span class="cmt"># install from the latest release</span>
-<span class="pr">$</span> code --install-extension task-x.vsix
+<span class="pr">$</span> code --install-extension Cortex.vsix
 
 <span class="cmt"># or build runtime + extension from source</span>
-<span class="pr">$</span> git clone https://github.com/its-ash/task-x.git
-<span class="pr">$</span> cd task-x &amp;&amp; make install</code></pre>
+<span class="pr">$</span> git clone https://github.com/its-ash/cortex.git
+<span class="pr">$</span> cd Cortex &amp;&amp; make install</code></pre>
         </div>
 
         <div id="panelWin" role="tabpanel" aria-labelledby="tabWin" hidden>
 <pre><code><span class="cmt"># build the Rust runtime and install into VS Code</span>
-<span class="pr">&gt;</span> git clone https://github.com/its-ash/task-x.git
-<span class="pr">&gt;</span> cd task-x
+<span class="pr">&gt;</span> git clone https://github.com/its-ash/cortex.git
+<span class="pr">&gt;</span> cd Cortex
 <span class="pr">&gt;</span> .\scripts\install-windows.ps1</code></pre>
           <p class="foot-note">Requires git, Rust (MSVC), and Node 22+.</p>
         </div>
 
         <div id="panelMob" role="tabpanel" aria-labelledby="tabMob" hidden>
 <pre><code><span class="cmt"># 1. download the Android APK from this page</span>
-https://agent.itsash.in/downloads/task-x-mobile.apk
+https://cortex.itsash.in/downloads/cortex-mobile.apk
 
 <span class="cmt"># 2. in VS Code, click "Pair Mobile" in the status bar</span>
 <span class="cmt"># 3. scan the QR code once; all windows connect</span></code></pre>
@@ -529,7 +561,7 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
             <span class="card-icon"><span class="codicon codicon-plug" aria-hidden="true"></span></span>
             <h3>Three engines, any model</h3>
           </div>
-          <p>Switch per chat tab between the native task-x Rust loop, Claude Code CLI, and Antigravity CLI. Connect OpenAI, Ollama, or any OpenAI-compatible endpoint.</p>
+          <p>Switch per chat tab between the native Cortex Rust loop, Claude Code CLI, and Antigravity CLI. Connect OpenAI, Ollama, or any OpenAI-compatible endpoint.</p>
           <ul>
             <li><strong>Per-task routing</strong> and opt-in fallback models</li>
             <li><strong>API keys</strong> stored in VS Code SecretStorage only</li>
@@ -583,7 +615,7 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
     <div class="wrap">
       <div class="sec-head">
         <h2>Control every VS Code window from your phone</h2>
-        <p>Open five projects on your laptop and monitor or steer all of them live from the Flutter mobile app through <code class="inline-code">agent.itsash.in</code>.</p>
+        <p>Open five projects on your laptop and monitor or steer all of them live from the Flutter mobile app through <code class="inline-code">cortex.itsash.in</code>.</p>
       </div>
 
       <div class="mobile-band">
@@ -613,17 +645,17 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
 
         <div class="relay-card">
           <div class="relay-meta">
-            <strong>task-x Mobile (Android)</strong>
+            <strong>Cortex Mobile (Android)</strong>
             <span class="badge">Flutter + Rust Relay</span>
           </div>
           <ul>
             <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Permanent device token stored in Android Keystore, revocable anytime from VS Code</span></li>
-            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Works across all 3 engines (task-x, Claude Code, Antigravity)</span></li>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Works across all 3 engines (Cortex, Claude Code, Antigravity)</span></li>
             <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Optional Read-Only mode toggle in the VS Code status bar</span></li>
             <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Direct APK download hosted on this server</span></li>
           </ul>
           <div class="relay-actions">
-            <a class="btn primary" href="downloads/task-x-mobile.apk" download>
+            <a class="btn primary" href="downloads/cortex-mobile.apk" download>
               <span class="codicon codicon-cloud-download" aria-hidden="true"></span>Download APK (arm64)
             </a>
           </div>
@@ -704,7 +736,7 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
         <li>
           <span class="codicon codicon-key" aria-hidden="true"></span>
           <h3>Explicit edit modes</h3>
-          <p>Choose <strong>Auto</strong>, <strong>Safe</strong>, or <strong>Ask</strong>. Deny rules in <code class="inline-code">task-x.agent.denyTools</code> always win.</p>
+          <p>Choose <strong>Auto</strong>, <strong>Safe</strong>, or <strong>Ask</strong>. Deny rules in <code class="inline-code">Cortex.agent.denyTools</code> always win.</p>
         </li>
         <li>
           <span class="codicon codicon-globe" aria-hidden="true"></span>
@@ -712,6 +744,37 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
           <p><code class="inline-code">web_fetch</code> allows public hosts only, refusing loopback, private networks, and cloud metadata endpoints across redirects.</p>
         </li>
       </ul>
+    </div>
+  </section>
+
+  <section id="benchmark">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Same prompt, same CLIs — different agent</h2>
+        <p>One identical brief — a five-page website for a fictional agency — given to three coding CLIs alone and to Cortex driving the exact same CLIs. Same prompt, same permission posture, same fresh folder per run, so the differences below are the harness.</p>
+      </div>
+
+      <div class="bench-meta">
+        <span class="badge">1 shared prompt.txt</span>
+        <span class="badge">6 isolated run folders</span>
+        <span class="badge">flags mirrored from runtime/src/*_cli.rs</span>
+        <span class="badge">no skip-permissions on either side</span>
+        <a class="badge" href="https://github.com/its-ash/cortex/tree/main/agent-test">Harness &amp; scripts</a>
+      </div>
+
+      <div class="bench-card">
+        <table class="bench-table">
+          <thead>
+            <tr><th scope="col">Run</th><th scope="col">Pages</th><th scope="col">Checks</th><th scope="col">Time</th><th scope="col">Result</th></tr>
+          </thead>
+          <tbody>
+<!-- BENCH-RESULTS -->
+<!-- /BENCH-RESULTS -->
+          </tbody>
+        </table>
+      </div>
+
+      <p class="bench-note">Each row opens the generated site exactly as the engine left it. Checks are mechanical (five pages, shared nav/footer, contact form validation, portfolio filters, responsive CSS); the design itself you judge with your own eyes. Method and rerun scripts live in the <a href="https://github.com/its-ash/cortex/tree/main/agent-test">agent-test folder</a>.</p>
     </div>
   </section>
 
@@ -740,7 +803,7 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
         </a>
         <a class="doc-link" href="extensibility.md">
           <strong><span class="codicon codicon-mcp" aria-hidden="true"></span>Skills, hooks &amp; MCP</strong>
-          <span>Extend task-x without rebuilding</span>
+          <span>Extend Cortex without rebuilding</span>
         </a>
         <a class="doc-link" href="chrome-bridge.md">
           <strong><span class="codicon codicon-browser" aria-hidden="true"></span>Chrome bridge</strong>
@@ -753,12 +816,12 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
 
 <footer class="site">
   <div class="wrap foot-row">
-    <span>task-x (MIT)</span>
-    <a href="https://github.com/its-ash/task-x">GitHub</a>
-    <a href="https://github.com/its-ash/task-x/releases/latest">Releases</a>
-    <a href="downloads/task-x-mobile.apk" download>Android APK</a>
+    <span>Cortex (MIT)</span>
+    <a href="https://github.com/its-ash/cortex">GitHub</a>
+    <a href="https://github.com/its-ash/cortex/releases/latest">Releases</a>
+    <a href="downloads/cortex-mobile.apk" download>Android APK</a>
     <div class="foot-right">
-      <span>agent.itsash.in</span>
+      <span>cortex.itsash.in</span>
     </div>
   </div>
 </footer>
@@ -771,7 +834,7 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
       var next = cur === 'dark' ? 'light' : 'dark';
       root.dataset.theme = next;
       root.style.colorScheme = next;
-      try { localStorage.setItem('taskx-theme', next); } catch (e) {}
+      try { localStorage.setItem('cortex-theme', next); } catch (e) {}
     });
 
     function wireCopy(btnId, lblId, getText) {
@@ -790,9 +853,9 @@ https://agent.itsash.in/downloads/task-x-mobile.apk
     }
 
     var cmds = {
-      tabMac: 'code --install-extension task-x.vsix',
-      tabWin: 'git clone https://github.com/its-ash/task-x.git\ncd task-x\n.\\scripts\\install-windows.ps1',
-      tabMob: 'https://agent.itsash.in/downloads/task-x-mobile.apk',
+      tabMac: 'code --install-extension Cortex.vsix',
+      tabWin: 'git clone https://github.com/its-ash/cortex.git\ncd Cortex\n.\\scripts\\install-windows.ps1',
+      tabMob: 'https://cortex.itsash.in/downloads/cortex-mobile.apk',
     };
     var activeTab = /windows/i.test(navigator.userAgent) ? 'tabWin' : 'tabMac';
     var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));

@@ -4,7 +4,7 @@
  * VS Code drives its integrated browser through built-in language model tools (`open_browser_page`,
  * `read_page`, `click_element`, ...). Only the extension host can call them, so this serves
  * `POST /invoke { tool, input }` on 127.0.0.1 behind a random bearer token. The runtime finds it
- * through TASK_X_VSCODE_BROWSER and TASK_X_VSCODE_BROWSER_TOKEN. No debug port and no restart needed.
+ * through CORTEX_VSCODE_BROWSER and CORTEX_VSCODE_BROWSER_TOKEN. No debug port and no restart needed.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http';

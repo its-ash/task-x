@@ -1,0 +1,22 @@
+Design and build a modern, responsive five-page website for a fictional digital agency called "Nova Studio".
+
+Pages:
+
+1. **Home:** Hero section, services overview, featured projects, and call to action.
+2. **About:** Company introduction, mission, values, and team.
+3. **Services:** Service cards with descriptions and pricing.
+4. **Portfolio:** Project gallery with category filters.
+5. **Contact:** Contact form, company details, and location.
+
+Requirements:
+
+- Modern, minimal, and professional design.
+- Consistent typography, color palette, and spacing.
+- Fully responsive across desktop, tablet, and mobile.
+- Shared navigation bar and footer.
+- Smooth animations and hover effects.
+- Relevant images and realistic content.
+- Functional navigation, buttons, filters, and form validation.
+- Accessible interface with clean, reusable components.
+
+Choose the visual style, colors, fonts, and layout independently. Deliver a complete, functional website.

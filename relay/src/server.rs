@@ -93,7 +93,7 @@ fn client_ip(headers: &HeaderMap, addr: SocketAddr) -> String {
 
 fn allowed_origin(origin: &HeaderValue) -> bool {
     let Ok(o) = origin.to_str() else { return false };
-    o == "https://agent.itsash.in"
+    o == "https://cortex.itsash.in"
         || o.starts_with("http://127.0.0.1:")
         || o.starts_with("http://localhost:")
         || o.starts_with("http://[::1]:")

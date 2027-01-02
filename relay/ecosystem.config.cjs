@@ -1,8 +1,8 @@
 module.exports = {
   apps: [
     {
-      name: 'task-x-relay',
-      script: './target/release/task-x-relay',
+      name: 'cortex-relay',
+      script: './target/release/cortex-relay',
       cwd: __dirname,
       instances: 1,
       exec_mode: 'fork',

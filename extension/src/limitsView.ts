@@ -11,7 +11,7 @@ const fmtTokens = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(Math.round(n));
 
 export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable {
-  static readonly viewId = 'task-x.limits';
+  static readonly viewId = 'cortex.limits';
   private view?: vscode.WebviewView;
   private readonly subs: vscode.Disposable[] = [];
 
@@ -60,8 +60,8 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
         ['All projects', usage.total],
       ] as const) {
         groups.unshift({
-          brand: 'taskx',
-          vendor: 'task-x',
+          brand: 'cortex',
+          vendor: 'cortex',
           title: `Today · ${title}`,
           subtitle: `UTC · ${v.runs} run${v.runs === 1 ? '' : 's'}`,
           rows: [],
@@ -422,7 +422,7 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
         'stroke-linecap': 'round',
       });
     } else {
-      // task-x 3-bar mark
+      // cortex 3-bar mark
       addPath('M3.92 4.31C3.28 4.95 3.28 6 3.92 6.64L17.36 20.08C18 20.72 19.05 20.72 19.69 20.08L20.08 19.69C20.72 19.05 20.72 18 20.08 17.36L6.64 3.92C6 3.28 4.95 3.28 4.31 3.92Z', { fill: 'currentColor' });
       addPath('M13.72 7.57C13.5 7.78 13.5 8.13 13.72 8.34L15.66 10.28C15.87 10.5 16.22 10.5 16.43 10.28L20.08 6.64C20.72 6 20.72 4.95 20.08 4.31L19.69 3.92C19.05 3.28 18 3.28 17.36 3.92Z', { fill: 'currentColor', opacity: '0.72' });
       addPath('M3.92 17.36C3.28 18 3.28 19.05 3.92 19.69L4.31 20.08C4.95 20.72 6 20.72 6.64 20.08L10.28 16.43C10.5 16.22 10.5 15.87 10.28 15.66L8.34 13.72C8.13 13.5 7.78 13.5 7.57 13.72Z', { fill: 'currentColor' });
@@ -437,7 +437,7 @@ export class LimitsView implements vscode.WebviewViewProvider, vscode.Disposable
       return;
     }
     for (const g of data.groups) {
-      const brand = g.brand || 'taskx';
+      const brand = g.brand || 'cortex';
       const card = el('div', 'card');
       card.dataset.brand = brand;
 

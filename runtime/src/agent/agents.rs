@@ -2,8 +2,8 @@
 //! in the format Claude Code and Copilot use.
 //!
 //! Locations, lowest precedence first (a later file wins on a name clash):
-//! `~/.claude/agents/`, `~/.copilot/agents/`, `~/.task-x/agents/`, then in the workspace
-//! `.claude/agents/`, `.github/agents/`, `.task-x/agents/`, and the `agents/` folder of every
+//! `~/.claude/agents/`, `~/.copilot/agents/`, `~/.cortex/agents/`, then in the workspace
+//! `.claude/agents/`, `.github/agents/`, `.cortex/agents/`, and the `agents/` folder of every
 //! enabled plugin (named `<plugin>:<agent>`).
 //!
 //! ```text
@@ -67,7 +67,7 @@ fn list(v: &str) -> Vec<String> {
     v.trim_matches(['[', ']']).split(',').map(|s| s.trim().trim_matches(['"', '\'']).to_owned()).filter(|s| !s.is_empty()).collect()
 }
 
-/// Tool names Claude Code and Copilot use, mapped to the task-x registry.
+/// Tool names Claude Code and Copilot use, mapped to the cortex registry.
 pub fn map_tool(t: &str) -> Vec<String> {
     let key = t.trim().to_ascii_lowercase();
     let mapped: &[&str] = match key.as_str() {
@@ -180,10 +180,10 @@ fn load_dir(dir: &Path, prefix: &str, rank: u8, out: &mut BTreeMap<String, (u8, 
 
 pub fn user_dirs() -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("HOME") else { return Vec::new() };
-    [".claude", ".copilot", ".task-x"].iter().map(|d| Path::new(&home).join(d).join("agents")).collect()
+    [".claude", ".copilot", ".cortex"].iter().map(|d| Path::new(&home).join(d).join("agents")).collect()
 }
 
-/// Agents that come with task-x: (name, description, tools, instructions). They use the caller's
+/// Agents that come with cortex: (name, description, tools, instructions). They use the caller's
 /// model, so they work with any provider. A file with the same name replaces one.
 const BUILTIN: &[(&str, &str, &[&str], &str)] = &[];
 
@@ -204,7 +204,7 @@ fn builtin(out: &mut BTreeMap<String, (u8, AgentDef)>) {
 }
 
 /// Instructions that need no `read_skill`: each built-in skill the body loads is written in at the
-/// end. For an engine without the task-x skill tools (Claude Code).
+/// end. For an engine without the cortex skill tools (Claude Code).
 pub fn inline_skills(body: &str) -> String {
     let mut out = body.to_owned();
     let mut added = Vec::new();
@@ -235,7 +235,7 @@ pub fn load(workspace: Option<&Path>, user_dirs: &[PathBuf], plugins: &[(String,
         load_dir(u, "", 2, &mut out);
     }
     if let Some(w) = workspace {
-        for d in [".claude/agents", ".github/agents", ".task-x/agents"] {
+        for d in [".claude/agents", ".github/agents", ".cortex/agents"] {
             load_dir(&w.join(d), "", 3, &mut out);
         }
     }
@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn loads_workspace_over_user_and_prefixes_plugin_agents() {
-        let base = std::env::temp_dir().join(format!("task-x-agents-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("cortex-agents-{}", std::process::id()));
         let (user, ws, plug) = (base.join("user"), base.join("ws"), base.join("plug"));
         std::fs::create_dir_all(&user).unwrap();
         std::fs::create_dir_all(ws.join(".claude/agents")).unwrap();

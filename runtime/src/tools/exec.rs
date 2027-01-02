@@ -62,7 +62,7 @@ static SLEEP_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Why a `sleep` command is refused, for every engine and provider: the waiting tools do it
-/// without holding a shell (the Claude Code hook names them with their `mcp__task-x__` prefix).
+/// without holding a shell (the Claude Code hook names them with their `mcp__cortex__` prefix).
 pub const SLEEP_BLOCKED: &str = "Blocked: do not run sleep as a command to wait. Use the waiting tools instead: sleep for a pause of up to 120 seconds; wait_until to wait until a command succeeds (a server is up, a job is done) instead of a sleep-and-poll loop. For a slow command, start it in the background and keep working.";
 
 /// Whether a command line (a shell string, or argv joined with spaces) runs `sleep` to wait.
@@ -389,7 +389,7 @@ pub fn run(argv: &[String], cwd: &Path, cwd_label: &str, timeout: Duration, canc
     run_with_input(argv, cwd, cwd_label, timeout, cancel, None)
 }
 
-/// Like `run`, with extra environment variables. Used for task-x's own git commands, which must
+/// Like `run`, with extra environment variables. Used for cortex's own git commands, which must
 /// ignore a broken user git config (signing, hooks) without changing the user's command environment.
 pub fn run_with_env(
     argv: &[String],
@@ -413,13 +413,13 @@ pub fn hide_env(name: &str) {
     }
 }
 
-/// task-x's own secrets in the environment: `TASK_X_*` (the VS Code browser bridge token, keys
-/// given as `TASK_X_API_KEY`), `TASKX_*`, `ANVIL_*`, and the variables `hide_env` names (the model
+/// cortex's own secrets in the environment: `CORTEX_*` (the VS Code browser bridge token, keys
+/// given as `CORTEX_API_KEY`), `TASKX_*`, `ANVIL_*`, and the variables `hide_env` names (the model
 /// key the terminal client read). Commands, MCP servers, and `${env:…}` in imported MCP settings
 /// never see them. The project's own variables (`GITHUB_TOKEN`, `DATABASE_URL`, …) pass through.
 pub fn private_env(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
-    n.starts_with("TASK_X_")
+    n.starts_with("CORTEX_")
         || n.starts_with("TASKX_")
         || n.starts_with("ANVIL_")
         || HIDDEN_ENV.read().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|h| h.eq_ignore_ascii_case(&n))
@@ -445,7 +445,7 @@ struct Track<'a> {
 
 /// Why a command stopped from the terminal list failed, for the agent.
 pub const STOPPED_FROM_TERMINAL: &str =
-    "The user stopped this command from the task-x Terminals view. Continue with the next step; do not run it again unless the user asks.";
+    "The user stopped this command from the cortex Terminals view. Continue with the next step; do not run it again unless the user asks.";
 
 #[allow(clippy::too_many_arguments)]
 fn spawn_and_wait(
@@ -685,8 +685,8 @@ mod tests {
     }
 
     #[test]
-    fn task_x_secrets_stay_out_of_commands() {
-        assert!(private_env("TASK_X_VSCODE_BROWSER_TOKEN") && private_env("taskx_log") && private_env("ANVIL_KEY"));
+    fn cortex_secrets_stay_out_of_commands() {
+        assert!(private_env("CORTEX_VSCODE_BROWSER_TOKEN") && private_env("cortex_log") && private_env("ANVIL_KEY"));
         assert!(!private_env("GITHUB_TOKEN") && !private_env("PATH"), "the project's own variables pass");
         hide_env("MY_MODEL_KEY_FOR_TEST");
         assert!(private_env("my_model_key_for_test"));

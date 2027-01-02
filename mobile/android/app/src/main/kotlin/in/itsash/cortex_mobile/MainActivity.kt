@@ -1,4 +1,4 @@
-package `in`.itsash.task_x_mobile
+package `in`.itsash.cortex_mobile
 
 import io.flutter.embedding.android.FlutterFragmentActivity
 

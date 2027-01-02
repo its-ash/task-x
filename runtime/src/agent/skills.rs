@@ -1,8 +1,8 @@
 //! Custom skills: reusable task instructions loaded from Markdown files with a small front matter.
 //!
 //! Locations, lowest precedence first (a later file wins on a name clash):
-//! `~/.claude/skills/`, `~/.copilot/skills/`, `~/.anvil/skills/`, `~/.task-x/skills/`, then in the
-//! workspace `.claude/skills/`, `.github/skills/`, `.anvil/skills/`, `.task-x/skills/`, and Copilot prompt files
+//! `~/.claude/skills/`, `~/.copilot/skills/`, `~/.anvil/skills/`, `~/.cortex/skills/`, then in the
+//! workspace `.claude/skills/`, `.github/skills/`, `.anvil/skills/`, `.cortex/skills/`, and Copilot prompt files
 //! `.github/prompts/<name>.prompt.md` (usable as `/name`).
 //! A skill is `<name>.md` or `<name>/SKILL.md`:
 //!
@@ -22,7 +22,7 @@
 //! matches a pattern. `tools` limits the non-read tools available while the skill is active.
 //!
 //! Commands are skills the user runs by hand: `.claude/commands/<name>.md`, `~/.claude/commands/`,
-//! `.task-x/commands/`, and the `commands/` folder of a plugin (`/plugin:name`). Their body may use
+//! `.cortex/commands/`, and the `commands/` folder of a plugin (`/plugin:name`). Their body may use
 //! `$ARGUMENTS` (everything after `/name`) and `$1`…`$9` (its words); `allowed-tools` limits the
 //! tools and `argument-hint` is shown in the menu. They never apply by themselves and are not listed
 //! for the model.
@@ -125,7 +125,7 @@ pub fn parse(text: &str, fallback_name: &str, source: &str) -> Option<Skill> {
     parse_kind(text, fallback_name, source, Kind::Skill)
 }
 
-/// `allowed-tools` as Claude Code writes it: `Bash(git:*), Read, Edit` → task-x tool names.
+/// `allowed-tools` as Claude Code writes it: `Bash(git:*), Read, Edit` → cortex tool names.
 fn allowed_tools(v: &str) -> Vec<String> {
     list(v).iter().map(|t| t.split('(').next().unwrap_or(t).trim().to_owned()).flat_map(|t| super::agents::map_tool(&t)).collect()
 }
@@ -216,7 +216,7 @@ fn load_dir_with(dir: &Path, suffix: &str, kind: Kind, prefix: &str, out: &mut B
     }
 }
 
-/// Commands that come with task-x. A file with the same name (in any folder) replaces one.
+/// Commands that come with cortex. A file with the same name (in any folder) replaces one.
 const BUILTIN: &[(&str, &str, &str, &str)] = &[
     (
         "init",
@@ -268,7 +268,7 @@ const BUILTIN: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// Skills that come with task-x. They are listed for the model, which loads one when it fits; a
+/// Skills that come with cortex. They are listed for the model, which loads one when it fits; a
 /// file with the same name replaces one.
 const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[(
     "vector-design",
@@ -289,7 +289,7 @@ const BUILTIN_SKILLS: &[(&str, &str, &str)] = &[(
 7. Report the files, the concept, and the colours used. Do not paste the whole SVG into the reply.",
 )];
 
-/// The skills that come with task-x: (name, instructions).
+/// The skills that come with cortex: (name, instructions).
 pub fn builtin_skills() -> impl Iterator<Item = (&'static str, &'static str)> {
     BUILTIN_SKILLS.iter().map(|(name, _, body)| (*name, *body))
 }
@@ -351,12 +351,12 @@ pub fn load(workspace: Option<&Path>, user_dirs: &[PathBuf], plugins: &[(String,
         }
     }
     if let Some(w) = workspace {
-        // .anvil/skills is the old name of .task-x/skills; the newer location wins on a clash.
-        for d in [".claude/skills", ".github/skills", ".anvil/skills", ".task-x/skills"] {
+        // .anvil/skills is the old name of .cortex/skills; the newer location wins on a clash.
+        for d in [".claude/skills", ".github/skills", ".anvil/skills", ".cortex/skills"] {
             load_dir(&w.join(d), &mut out);
         }
         load_dir_with(&w.join(".github").join("prompts"), ".prompt.md", Kind::Prompt, "", &mut out);
-        for d in [".claude/commands", ".task-x/commands"] {
+        for d in [".claude/commands", ".cortex/commands"] {
             load_dir_with(&w.join(d), ".md", Kind::Command, "", &mut out);
         }
     }
@@ -365,7 +365,7 @@ pub fn load(workspace: Option<&Path>, user_dirs: &[PathBuf], plugins: &[(String,
 
 pub fn user_dirs() -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("HOME") else { return Vec::new() };
-    [".claude", ".copilot", ".anvil", ".task-x"].iter().map(|d| Path::new(&home).join(d).join("skills")).collect()
+    [".claude", ".copilot", ".anvil", ".cortex"].iter().map(|d| Path::new(&home).join(d).join("skills")).collect()
 }
 
 const MAX_INDEX_CHARS: usize = 16_000;
@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn commands_fill_arguments_and_stay_out_of_the_index() {
-        let base = std::env::temp_dir().join(format!("task-x-commands-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("cortex-commands-{}", std::process::id()));
         let (user, ws, plug) = (base.join("home/.claude/skills"), base.join("ws"), base.join("plug"));
         std::fs::create_dir_all(&user).unwrap();
         std::fs::create_dir_all(base.join("home/.claude/commands")).unwrap();
@@ -567,9 +567,9 @@ mod tests {
     }
 
     #[test]
-    fn task_x_skills_override_the_old_anvil_folder() {
-        let ws = std::env::temp_dir().join(format!("task-x-skill-dirs-{}", std::process::id()));
-        for (d, body) in [(".anvil/skills", "old"), (".task-x/skills", "new")] {
+    fn cortex_skills_override_the_old_anvil_folder() {
+        let ws = std::env::temp_dir().join(format!("cortex-skill-dirs-{}", std::process::id()));
+        for (d, body) in [(".anvil/skills", "old"), (".cortex/skills", "new")] {
             std::fs::create_dir_all(ws.join(d)).unwrap();
             std::fs::write(ws.join(d).join("lint.md"), body).unwrap();
         }

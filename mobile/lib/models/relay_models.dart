@@ -267,7 +267,7 @@ class RelayAlert {
         workspaceName: (j['workspaceName'] ?? 'VS Code').toString(),
         tabId: j['tabId']?.toString(),
         kind: (j['kind'] ?? 'info').toString(),
-        title: (j['title'] ?? 'task-x').toString(),
+        title: (j['title'] ?? 'Cortex').toString(),
         body: (j['body'] ?? '').toString(),
         ts: (j['ts'] as num?)?.toInt() ?? 0,
       );

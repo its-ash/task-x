@@ -34,7 +34,7 @@ class NotificationService {
           ]
         : null;
     final android = AndroidNotificationDetails(
-      high ? 'task_x_urgent' : 'task_x_updates',
+      high ? 'cortex_urgent' : 'cortex_updates',
       high ? 'Approvals & Questions' : 'Task Updates',
       channelDescription: high
           ? 'Alerts when an agent needs your approval or reply'

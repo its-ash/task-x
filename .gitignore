@@ -11,3 +11,8 @@ runtime/target/
 *.log
 extension/media/codicons/
 extension/media/vendor/
+agent-test/runs/
+agent-test/.data/
+agent-test/results.json
+agent-test/report/index.html
+.agent-test/

@@ -50,14 +50,14 @@ async function taskScope(ctx:vscode.ExtensionContext) {
   const root=WorkspaceSync.root();
   if(!root)return undefined;
   const scope=createHash('sha256').update(await realpath(root)).digest('hex');
-  const marker='task-x.scoped.'+scope;
+  const marker='cortex.scoped.'+scope;
   if(!ctx.workspaceState.get(marker)){
     const folder=ctx.globalStorageUri.fsPath;
     const dir=path.join(folder,'tasks-'+scope);
     await mkdir(dir,{recursive:true,mode:0o700});
-    const tabs=ctx.workspaceState.get<{tabs?:{taskId?:string}[]}>('task-x.tabs')?.tabs ?? [];
-    const history=ctx.workspaceState.get<{id?:string}[]>('task-x.chats',[]);
-    const ids=new Set([ctx.workspaceState.get<string>('task-x.taskId'),...tabs.map(t=>t.taskId),...history.map(h=>h.id)]);
+    const tabs=ctx.workspaceState.get<{tabs?:{taskId?:string}[]}>('cortex.tabs')?.tabs ?? [];
+    const history=ctx.workspaceState.get<{id?:string}[]>('cortex.chats',[]);
+    const ids=new Set([ctx.workspaceState.get<string>('cortex.taskId'),...tabs.map(t=>t.taskId),...history.map(h=>h.id)]);
     for(const id of ids){
       if(!id || !/^[a-zA-Z0-9_-]{1,64}$/.test(id))continue;
       try {await copyFile(path.join(folder,'tasks',id+'.json'),path.join(dir,id+'.json'),constants.COPYFILE_EXCL);}
@@ -72,9 +72,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
   initChoice(ctx.workspaceState);
   const settingKeys = Object.keys(ctx.extension.packageJSON.contributes?.configuration?.properties ?? {}).map((k) => k.slice(SECTION.length + 1));
   void migrateSettings(settingKeys).then((n) => {
-    if (n) void vscode.window.showInformationMessage(`task-x moved ${n} setting(s) from "task-x." to "task-x.".`);
+    if (n) void vscode.window.showInformationMessage(`cortex moved ${n} setting(s) from "cortex." to "cortex.".`);
   });
-  const raw = vscode.window.createOutputChannel('task-x', { log: true });
+  const raw = vscode.window.createOutputChannel('cortex', { log: true });
   const logs = new LogView(ctx, () => raw.show(true));
   // Every Output channel line also goes to the Logs panel.
   const out = new Proxy(raw, {
@@ -110,7 +110,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       const h = await rt.client.request<{ hooks: number; workspaceHooks: number }>('config/hooks', { hooks: own, workspaceSettingHooks: fromWorkspace, workspaceTrusted });
       if (h.hooks) out.info(`hooks: ${h.hooks} (${h.workspaceHooks} from .anvil/hooks.json)`);
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x hooks: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex hooks: ${describeError(e)}`);
     }
     try {
       // Plugin folders from settings (absolute paths only) and the plugins turned off.
@@ -134,7 +134,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       setExtensionServers(lmToolsServer(lmHost));
       // Refreshes the MCP servers of installed Claude Code plugins (empty without the CLI).
       await plugins();
-      // Inject user-added task-x.mcpServers into Gemini (Antigravity/Gemini CLI), Claude, and Copilot.
+      // Inject user-added cortex.mcpServers into Gemini (Antigravity/Gemini CLI), Claude, and Copilot.
       const ownMcp = c.get<Record<string, McpServer>>('mcpServers', {});
       const cliSync = syncMcpToClis(ownMcp);
       for (const [cli, list] of Object.entries(cliSync.synced)) {
@@ -162,7 +162,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       // No pop-up: the tools chip shows "Needs sign-in", and the user signs in from there.
       if (locked.length) out.info(`MCP ${locked.join(', ')}: ${locked.length > 1 ? 'need' : 'needs'} sign-in`);
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x MCP: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex MCP: ${describeError(e)}`);
     }
   };
   // Settles once the current runtime has the workspace open (or opening it failed). Requests wait
@@ -210,7 +210,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         taskScope: await taskScope(ctx),
         // Commands run in the OS sandbox unless the user turned it off: writes stay inside the workspace.
         sandbox: sandboxOn(),
-        cdpEndpoint: settings().cdpEndpoint || process.env.TASK_X_CDP_ENDPOINT,
+        cdpEndpoint: settings().cdpEndpoint || process.env.CORTEX_CDP_ENDPOINT,
         log: (l) => {
           raw.info(l);
           logs.add(levelOf(l), 'runtime', l);
@@ -266,7 +266,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   chatRef = chat;
   if (runtime?.running) chat.wireClient(runtime.client);
   const bg = new BackgroundTasks(ctx, client, chat, (level, msg) => logs.add(level, 'agent', msg));
-  // Ports taken by what task-x started: polled from a runtime that runs, never starting one.
+  // Ports taken by what cortex started: polled from a runtime that runs, never starting one.
   const portsView = new PortsView(() => (runtime?.running ? runtime.client : undefined), client, (m) => out.info(m));
   // The agent's commands, each one a terminal opened from the Terminals view.
   terminals = new TerminalsView(client, (taskId) => chat.chatTitleForTask(taskId), chat.onDidChangeLanes, (m) => out.info(m));
@@ -280,29 +280,29 @@ export function activate(ctx: vscode.ExtensionContext): void {
   ctx.subscriptions.push(
     chat.onDidChangeLanes(syncActivityBadge),
     terminals.onDidChangeCount(syncActivityBadge),
-    vscode.commands.registerCommand('task-x.openActivity', () => vscode.commands.executeCommand('task-x.agents.focus')),
+    vscode.commands.registerCommand('cortex.openActivity', () => vscode.commands.executeCommand('cortex.agents.focus')),
   );
-  chat.onOpenActivity = () => void vscode.commands.executeCommand('task-x.agents.focus');
+  chat.onOpenActivity = () => void vscode.commands.executeCommand('cortex.agents.focus');
   chat.onOpenTerminal = (taskId, cmd) => terminals?.openForTask(taskId, cmd) ?? false;
   chat.foreignApproval = (req) => bg.approve(req);
   chat.onBusyChange = (busy) => {
     lastUse = Date.now();
     bg.setChatBusy(busy);
   };
-  // task-x.runtime.idleStopMinutes: with no task, Loop Mode wait, or call for that long, the runtime
+  // cortex.runtime.idleStopMinutes: with no task, Loop Mode wait, or call for that long, the runtime
   // stops (and with it its MCP servers and model sessions); the next request starts it again.
   const idleCheck = setInterval(() => {
     const mins = vscode.workspace.getConfiguration(SECTION).get<number>('runtime.idleStopMinutes', 30);
     if (!runtime?.running || chat.busy || chat.loopPending || bg.busy) return void (lastUse = Date.now());
     if (!(typeof mins === 'number' && mins > 0) || Date.now() - lastUse < mins * 60_000) return;
-    out.info(`runtime idle for ${mins} min: stopping it (task-x.runtime.idleStopMinutes); the next request starts it again`);
+    out.info(`runtime idle for ${mins} min: stopping it (cortex.runtime.idleStopMinutes); the next request starts it again`);
     const rt = runtime;
     runtime = undefined;
     void rt.stop();
   }, 60_000);
   ctx.subscriptions.push({ dispose: () => clearInterval(idleCheck) });
-  // Review findings (a task-x-findings or anvil-findings block in the answer) appear in the Problems panel.
-  const findings = vscode.languages.createDiagnosticCollection('task-x-review');
+  // Review findings (a cortex-findings or anvil-findings block in the answer) appear in the Problems panel.
+  const findings = vscode.languages.createDiagnosticCollection('cortex-review');
   // #4: the pending edits inside the editor, scoped strictly to the active chat tab.
   const review = new InlineReview({ keep: (rel) => chat.settle('keep', [rel]), undoFile: (rel) => chat.settle('revert', [rel]), diff: (rel) => chat.diffFile(rel) });
   chat.onPending = (files) => review.update(files);
@@ -313,7 +313,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const findingsByTask = new Map<string, Set<string>>();
   chat.onSummary = (s) => {
     const root = WorkspaceSync.root();
-    if (!root || !/```(?:task-x|anvil)-findings/.test(s.text)) return;
+    if (!root || !/```(?:cortex|anvil)-findings/.test(s.text)) return;
     // Replace only this task's prior diagnostics so concurrent review agents do not wipe each other.
     for (const prev of findingsByTask.get(s.taskId) ?? []) findings.delete(vscode.Uri.parse(prev));
     const byFile = new Map<string, vscode.Diagnostic[]>();
@@ -322,7 +322,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     for (const f of found) {
       const sev = { error: vscode.DiagnosticSeverity.Error, warning: vscode.DiagnosticSeverity.Warning, info: vscode.DiagnosticSeverity.Information }[f.severity];
       const d = new vscode.Diagnostic(new vscode.Range(f.line - 1, 0, f.line - 1, Number.MAX_SAFE_INTEGER), f.message, sev);
-      d.source = 'task-x review';
+      d.source = 'cortex review';
       byFile.set(f.path, [...(byFile.get(f.path) ?? []), d]);
     }
     const uris = new Set<string>();
@@ -336,23 +336,23 @@ export function activate(ctx: vscode.ExtensionContext): void {
   };
   // Indexing status: a status bar item and the chat's index button; both open the project graph.
   const indexItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
-  indexItem.command = 'task-x.showGraph';
+  indexItem.command = 'cortex.showGraph';
   const showIndex = (st: typeof sync.state) => {
     chat.setIndexState(st);
     if (st.state === 'none') return void indexItem.hide();
     if (st.state === 'indexing') {
-      indexItem.text = st.phase === 'graph' ? '$(sync~spin) task-x: building graph' : `$(sync~spin) task-x: indexing ${st.files.toLocaleString()} files`;
+      indexItem.text = st.phase === 'graph' ? '$(sync~spin) cortex: building graph' : `$(sync~spin) cortex: indexing ${st.files.toLocaleString()} files`;
       indexItem.tooltip = `Indexing: ${st.files} files seen, ${st.parsed} parsed (${(st.elapsedMs / 1000).toFixed(1)} s)`;
     } else if (st.state === 'ready') {
       indexItem.text = `$(type-hierarchy) ${st.files.toLocaleString()} files`;
       const g = st.graph;
       indexItem.tooltip = new vscode.MarkdownString(
-        [`**task-x index**: ${st.files.toLocaleString()} files, ${st.symbols.toLocaleString()} symbols`, g ? `Graph: ${g.modules} modules, ${g.importEdges} imports, ${g.referenceEdges} symbol links, ${g.cycles} import cycles` : '', 'Click to open the project graph.']
+        [`**cortex index**: ${st.files.toLocaleString()} files, ${st.symbols.toLocaleString()} symbols`, g ? `Graph: ${g.modules} modules, ${g.importEdges} imports, ${g.referenceEdges} symbol links, ${g.cycles} import cycles` : '', 'Click to open the project graph.']
           .filter(Boolean)
           .join('\n\n'),
       );
     } else {
-      indexItem.text = '$(warning) task-x: index failed';
+      indexItem.text = '$(warning) cortex: index failed';
       indexItem.tooltip = st.error;
     }
     indexItem.show();
@@ -371,10 +371,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
     editorTimer = setTimeout(() => chat.postEditor(), 120);
   };
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  status.command = 'task-x.selectProvider';
+  status.command = 'cortex.selectProvider';
   const displayModel = () => {
-    status.text = `$(task-x) ${chat.modelLabel}`;
-    status.tooltip = 'task-x · ' + chat.modelSource + ' · Select provider or model';
+    status.text = `$(cortex) ${chat.modelLabel}`;
+    status.tooltip = 'cortex · ' + chat.modelSource + ' · Select provider or model';
     status.show();
   };
   ctx.subscriptions.push(chat.modelChanged.event(displayModel));
@@ -396,7 +396,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     });
 
   const selectProvider = async () => {
-    const kind = await pickKind('task-x: Select Provider');
+    const kind = await pickKind('cortex: Select Provider');
     if (!kind) return;
     let models: string[] = [];
     try {
@@ -411,14 +411,14 @@ export function activate(ctx: vscode.ExtensionContext): void {
     if (models.length) {
       const custom = '$(edit) Enter a model id…';
       const pick = await vscode.window.showQuickPick([...models.map((m) => ({ label: m, description: m === current ? 'current' : undefined })), { label: custom }], {
-        title: `task-x: ${refLabel(kind)} model`,
+        title: `cortex: ${refLabel(kind)} model`,
         placeHolder: current || 'Model',
       });
       model = pick?.label === custom ? undefined : pick?.label;
       if (!pick) return;
     }
     model ??= await vscode.window.showInputBox({
-      title: `task-x: ${refLabel(kind)} model`,
+      title: `cortex: ${refLabel(kind)} model`,
       value: current,
       prompt: models.length ? undefined : 'Could not list models from the endpoint; enter the model id.',
       validateInput: (v) => (v.trim() ? undefined : 'Model id is required'),
@@ -428,12 +428,12 @@ export function activate(ctx: vscode.ExtensionContext): void {
     await chat.chooseModel(kind, model.trim());
     if (refNeedsKey(kind) && !(await hasApiKey(ctx.secrets, kind))) {
       const set = await vscode.window.showInformationMessage(`${refLabel(kind)} needs an API key.`, 'Set API Key');
-      if (set) await vscode.commands.executeCommand('task-x.setApiKey', kind);
+      if (set) await vscode.commands.executeCommand('cortex.setApiKey', kind);
     }
   };
 
   const setApiKey = async (arg?: unknown) => {
-    const kind = isProviderRef(arg) ? arg : await pickKind('task-x: Set API Key');
+    const kind = isProviderRef(arg) ? arg : await pickKind('cortex: Set API Key');
     if (!kind) return;
     const key = await vscode.window.showInputBox({
       title: `API key for ${refLabel(kind)}`,
@@ -448,7 +448,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   };
 
   const clearApiKey = async () => {
-    const kind = await pickKind('task-x: Clear API Key');
+    const kind = await pickKind('cortex: Clear API Key');
     if (!kind) return;
     await deleteApiKey(ctx.secrets, kind);
     vscode.window.showInformationMessage(`Removed API key for ${refLabel(kind)}.`);
@@ -466,7 +466,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       out.info(msg);
       (r.modelAvailable === false ? vscode.window.showWarningMessage : vscode.window.showInformationMessage)(msg);
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x connection test failed: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex connection test failed: ${describeError(e)}`);
     }
   };
 
@@ -476,9 +476,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     runtime = undefined;
     try {
       await ensureRuntime();
-      vscode.window.showInformationMessage('task-x runtime restarted.');
+      vscode.window.showInformationMessage('cortex runtime restarted.');
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x runtime failed to start: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex runtime failed to start: ${describeError(e)}`);
     }
   };
 
@@ -494,12 +494,12 @@ export function activate(ctx: vscode.ExtensionContext): void {
       if (!summary) return void vscode.window.showWarningMessage('Open a folder to inspect its context.');
       await showMarkdown(renderSummary(summary));
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex: ${describeError(e)}`);
     }
   };
 
   const previewContext = async () => {
-    const query = await vscode.window.showInputBox({ title: 'task-x: Preview Context', prompt: 'Describe a coding request. task-x shows the files and instructions it would use.' });
+    const query = await vscode.window.showInputBox({ title: 'cortex: Preview Context', prompt: 'Describe a coding request. cortex shows the files and instructions it would use.' });
     if (!query?.trim()) return;
     try {
       const rt = await ensureRuntime();
@@ -508,17 +508,17 @@ export function activate(ctx: vscode.ExtensionContext): void {
       const focus = active ? [WorkspaceSync.relative(active)].filter((p): p is string => !!p) : [];
       await showMarkdown(renderRetrieval(query, await sync.retrieve(query.trim(), focus, limits().contextBudgetTokens)));
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex: ${describeError(e)}`);
     }
   };
 
   const reindex = async () => {
     try {
       const rt = await ensureRuntime();
-      const s = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'task-x: indexing' }, () => sync.open(rt.client));
-      if (s) vscode.window.showInformationMessage(`task-x indexed ${s.stats.files} files and ${s.stats.symbols} symbols.`);
+      const s = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'cortex: indexing' }, () => sync.open(rt.client));
+      if (s) vscode.window.showInformationMessage(`cortex indexed ${s.stats.files} files and ${s.stats.symbols} symbols.`);
     } catch (e) {
-      vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
+      vscode.window.showErrorMessage(`cortex: ${describeError(e)}`);
     }
   };
 
@@ -526,18 +526,18 @@ export function activate(ctx: vscode.ExtensionContext): void {
     out,
     sync,
     vscode.workspace.registerTextDocumentContentProvider(ORIGINAL_SCHEME, originals),
-    vscode.commands.registerCommand('task-x.keepAll', () => chat.settle('keep')),
-    vscode.commands.registerCommand('task-x.undoAll', () => chat.settle('revert')),
-    vscode.commands.registerCommand('task-x.inspectContext', inspectContext),
-    vscode.commands.registerCommand('task-x.previewContext', previewContext),
-    vscode.commands.registerCommand('task-x.reindex', reindex),
+    vscode.commands.registerCommand('cortex.keepAll', () => chat.settle('keep')),
+    vscode.commands.registerCommand('cortex.undoAll', () => chat.settle('revert')),
+    vscode.commands.registerCommand('cortex.inspectContext', inspectContext),
+    vscode.commands.registerCommand('cortex.previewContext', previewContext),
+    vscode.commands.registerCommand('cortex.reindex', reindex),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void service.setProject(WorkspaceSync.root() ?? service.windowId);
       if(runtime) void restartRuntime();
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => runtime && void configureExtensions(runtime)),
     (() => {
-      const w = vscode.workspace.createFileSystemWatcher('**/{.task-x/hooks.json,.task-x/mcp.json,.anvil/hooks.json,.anvil/mcp.json,.mcp.json,.vscode/mcp.json}');
+      const w = vscode.workspace.createFileSystemWatcher('**/{.cortex/hooks.json,.cortex/mcp.json,.anvil/hooks.json,.anvil/mcp.json,.mcp.json,.vscode/mcp.json}');
       const again = () => runtime && void configureExtensions(runtime);
       w.onDidChange(again);
       w.onDidCreate(again);
@@ -545,61 +545,61 @@ export function activate(ctx: vscode.ExtensionContext): void {
       return w;
     })(),
     // Reads every MCP source again (Claude, its plugins, VS Code, Copilot CLI) and starts the servers.
-    vscode.commands.registerCommand('task-x.reloadMcp', async () => configureExtensions(await ensureRuntime(), true)),
-    vscode.commands.registerCommand('task-x.mcpStatus', async () => {
+    vscode.commands.registerCommand('cortex.reloadMcp', async () => configureExtensions(await ensureRuntime(), true)),
+    vscode.commands.registerCommand('cortex.mcpStatus', async () => {
       try {
         const rt = await ensureRuntime();
         const st = await rt.client.request<{ servers: { name: string; running: boolean; onDemand?: boolean; tools: string[]; error?: string; command: string }[] }>('mcp/status');
-        if (!st.servers.length) return void vscode.window.showInformationMessage('task-x: no MCP servers found. Add them in Claude, VS Code (mcp.json), the setting task-x.mcpServers, or .task-x/mcp.json.');
+        if (!st.servers.length) return void vscode.window.showInformationMessage('cortex: no MCP servers found. Add them in Claude, VS Code (mcp.json), the setting cortex.mcpServers, or .cortex/mcp.json.');
         await vscode.window.showQuickPick(
           st.servers.map((sv) => ({
             label: `${sv.running ? '$(pass-filled)' : sv.onDemand ? '$(circle-outline)' : '$(error)'} ${sv.name}`,
             description: sv.command,
             detail: sv.error ?? (sv.running || sv.tools.length ? sv.tools.join(', ') || 'no tools' : sv.onDemand ? 'standby (starts on demand)' : 'no tools'),
           })),
-          { title: 'task-x: MCP Servers' },
+          { title: 'cortex: MCP Servers' },
         );
       } catch (e) {
-        vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
+        vscode.window.showErrorMessage(`cortex: ${describeError(e)}`);
       }
     }),
-    vscode.commands.registerCommand('task-x.mcpSignIn', async (server?: unknown) => signIn((await ensureRuntime()).client, typeof server === 'string' ? server : undefined)),
-    vscode.commands.registerCommand('task-x.mcpSignOut', async (server?: unknown) => {
+    vscode.commands.registerCommand('cortex.mcpSignIn', async (server?: unknown) => signIn((await ensureRuntime()).client, typeof server === 'string' ? server : undefined)),
+    vscode.commands.registerCommand('cortex.mcpSignOut', async (server?: unknown) => {
       const rt = await ensureRuntime();
       await signOut(rt.client, ctx.secrets, () => configureExtensions(rt), typeof server === 'string' ? server : undefined);
     }),
-    vscode.commands.registerCommand('task-x.installPlugin', async () => {
+    vscode.commands.registerCommand('cortex.installPlugin', async () => {
       const rt = await ensureRuntime();
       // A new plugin can bring MCP servers and hooks: the runtime reads them again.
       if (await installPlugin(rt.client, WorkspaceSync.root())) await configureExtensions(rt);
     }),
-    vscode.commands.registerCommand('task-x.addMarketplace', async () => {
-      if (await addMarketplace((await ensureRuntime()).client)) await vscode.commands.executeCommand('task-x.installPlugin');
+    vscode.commands.registerCommand('cortex.addMarketplace', async () => {
+      if (await addMarketplace((await ensureRuntime()).client)) await vscode.commands.executeCommand('cortex.installPlugin');
     }),
-    vscode.commands.registerCommand('task-x.searchMemory', async () => {
+    vscode.commands.registerCommand('cortex.searchMemory', async () => {
       const rt = await ensureRuntime();
-      const query = await vscode.window.showInputBox({ title: 'task-x: Search the memory of earlier tasks', prompt: 'Words from the request, the answer, or a file name' });
+      const query = await vscode.window.showInputBox({ title: 'cortex: Search the memory of earlier tasks', prompt: 'Words from the request, the answer, or a file name' });
       if (!query?.trim()) return;
       const r = await rt.client.request<{ results: { id: string; kind: string; title: string; text: string; files: string[] }[] }>('memory/search', { query, limit: 20 });
-      if (!r.results.length) return void vscode.window.showInformationMessage('task-x: nothing in the memory matches.');
+      if (!r.results.length) return void vscode.window.showInformationMessage('cortex: nothing in the memory matches.');
       const pick = await vscode.window.showQuickPick(
         r.results.map((x) => ({ label: x.title || x.id, description: x.kind, detail: [x.text.slice(0, 200), x.files.slice(0, 5).join(', ')].filter(Boolean).join(' · '), id: x.id, entry: x.kind })),
-        { title: 'task-x: Memory', matchOnDetail: true },
+        { title: 'cortex: Memory', matchOnDetail: true },
       );
       if (pick?.entry === 'task') await chat.openTask(pick.id).catch(() => undefined);
     }),
-    vscode.commands.registerCommand('task-x.listSkills', async () => {
+    vscode.commands.registerCommand('cortex.listSkills', async () => {
       try {
         const rt = await ensureRuntime();
         const skills = await rt.client.request<{ name: string; description: string; source: string; triggers: string[] }[]>('skills/list');
-        if (!skills.length) return void vscode.window.showInformationMessage('task-x: no skills found. Add Markdown files under .anvil/skills/ or ~/.anvil/skills/.');
+        if (!skills.length) return void vscode.window.showInformationMessage('cortex: no skills found. Add Markdown files under .anvil/skills/ or ~/.anvil/skills/.');
         const pick = await vscode.window.showQuickPick(
           skills.map((sk) => ({ label: `/${sk.name}`, description: sk.description, detail: sk.triggers.length ? `triggers: ${sk.triggers.join(', ')}` : sk.source, source: sk.source })),
-          { title: 'task-x: Skills (type /name in chat to use one)' },
+          { title: 'cortex: Skills (type /name in chat to use one)' },
         );
         if (pick) await vscode.window.showTextDocument(vscode.Uri.file(pick.source));
       } catch (e) {
-        vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
+        vscode.window.showErrorMessage(`cortex: ${describeError(e)}`);
       }
     }),
     status,
@@ -621,36 +621,36 @@ export function activate(ctx: vscode.ExtensionContext): void {
       return vscode.Disposable.from(reg, limitsView);
     })(),
     new SymbolLens((text, mode) => chat.submit(text, mode)),
-    vscode.commands.registerCommand('task-x.openChat', () => vscode.commands.executeCommand(`${ChatViewProvider.viewId}.focus`)),
-    vscode.commands.registerCommand('task-x.selectProvider', selectProvider),
+    vscode.commands.registerCommand('cortex.openChat', () => vscode.commands.executeCommand(`${ChatViewProvider.viewId}.focus`)),
+    vscode.commands.registerCommand('cortex.selectProvider', selectProvider),
     vscode.window.registerWebviewViewProvider(LogView.viewId, logs),
-    vscode.commands.registerCommand('task-x.showLogs', () => vscode.commands.executeCommand(`${LogView.viewId}.focus`)),
-    vscode.commands.registerCommand('task-x.clearLogs', () => logs.clear()),
-    vscode.commands.registerCommand('task-x.copySelection', () => chat.copySelection()),
-    vscode.commands.registerCommand('task-x.signIn', () => claudeSignIn(() => chat.refreshStatus())),
-    vscode.commands.registerCommand('task-x.signOut', () => claudeSignOut(() => chat.refreshStatus())),
-    vscode.commands.registerCommand('task-x.addProvider', (kind?: unknown) => ProviderDialog.show(ctx, client, isProviderRef(kind) ? kind : undefined)),
-    vscode.commands.registerCommand('task-x.setApiKey', setApiKey),
-    vscode.commands.registerCommand('task-x.clearApiKey', clearApiKey),
-    vscode.commands.registerCommand('task-x.testConnection', testConnection),
-    vscode.commands.registerCommand('task-x.cancel', () => chat.cancel()),
-    vscode.commands.registerCommand('task-x.clearChat', () => chat.clear()),
-    vscode.commands.registerCommand('task-x.newChat', () => chat.newChat()),
-    vscode.commands.registerCommand('task-x.exportChat', () => chat.exportChat()),
-    vscode.commands.registerCommand('task-x.exportHtml', () => {
+    vscode.commands.registerCommand('cortex.showLogs', () => vscode.commands.executeCommand(`${LogView.viewId}.focus`)),
+    vscode.commands.registerCommand('cortex.clearLogs', () => logs.clear()),
+    vscode.commands.registerCommand('cortex.copySelection', () => chat.copySelection()),
+    vscode.commands.registerCommand('cortex.signIn', () => claudeSignIn(() => chat.refreshStatus())),
+    vscode.commands.registerCommand('cortex.signOut', () => claudeSignOut(() => chat.refreshStatus())),
+    vscode.commands.registerCommand('cortex.addProvider', (kind?: unknown) => ProviderDialog.show(ctx, client, isProviderRef(kind) ? kind : undefined)),
+    vscode.commands.registerCommand('cortex.setApiKey', setApiKey),
+    vscode.commands.registerCommand('cortex.clearApiKey', clearApiKey),
+    vscode.commands.registerCommand('cortex.testConnection', testConnection),
+    vscode.commands.registerCommand('cortex.cancel', () => chat.cancel()),
+    vscode.commands.registerCommand('cortex.clearChat', () => chat.clear()),
+    vscode.commands.registerCommand('cortex.newChat', () => chat.newChat()),
+    vscode.commands.registerCommand('cortex.exportChat', () => chat.exportChat()),
+    vscode.commands.registerCommand('cortex.exportHtml', () => {
       const id = chat.currentTaskId;
-      if (!id) return void vscode.window.showInformationMessage('task-x: there is no conversation in this chat to export yet.');
+      if (!id) return void vscode.window.showInformationMessage('cortex: there is no conversation in this chat to export yet.');
       return exportHtml(client, id);
     }),
-    vscode.commands.registerCommand('task-x.showTimeline', () => showTimeline(client)),
-    vscode.commands.registerCommand('task-x.manageApprovals', () => manageApprovals(client)),
-    vscode.commands.registerCommand('task-x.showActiveAgents', () => showActiveAgents(client, (id) => chat.openTask(id))),
-    vscode.commands.registerCommand('task-x.addDocs', async () => addDocs(await client(), ctx.secrets)),
-    vscode.commands.registerCommand('task-x.removeDocs', async () => removeDocs(await client())),
-    vscode.commands.registerCommand('task-x.undoLast', () => chat.undoLast()),
+    vscode.commands.registerCommand('cortex.showTimeline', () => showTimeline(client)),
+    vscode.commands.registerCommand('cortex.manageApprovals', () => manageApprovals(client)),
+    vscode.commands.registerCommand('cortex.showActiveAgents', () => showActiveAgents(client, (id) => chat.openTask(id))),
+    vscode.commands.registerCommand('cortex.addDocs', async () => addDocs(await client(), ctx.secrets)),
+    vscode.commands.registerCommand('cortex.removeDocs', async () => removeDocs(await client())),
+    vscode.commands.registerCommand('cortex.undoLast', () => chat.undoLast()),
     ...registerEditorCommands(chat, client),
-    vscode.commands.registerCommand('task-x.restartRuntime', restartRuntime),
-    vscode.commands.registerCommand('task-x.openBrowser', async () => {
+    vscode.commands.registerCommand('cortex.restartRuntime', restartRuntime),
+    vscode.commands.registerCommand('cortex.openBrowser', async () => {
       // The agent's browser tool drives a Chrome/Edge over CDP. This starts one with a debug port;
       // the endpoint then comes through the environment to the runtime (config.ts exposes it).
       const configured = normalizeCdpEndpoint(settings().cdpEndpoint || DEFAULT_CDP_ENDPOINT);
@@ -658,30 +658,30 @@ export function activate(ctx: vscode.ExtensionContext): void {
       const chrome = findBrowser({ existsSync: (p) => require('node:fs').existsSync(p) });
       if (!chrome) throw new Error('No Chrome, Edge, or Chromium found. Install one, or start it yourself with --remote-debugging-port.');
       launchBrowser(chrome, port);
-      void vscode.window.showInformationMessage(`task-x: browser started with a debugging port on ${configured}`);
+      void vscode.window.showInformationMessage(`cortex: browser started with a debugging port on ${configured}`);
     }),
     bg,
     findings,
     remote,
-    vscode.commands.registerCommand('task-x.backgroundReviews', () => reviews(ctx,chat).catch(()=>vscode.window.showErrorMessage('Review unavailable. Check the Runtime view and available job slots.'))),
-    vscode.commands.registerCommand('task-x.joinMachine', () => remote.joinMachine()),
-    vscode.commands.registerCommand('task-x.remotePair', () => remote.showPairPanel()),
-    vscode.commands.registerCommand('task-x.remoteToggle', () => remote.toggleMode()),
-    vscode.commands.registerCommand('task-x.runInBackground', () => bg.start()),
-    vscode.commands.registerCommand('task-x.showTasks', () => bg.show()),
+    vscode.commands.registerCommand('cortex.backgroundReviews', () => reviews(ctx,chat).catch(()=>vscode.window.showErrorMessage('Review unavailable. Check the Runtime view and available job slots.'))),
+    vscode.commands.registerCommand('cortex.joinMachine', () => remote.joinMachine()),
+    vscode.commands.registerCommand('cortex.remotePair', () => remote.showPairPanel()),
+    vscode.commands.registerCommand('cortex.remoteToggle', () => remote.toggleMode()),
+    vscode.commands.registerCommand('cortex.runInBackground', () => bg.start()),
+    vscode.commands.registerCommand('cortex.showTasks', () => bg.show()),
     portsView,
-    vscode.commands.registerCommand('task-x.showPorts', () => portsView.show()),
-    vscode.commands.registerCommand('task-x.agyUsage', () => chat.agy.show()),
-    vscode.commands.registerCommand('task-x.claudeUsage', () => chat.claudeUsage.show()),
-    vscode.commands.registerCommand('task-x.codexUsage', () => chat.codexUsage.show()),
-    vscode.commands.registerCommand('task-x.grokUsage', () => chat.grok.show()),
-    vscode.commands.registerCommand('task-x.bestOf', () => runBestOf(ctx, client, chat, bg)),
-    vscode.commands.registerCommand('task-x.clearFindings', () => findings.clear()),
+    vscode.commands.registerCommand('cortex.showPorts', () => portsView.show()),
+    vscode.commands.registerCommand('cortex.agyUsage', () => chat.agy.show()),
+    vscode.commands.registerCommand('cortex.claudeUsage', () => chat.claudeUsage.show()),
+    vscode.commands.registerCommand('cortex.codexUsage', () => chat.codexUsage.show()),
+    vscode.commands.registerCommand('cortex.grokUsage', () => chat.grok.show()),
+    vscode.commands.registerCommand('cortex.bestOf', () => runBestOf(ctx, client, chat, bg)),
+    vscode.commands.registerCommand('cortex.clearFindings', () => findings.clear()),
     indexItem,
     vscode.window.onDidChangeActiveTextEditor(editorChanged),
     vscode.window.onDidChangeTextEditorSelection(editorChanged),
-    vscode.commands.registerCommand('task-x.showGraph', () => GraphPanel.show(ctx, client, sync)),
-    vscode.commands.registerCommand('task-x.openDiagram', async (uri?: vscode.Uri) => {
+    vscode.commands.registerCommand('cortex.showGraph', () => GraphPanel.show(ctx, client, sync)),
+    vscode.commands.registerCommand('cortex.openDiagram', async (uri?: vscode.Uri) => {
       if (uri instanceof vscode.Uri) {
         try {
           const text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
@@ -697,23 +697,23 @@ export function activate(ctx: vscode.ExtensionContext): void {
       const fromDoc = isMmd ? ed.document.getText() : '';
       DiagramPanel.show(ctx, client, sendFromDiagram, selected || fromDoc || undefined, false, !selected && isMmd ? ed.document.uri : undefined);
     }),
-    vscode.commands.registerCommand('task-x.generateFlow', () => DiagramPanel.show(ctx, client, sendFromDiagram, undefined, true)),
-    vscode.commands.registerCommand('task-x.showFileGraph', (uri?: vscode.Uri) => {
+    vscode.commands.registerCommand('cortex.generateFlow', () => DiagramPanel.show(ctx, client, sendFromDiagram, undefined, true)),
+    vscode.commands.registerCommand('cortex.showFileGraph', (uri?: vscode.Uri) => {
       const target = uri instanceof vscode.Uri ? uri : vscode.window.activeTextEditor?.document.uri;
       const rel = target && WorkspaceSync.relative(target);
       GraphPanel.show(ctx, client, sync, rel);
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('task-x.engine') || e.affectsConfiguration('task-x.claudeCode') || e.affectsConfiguration('task-x.agy') || e.affectsConfiguration('task-x.codex') || e.affectsConfiguration('task-x.sandbox.enabled') || e.affectsConfiguration('task-x.agent.editMode') || e.affectsConfiguration('task-x.agent.allowOutsideEdit')) chat.refreshStatus();
+      if (e.affectsConfiguration('cortex.engine') || e.affectsConfiguration('cortex.claudeCode') || e.affectsConfiguration('cortex.agy') || e.affectsConfiguration('cortex.codex') || e.affectsConfiguration('cortex.sandbox.enabled') || e.affectsConfiguration('cortex.agent.editMode') || e.affectsConfiguration('cortex.agent.allowOutsideEdit')) chat.refreshStatus();
       if (e.affectsConfiguration(SECTION)) {
         if (e.affectsConfiguration(`${SECTION}.customProviders`) || providerRefs().some((k) => e.affectsConfiguration(`${SECTION}.${k}.baseUrl`))) chat.invalidateModels();
         refresh();
       }
       // The sandbox switch applies to the next command at once, without a restart.
-      if (e.affectsConfiguration('task-x.sandbox.enabled') && runtime) void runtime.client.request('config/sandbox', { enabled: sandboxOn() }).catch((err) => out.warn(`config/sandbox failed: ${describeError(err)}`));
-      if (e.affectsConfiguration('task-x.runtimePath') && runtime) void restartRuntime();
-      else if (e.affectsConfiguration('task-x.index.exclude') && runtime) void openWorkspace(runtime);
-      else if (['task-x.mcpServers', 'task-x.mcp.import', 'task-x.mcp.disabled', 'task-x.hooks', 'task-x.plugins', 'mcp.servers'].some((k) => e.affectsConfiguration(k)) && runtime) void configureExtensions(runtime);
+      if (e.affectsConfiguration('cortex.sandbox.enabled') && runtime) void runtime.client.request('config/sandbox', { enabled: sandboxOn() }).catch((err) => out.warn(`config/sandbox failed: ${describeError(err)}`));
+      if (e.affectsConfiguration('cortex.runtimePath') && runtime) void restartRuntime();
+      else if (e.affectsConfiguration('cortex.index.exclude') && runtime) void openWorkspace(runtime);
+      else if (['cortex.mcpServers', 'cortex.mcp.import', 'cortex.mcp.disabled', 'cortex.hooks', 'cortex.plugins', 'mcp.servers'].some((k) => e.affectsConfiguration(k)) && runtime) void configureExtensions(runtime);
     }),
     ctx.secrets.onDidChange(() => {
       chat.invalidateModels();

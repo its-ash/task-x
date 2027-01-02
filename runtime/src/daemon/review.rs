@@ -68,7 +68,7 @@ pub(super) fn start(state: &mut State, shared: &Shared, id: &str, key: &str, p: 
             review.finished = Some(Instant::now());
         }
         if let Some(sender) = state.clients.get(&tag).and_then(|c| c.relay.as_ref()).and_then(|link| state.links.get(link)) {
-            let _=sender.try_send(json!({"type":"notify","windowId":tag,"kind":"info","title":"Background review ended","body":"Open Background Reviews in task-x to see its status."}));
+            let _=sender.try_send(json!({"type":"notify","windowId":tag,"kind":"info","title":"Background review ended","body":"Open Background Reviews in cortex to see its status."}));
         }
         state.detach(&tag);
         state.clients.remove(&tag);

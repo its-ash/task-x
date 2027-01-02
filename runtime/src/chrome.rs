@@ -1,10 +1,10 @@
-//! The link between runtimes and the task-x Chrome extension.
+//! The link between runtimes and the cortex Chrome extension.
 //!
 //! Chrome starts this binary as a native messaging host when the extension calls
-//! `chrome.runtime.connectNative("com.taskx.chrome")`; Chrome passes the extension's origin
+//! `chrome.runtime.connectNative("com.cortex.chrome")`; Chrome passes the extension's origin
 //! (`chrome-extension://<id>/`) as the first argument. The host is a hub: it speaks Chrome's
 //! native messaging framing (a 4-byte length in native byte order, then JSON) on stdio, and serves
-//! a Unix socket (`~/.task-x/chrome.sock`, or `TASK_X_CHROME_SOCKET`) that any number of
+//! a Unix socket (`~/.cortex/chrome.sock`, or `CORTEX_CHROME_SOCKET`) that any number of
 //! runtimes connect to. Each runtime sends one JSON request per line; the hub gives each request a
 //! hub-wide id, forwards it to the extension, and routes the reply back to the runtime that asked.
 //! Messages from the extension without an id are events and go to every runtime.
@@ -24,10 +24,10 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWrite
 use tokio::sync::mpsc;
 
 /// The native messaging host name the extension connects to.
-pub const HOST_NAME: &str = "com.taskx.chrome";
+pub const HOST_NAME: &str = "com.cortex.chrome";
 /// The id Chrome gives the unpacked extension in `chrome/`: fixed by the `key` in its manifest.
 pub const EXTENSION_ID: &str = "ifhmkecelafiikilbgjleeopcodpnbfe";
-const SOCKET_ENV: &str = "TASK_X_CHROME_SOCKET";
+const SOCKET_ENV: &str = "CORTEX_CHROME_SOCKET";
 /// Chrome refuses a message from the host larger than 1 MB.
 const MAX_TO_EXTENSION: usize = 1024 * 1024;
 /// Chrome sends at most 64 MB to the host (a full-page screenshot fits).
@@ -40,12 +40,12 @@ pub fn is_host_launch(first_arg: Option<&str>) -> bool {
     first_arg.is_some_and(|a| a.starts_with("chrome-extension://"))
 }
 
-/// Where the hub listens: `TASK_X_CHROME_SOCKET`, else `~/.task-x/chrome.sock`.
+/// Where the hub listens: `CORTEX_CHROME_SOCKET`, else `~/.cortex/chrome.sock`.
 pub fn socket_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(SOCKET_ENV).filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
     }
-    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".task-x").join("chrome.sock"))
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".cortex").join("chrome.sock"))
 }
 
 /// Reads one native messaging frame; `None` when the other side closed the stream.
@@ -234,13 +234,13 @@ async fn serve_client(stream: tokio::net::UnixStream, state: Shared, to_ext: mps
 /// Entry point when Chrome starts the binary: serve the hub on stdio until Chrome closes it.
 pub async fn host_main() -> ExitCode {
     let Some(path) = socket_path() else {
-        eprintln!("[task-x chrome host] no HOME, so there is no place for the socket; set {SOCKET_ENV}");
+        eprintln!("[cortex chrome host] no HOME, so there is no place for the socket; set {SOCKET_ENV}");
         return ExitCode::FAILURE;
     };
     match hub(tokio::io::stdin(), tokio::io::stdout(), &path).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("[task-x chrome host] {e}");
+            eprintln!("[cortex chrome host] {e}");
             ExitCode::FAILURE
         }
     }
@@ -293,7 +293,7 @@ impl Conn {
     }
 }
 
-/// Whether the task-x Chrome extension answers (`chrome/status`): `{ connected, paused, version }`,
+/// Whether the cortex Chrome extension answers (`chrome/status`): `{ connected, paused, version }`,
 /// or `{ connected: false, error }`. Clients show it on their Chrome mode switch.
 pub async fn status() -> Value {
     status_of(Conn::connect().await).await
@@ -301,7 +301,7 @@ pub async fn status() -> Value {
 
 async fn status_of(conn: Option<Conn>) -> Value {
     let Some(mut conn) = conn else {
-        return json!({ "connected": false, "error": "the task-x Chrome extension is not running or not connected" });
+        return json!({ "connected": false, "error": "the cortex Chrome extension is not running or not connected" });
     };
     match conn.call("ping", json!({}), Duration::from_secs(3)).await {
         Ok(v) => json!({
@@ -318,7 +318,7 @@ async fn status_of(conn: Option<Conn>) -> Value {
 fn host_manifest(binary: &Path, ids: &[String]) -> Value {
     json!({
         "name": HOST_NAME,
-        "description": "task-x runtime bridge for the task-x Chrome extension",
+        "description": "cortex runtime bridge for the cortex Chrome extension",
         "path": binary,
         "type": "stdio",
         "allowed_origins": ids.iter().map(|id| format!("chrome-extension://{id}/")).collect::<Vec<_>>(),
@@ -349,7 +349,7 @@ fn host_dirs(home: &Path) -> Vec<(&'static str, PathBuf)> {
     browsers.iter().map(|(name, dir)| (*name, home.join(dir))).collect()
 }
 
-/// `task-x-runtime chrome-install [--path <binary>] [--extension-id <id>]...`: writes the host
+/// `cortex-runtime chrome-install [--path <binary>] [--extension-id <id>]...`: writes the host
 /// manifest for every Chromium browser installed for this user, so the extension can reach the
 /// runtime. `--path` defaults to this binary; extra ids are for copies of the extension loaded
 /// from another folder without the manifest key.
@@ -538,10 +538,10 @@ mod tests {
 
     #[test]
     fn the_host_manifest_allows_only_the_given_extensions() {
-        let m = host_manifest(Path::new("/opt/task-x-runtime"), &[EXTENSION_ID.to_owned()]);
+        let m = host_manifest(Path::new("/opt/cortex-runtime"), &[EXTENSION_ID.to_owned()]);
         assert_eq!(m["name"], HOST_NAME);
         assert_eq!(m["type"], "stdio");
-        assert_eq!(m["path"], "/opt/task-x-runtime");
+        assert_eq!(m["path"], "/opt/cortex-runtime");
         assert_eq!(m["allowed_origins"], json!([format!("chrome-extension://{EXTENSION_ID}/")]));
         assert!(host_dirs(Path::new("/h")).iter().all(|(_, d)| d.starts_with("/h")));
     }

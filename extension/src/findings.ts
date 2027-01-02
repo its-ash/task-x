@@ -8,8 +8,8 @@ export interface Finding {
 }
 
 const MAX_FINDINGS = 200;
-/** The block's language is task-x-findings; anvil-findings is the old name and still parsed. */
-const BLOCK = /```(?:task-x|anvil)-findings[^\n]*\n([\s\S]*?)```/g;
+/** The block's language is cortex-findings; anvil-findings is the old name and still parsed. */
+const BLOCK = /```(?:cortex|anvil)-findings[^\n]*\n([\s\S]*?)```/g;
 
 /** Every finding in the text's anvil-findings blocks. Malformed blocks and entries are skipped. */
 export function parseFindings(text: string): Finding[] {
@@ -37,4 +37,4 @@ export function parseFindings(text: string): Finding[] {
 
 /** The instruction that asks a model for the block. */
 export const FINDINGS_INSTRUCTION =
-  'End your answer with a fenced code block whose language is task-x-findings, holding a JSON array of { "path", "line", "severity": "error"|"warning"|"info", "message" } for each defect (an empty array if there are none). Paths are relative to the workspace root.';
+  'End your answer with a fenced code block whose language is cortex-findings, holding a JSON array of { "path", "line", "severity": "error"|"warning"|"info", "message" } for each defect (an empty array if there are none). Paths are relative to the workspace root.';
