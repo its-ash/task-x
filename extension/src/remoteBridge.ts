@@ -8,7 +8,8 @@ import { SECTION } from './config.js';
 import { qrSvg } from './qrSvg.js';
 
 const SECRET_KEY = 'cortex.remote.auth';
-const DEFAULT_RELAY_URL = 'https://agent.itsash.in';
+const DEFAULT_RELAY_URL = 'https://cortex.itsash.in';
+const LEGACY_RELAY_URL = 'https://agent.itsash.in';
 
 interface StoredAuth {
   serverUrl: string;
@@ -149,6 +150,9 @@ export class RemoteBridge implements vscode.Disposable {
     this.enabled = cfg.inspect<boolean>('remote.enabled')?.globalValue ?? true;
     this.readOnly = cfg.inspect<boolean>('remote.readOnly')?.globalValue ?? false;
     this.auth = await this.loadAuth();
+    if (this.auth?.serverUrl === LEGACY_RELAY_URL && this.serverUrl() === DEFAULT_RELAY_URL) {
+      await this.saveAuth(undefined);
+    }
     if (this.enabled && this.auth) this.connect();
     this.updateStatusBar();
   }
@@ -478,7 +482,9 @@ export class RemoteBridge implements vscode.Disposable {
       const qrPayload = JSON.stringify({ url: auth.serverUrl, code: pair.code });
       this.panel.webview.html = this.pairHtml(auth.serverUrl, pair.code, qrSvg(qrPayload, 220), devices, auth.deviceId, this.panel.webview.cspSource);
     } catch (e) {
-      void vscode.window.showErrorMessage(`cortex Mobile Pairing failed: ${e instanceof Error ? e.message : String(e)}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      const cause = e instanceof Error && e.cause instanceof Error ? ` (${e.cause.message})` : '';
+      void vscode.window.showErrorMessage(`Cortex Mobile Pairing failed: ${msg}${cause}`);
     }
   }
 
