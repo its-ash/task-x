@@ -1,0 +1,114 @@
+@layer reset, tokens, base, components, pages, utilities;
+
+@layer tokens {
+  :root {
+    color-scheme: light dark;
+
+    /* Tonal surfaces (canvas -> surface -> elevated) */
+    --bg-canvas: light-dark(oklch(0.982 0.004 85), oklch(0.155 0.009 255));
+    --bg-surface: light-dark(oklch(0.994 0.002 85), oklch(0.195 0.010 255));
+    --bg-muted: light-dark(oklch(0.948 0.006 85), oklch(0.235 0.011 255));
+    --bg-elevated: light-dark(oklch(0.998 0.001 85), oklch(0.265 0.012 255));
+    --bg-header: light-dark(oklch(0.982 0.004 85 / 0.88), oklch(0.155 0.009 255 / 0.88));
+    --bg-backdrop: oklch(0.14 0.01 255 / 0.56);
+
+    /* Three ink tiers (all WCAG AA compliant) */
+    --ink-primary: light-dark(oklch(0.19 0.012 255), oklch(0.955 0.004 85));
+    --ink-secondary: light-dark(oklch(0.41 0.012 255), oklch(0.76 0.008 255));
+    --ink-tertiary: light-dark(oklch(0.50 0.010 255), oklch(0.66 0.008 255));
+
+    /* Single saturated brand accent: Signal Vermilion */
+    --accent: light-dark(oklch(0.51 0.185 30), oklch(0.69 0.165 34));
+    --accent-hover: light-dark(oklch(0.44 0.185 30), oklch(0.75 0.155 34));
+    --accent-soft: color-mix(in oklch, var(--accent) 12%, transparent);
+    --accent-ink: light-dark(oklch(0.45 0.185 30), oklch(0.78 0.14 34));
+    --on-accent: light-dark(oklch(0.985 0.004 85), oklch(0.155 0.009 255));
+
+    /* Semantic status tokens */
+    --status-ok: light-dark(oklch(0.46 0.13 155), oklch(0.73 0.14 155));
+    --status-ok-soft: color-mix(in oklch, var(--status-ok) 12%, transparent);
+    --status-err: light-dark(oklch(0.50 0.19 24), oklch(0.72 0.17 24));
+    --status-err-soft: color-mix(in oklch, var(--status-err) 12%, transparent);
+
+    /* Structural hairlines */
+    --border-subtle: light-dark(oklch(0.19 0.012 255 / 0.10), oklch(0.955 0.004 85 / 0.11));
+    --border-strong: light-dark(oklch(0.19 0.012 255 / 0.22), oklch(0.955 0.004 85 / 0.24));
+    --img-outline: light-dark(oklch(0.19 0.012 255 / 0.08), oklch(0.955 0.004 85 / 0.12));
+
+    /* Subtle surface-tinted shadows */
+    --shadow-sm: light-dark(
+      0 1px 2px oklch(0.19 0.012 255 / 0.06),
+      0 1px 2px oklch(0.05 0.01 255 / 0.35)
+    );
+    --shadow-md: light-dark(
+      0 8px 24px -6px oklch(0.19 0.012 255 / 0.09),
+      0 12px 28px -8px oklch(0.05 0.01 255 / 0.45)
+    );
+    --shadow-lg: light-dark(
+      0 24px 48px -12px oklch(0.19 0.012 255 / 0.16),
+      0 24px 56px -12px oklch(0.05 0.01 255 / 0.65)
+    );
+
+    /* Typography families */
+    --font-sans: "Plus Jakarta Sans", "Avenir Next", "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Type scale (strictly rem) */
+    --text-xs: 0.75rem;
+    --text-sm: 0.875rem;
+    --text-base: 1rem;
+    --text-lg: 1.125rem;
+    --text-xl: 1.25rem;
+    --text-2xl: 1.5rem;
+    --text-3xl: 1.875rem;
+    --text-4xl: 2.25rem;
+    --text-5xl: 3rem;
+    --text-6xl: 3.75rem;
+
+    /* Spacing ladder (4/8px system) */
+    --space-1: 0.25rem;
+    --space-2: 0.5rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+    --space-6: 1.5rem;
+    --space-8: 2rem;
+    --space-12: 3rem;
+    --space-16: 4rem;
+    --space-24: 6rem;
+    --space-32: 8rem;
+
+    /* Concentric radius scale */
+    --radius-xs: 0.25rem;
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --radius-xl: 1.25rem;
+    --radius-pill: 9999px;
+
+    /* Layout geometry */
+    --container-max: 80rem;
+    --gutter: clamp(1rem, 3vw, 3rem);
+    --header-h: 4.5rem;
+
+    /* Motion timings */
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+    --dur-fast: 150ms;
+    --dur-base: 220ms;
+    --dur-slow: 280ms;
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    :root {
+      --bg-header: var(--bg-canvas);
+    }
+  }
+}

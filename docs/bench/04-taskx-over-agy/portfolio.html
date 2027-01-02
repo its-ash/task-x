@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Portfolio | Nova Studio</title>
+  <meta name="description" content="Browse selected case studies from Nova Studio across Product Design, Brand Systems, Web Engineering, and Design Systems.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/pages.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header id="site-header" data-page="portfolio"></header>
+
+  <main id="main-content">
+    <section class="page-intro">
+      <div class="container page-intro-grid">
+        <div>
+          <span class="mono-label">Portfolio</span>
+          <h1 class="page-title">Selected launches and measurable outcomes.</h1>
+        </div>
+        <p class="lead-copy">
+          Filter six recent engagements by discipline or keyword. Open any project card to inspect the challenge, technical approach, and verified impact.
+        </p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="portfolio-controls">
+          <div id="portfolio-filters" class="segment-track" role="group" aria-label="Filter projects by category"></div>
+
+          <div class="form-field">
+            <label class="sr-only" for="portfolio-search">Search portfolio projects</label>
+            <input class="form-input" id="portfolio-search" type="search" placeholder="Filter by client, topic, or deliverable...">
+          </div>
+        </div>
+
+        <p id="portfolio-status" class="mono-label" role="status" aria-live="polite" style="margin-block-end: var(--space-6);"></p>
+
+        <div id="portfolio-grid" class="portfolio-grid" aria-label="Portfolio project gallery"></div>
+      </div>
+    </section>
+
+    <section class="section-tight">
+      <div class="container">
+        <div class="cta-panel reveal">
+          <div class="section-header-copy">
+            <h2 class="section-title">Building something ambitious this year?</h2>
+            <p>Tell us where your product or brand stands today and where you want to take it next.</p>
+          </div>
+          <div class="cta-actions">
+            <a class="btn btn-primary" href="contact.html">Start a conversation</a>
+            <a class="btn btn-secondary" href="services.html">See services &amp; pricing</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="site-footer"></footer>
+
+  <script src="js/data.js" defer></script>
+  <script src="js/components.js" defer></script>
+  <script src="js/portfolio.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+{"private":true,"scripts":{"dev":"node build.mjs && node server.mjs","build":"node build.mjs","start":"node server.mjs"}}

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Portfolio | Nova Studio</title>
+  <meta name="description" content="Selected brand identity, product design, web engineering, and design systems work from Nova Studio.">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <script>
+    (function(){try{var t=localStorage.getItem('nova-theme');if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();
+  </script>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/pages.css">
+  <script defer src="js/data.js"></script>
+  <script defer src="js/components.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body data-page="portfolio">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header id="site-header"></header>
+
+  <main id="main-content">
+    <section class="page-header">
+      <div class="container">
+        <p class="eyebrow">Portfolio</p>
+        <h1 class="page-title" style="margin-block-start:var(--space-3)">Selected client work across brand and software.</h1>
+        <p class="page-lead">Filter by discipline or open any engagement to read the brief, technical approach, and measured outcome.</p>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="gallery-heading">
+      <div class="container">
+        <h2 id="gallery-heading" class="sr-only">Project gallery</h2>
+        <div class="portfolio-toolbar">
+          <div id="portfolio-filters" class="segmented-track" role="group" aria-label="Filter projects by category"></div>
+          <p id="portfolio-status" class="portfolio-status" aria-live="polite"></p>
+        </div>
+        <div id="portfolio-grid" class="portfolio-grid"></div>
+      </div>
+    </section>
+
+    <section class="section-tight" aria-labelledby="portfolio-cta-heading">
+      <div class="container">
+        <div class="cta-band" data-reveal>
+          <div>
+            <h2 id="portfolio-cta-heading" class="cta-band-title">Want to see work relevant to your industry?</h2>
+            <p class="cta-band-copy">Some enterprise product engagements are under NDA. Ask us for a private walkthrough tailored to your domain.</p>
+          </div>
+          <div class="cta-band-actions">
+            <a class="btn btn-primary" href="contact.html">
+              <span>Book a walkthrough</span>
+              <svg class="btn-icon btn-icon-arrow" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M4.5 10h11m0 0-4.25-4.25M15.5 10l-4.25 4.25" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="site-footer"></footer>
+</body>
+</html>
