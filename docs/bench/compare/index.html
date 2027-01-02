@@ -186,10 +186,12 @@
     if (!el) return;            // keep probing until layout is final
     rec.el = el;
     rec.bound = true;
-    el.addEventListener('scroll', function () {
+    // Chrome fires these sites' smooth scrolls so that only a CAPTURE listener on the
+    // document sees them — a listener pinned on the scrollingElement itself stays silent.
+    win.document.addEventListener('scroll', function () {
       if (pair.feeding) return; // our own write bounced back; ignore
       mirrorFrom(pair, i);
-    }, { passive: true });
+    }, { passive: true, capture: true });
   }
   function arm(pair, i) {
     bind(pair, i);
