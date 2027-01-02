@@ -1,8 +1,8 @@
 {
-  "version": "1.5.0",
-  "buildNumber": 6,
+  "version": "1.5.1",
+  "buildNumber": 7,
   "apkUrl": "https://cortex.itsash.in/downloads/cortex-mobile.apk",
   "releaseUrl": "https://github.com/its-ash/cortex/releases/latest",
-  "notes": "Added automatic in-app update checking with one-tap APK download and native Android installer, alongside live desktop chat mirroring and the Android Home Screen Widget.",
-  "publishedAt": "2027-01-02T11:45:00Z"
+  "notes": "Fixed remaining CLI limit syncing across desktop, relay, mobile, and home screen widget with live sync controls, periodic auto-refresh, and formatted quota bars.",
+  "publishedAt": "2027-01-02T11:55:00Z"
 }

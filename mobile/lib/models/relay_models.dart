@@ -124,6 +124,52 @@ List<ProviderLimitBar> extractRemainingLimits(List<WindowSession> sessions) {
   return bars;
 }
 
+/// Extracts remaining quota bars from a snapshot/models `usageLimits` map
+/// (`{ agy: { fiveHour, weekly }, claude: ..., codex: ..., grok: ... }`).
+List<ProviderLimitBar> extractLimitsFromMap(Map<String, dynamic> usageLimits) {
+  const labels = {
+    'agy': 'Antigravity',
+    'antigravity': 'Antigravity',
+    'claude': 'Claude Code',
+    'claudeCode': 'Claude Code',
+    'codex': 'Codex CLI',
+    'grok': 'Grok CLI',
+  };
+  final bars = <ProviderLimitBar>[];
+  final seen = <String>{};
+  for (final entry in usageLimits.entries) {
+    final limit = entry.value;
+    if (limit is! Map) continue;
+    final provider = labels[entry.key] ?? entry.key;
+    for (final key in ['fiveHour', 'weekly']) {
+      final bar = limit[key];
+      if (bar is Map && bar['remainingPct'] is num) {
+        final window = (bar['label'] ?? (key == 'fiveHour' ? '5h' : 'Weekly')).toString().trim();
+        final dedupKey = '$provider::$window';
+        if (!seen.add(dedupKey)) continue;
+        final rem = (bar['remainingPct'] as num).round().clamp(0, 100);
+        final reset = (bar['reset']?.toString() ?? '').trim();
+        bars.add(
+          ProviderLimitBar(
+            providerLabel: provider,
+            windowLabel: window,
+            remainingPct: rem,
+            reset: reset,
+            isPrimaryWindow: key == 'fiveHour',
+          ),
+        );
+      }
+    }
+  }
+  bars.sort((a, b) {
+    if (a.isPrimaryWindow != b.isPrimaryWindow) {
+      return a.isPrimaryWindow ? -1 : 1;
+    }
+    return a.providerLabel.compareTo(b.providerLabel);
+  });
+  return bars;
+}
+
 class WindowSession {
   const WindowSession({
     required this.windowId,

@@ -50,6 +50,8 @@ class RelayController extends ChangeNotifier {
   bool activeChrome = false;
   bool activeNight = false;
   Map<String, dynamic> usageLimits = const {};
+  bool refreshingLimits = false;
+  DateTime? lastLimitsSync;
 
   List<ModelGroup> modelGroups = const [];
   List<AgentOption> agents = const [];
@@ -70,16 +72,29 @@ class RelayController extends ChangeNotifier {
   WebSocketChannel? _channel;
   StreamSubscription? _sub;
   Timer? _reconnectTimer;
+  Timer? _limitsTimer;
+  Timer? _refreshFinishTimer;
   int _reconnectAttempt = 0;
   bool _disposed = false;
 
-  void _syncWidget() {
+  void _syncWidget({bool immediate = false}) {
     WidgetService.instance.scheduleSync(
       connected: connected,
       sessions: sessions,
       activeWindowId: activeWindowId,
       activeProcs: procs,
+      fallbackLimits: usageLimits,
+      immediate: immediate,
     );
+  }
+
+  void _startLimitsAutoSync() {
+    _limitsTimer?.cancel();
+    _limitsTimer = Timer.periodic(const Duration(minutes: 2), (_) {
+      if (connected && sessions.isNotEmpty) {
+        unawaited(refreshLimits(force: false));
+      }
+    });
   }
 
   void setPendingWidgetWindow(String? windowId) {
@@ -234,11 +249,14 @@ class RelayController extends ChangeNotifier {
 
   void _disconnect({bool clearAuth = false}) {
     _reconnectTimer?.cancel();
+    _limitsTimer?.cancel();
+    _refreshFinishTimer?.cancel();
     _sub?.cancel();
     _sub = null;
     _channel?.sink.close();
     _channel = null;
     connected = false;
+    refreshingLimits = false;
     if (clearAuth) auth = null;
   }
 
@@ -275,17 +293,36 @@ class RelayController extends ChangeNotifier {
   }
 
   void refreshSessions() {
+    unawaited(refreshLimits(force: true));
+  }
+
+  Future<void> refreshLimits({bool force = true}) async {
     if (!connected) {
       connect();
       return;
     }
+    refreshingLimits = true;
+    notifyListeners();
     _send({'type': 'listSessions'});
-    final seen=<String>{};
-    for(final session in sessions) {
-      if(!session.readOnly && seen.add(session.deviceId)) {
-        _send({'type':'cmd','windowId':session.windowId,'action':'refreshUsage'});
+    final seen = <String>{};
+    for (final session in sessions) {
+      if (seen.add(session.deviceId)) {
+        _send({
+          'type': 'cmd',
+          'windowId': session.windowId,
+          'action': 'refreshUsage',
+          'payload': {'force': force},
+        });
       }
     }
+    _refreshFinishTimer?.cancel();
+    _refreshFinishTimer = Timer(const Duration(seconds: 4), () {
+      if (!_disposed && refreshingLimits) {
+        refreshingLimits = false;
+        notifyListeners();
+      }
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 600));
   }
 
   void subscribeWindow(String windowId, {String? tabId}) {
@@ -479,6 +516,10 @@ class RelayController extends ChangeNotifier {
             .whereType<Map<String, dynamic>>()
             .map(WindowSession.fromJson)
             .toList();
+        if (extractRemainingLimits(sessions).isNotEmpty) {
+          lastLimitsSync = DateTime.now();
+          refreshingLimits = false;
+        }
         alerts = ((msg['alerts'] as List?) ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(RelayAlert.fromJson)
@@ -486,7 +527,11 @@ class RelayController extends ChangeNotifier {
         if (activeWindowId != null && !viewingCached) {
           _send({'type': 'subscribe', 'windowId': activeWindowId, if (activeTabId != null) 'tabId': activeTabId});
         }
-        _syncWidget();
+        _startLimitsAutoSync();
+        if (sessions.isNotEmpty) {
+          unawaited(refreshLimits(force: false));
+        }
+        _syncWidget(immediate: true);
         notifyListeners();
         break;
 
@@ -499,7 +544,12 @@ class RelayController extends ChangeNotifier {
             .whereType<Map<String, dynamic>>()
             .map(WindowSession.fromJson)
             .toList();
-        _syncWidget();
+        if (extractRemainingLimits(sessions).isNotEmpty) {
+          lastLimitsSync = DateTime.now();
+          refreshingLimits = false;
+          _refreshFinishTimer?.cancel();
+        }
+        _syncWidget(immediate: true);
         notifyListeners();
         break;
 
@@ -535,7 +585,10 @@ class RelayController extends ChangeNotifier {
             .toList();
         final wsName = sessions.where((s) => s.windowId == activeWindowId).firstOrNull?.workspaceName;
         if (wsName != null) unawaited(_saveCache(wsName));
-        _syncWidget();
+        if (extractLimitsFromMap(usageLimits).isNotEmpty) {
+          lastLimitsSync = DateTime.now();
+        }
+        _syncWidget(immediate: true);
         notifyListeners();
         break;
 
@@ -616,6 +669,10 @@ class RelayController extends ChangeNotifier {
           }
         }
         usageLimits = limits;
+        if (extractLimitsFromMap(usageLimits).isNotEmpty) {
+          lastLimitsSync = DateTime.now();
+          _syncWidget(immediate: true);
+        }
         notifyListeners();
         break;
       case 'skills':

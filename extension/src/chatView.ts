@@ -1676,7 +1676,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       runningProcs: this.activityCount.terminals,
       daily: service.totals?.project,
       runningSubagents: this.agentChats().filter(c => c.running).flatMap(c => c.lanes).filter(l => l.status === 'running').length,
-      usageLimits: this.cliEngines.available().map(cli => ({ label: cli.label, limit: cli.limitSummary() })).filter(c => c.limit),
+      usageLimits: this.cliEngines
+        .available()
+        .map((cli) => ({ label: cli.label, limit: cli.limitSummary() }))
+        .filter((c) => Boolean(c.limit && (c.limit.fiveHour || c.limit.weekly))),
       tokens: this.tabs.filter(t => t.kind === 'chat').reduce((sum,t) => sum + (t.tokens?.input ?? 0) + (t.tokens?.output ?? 0), 0),
       ...(lastPrompt ? { lastPrompt } : {}),
       ...(lastResponse ? { lastResponse } : {}),
@@ -1770,10 +1773,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'switchTab':
         if (tabId) this.showTab(tabId);
         break;
-      case 'refreshUsage':
-        await Promise.allSettled(this.cliEngines.available().map(cli=>cli.refreshUsage(payload.force!==false)));
+      case 'refreshUsage': {
+        const force = payload.force !== false;
+        const snap = await service.request<import('./protocol.js').CliLimitsSnapshot>('limits/get', {}, 3000).catch(() => undefined);
+        if (snap) this.cliEngines.applyDaemonLimits(snap);
+        if (force) service.pollLimits(undefined, true);
+        await Promise.allSettled(this.cliEngines.available().map((cli) => cli.refreshUsage(force)));
         this.refreshStatus();
         break;
+      }
       case 'listModels':
         await this.loadModels(payload.force === true);
         await this.postModels();

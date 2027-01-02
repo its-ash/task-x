@@ -253,8 +253,14 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const originals = new OriginalContent();
   const chat = new ChatViewProvider(ctx, client, () => ProviderDialog.show(ctx, client), originals, (level, msg) => logs.add(level, 'agent', msg), peekClient);
   const remote = new RemoteBridge(ctx, chat, (m) => out.info(m));
-  service.onUsage = () => chat.refreshStatus();
-  service.onLimits = (snap) => chat.cliEngines.applyDaemonLimits(snap);
+  service.onUsage = () => {
+    chat.refreshStatus();
+    remote.pushSummaryNow();
+  };
+  service.onLimits = (snap) => {
+    chat.cliEngines.applyDaemonLimits(snap);
+    remote.pushSummaryNow();
+  };
   ctx.subscriptions.push(
     service.watch((c) => {
       if (c) {
@@ -613,11 +619,19 @@ export function activate(ctx: vscode.ExtensionContext): void {
       service.onUsage = () => {
         limitsView.post();
         chat.refreshStatus();
+        remote.pushSummaryNow();
       };
       service.onLimits = (snap) => {
         chat.cliEngines.applyDaemonLimits(snap);
         limitsView.post();
+        chat.refreshStatus();
+        remote.pushSummaryNow();
       };
+      if (service.cliLimits) {
+        chat.cliEngines.applyDaemonLimits(service.cliLimits);
+        limitsView.post();
+        remote.pushSummaryNow();
+      }
       const reg = vscode.window.registerWebviewViewProvider(LimitsView.viewId, limitsView, { webviewOptions: { retainContextWhenHidden: true } });
       return vscode.Disposable.from(reg, limitsView);
     })(),

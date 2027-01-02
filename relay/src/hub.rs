@@ -397,7 +397,7 @@ impl RelayHub {
                     return;
                 };
                 if action == "openMarkdown" && g.mobiles.get(mobile_id).and_then(|m| m.subscribed_window.as_ref()) != Some(&window_id) { return; }
-                if w.summary.read_only && action != "openMarkdown" {
+                if w.summary.read_only && action != "openMarkdown" && action != "refreshUsage" {
                     if let Some(m) = g.mobiles.get(mobile_id) {
                         send_json(&m.tx, &json!({ "type": "error", "code": "READ_ONLY", "message": "This VS Code window is in read-only mode.", "windowId": window_id }));
                     }

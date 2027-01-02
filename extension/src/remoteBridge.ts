@@ -309,7 +309,7 @@ export class RemoteBridge implements vscode.Disposable {
           void this.host.previewMarkdown(payload).then(result => this.send({type:'document', mobileId:msg.mobileId, ...result}));
           return;
         }
-        if (this.readOnly) return;
+        if (this.readOnly && action !== 'refreshUsage') return;
         void this.host.remoteCommand(action, payload).catch((e) => {
           this.log('Remote command failed.');
         });
@@ -342,6 +342,10 @@ export class RemoteBridge implements vscode.Disposable {
   private sendNotify(n: { kind: 'approval' | 'question' | 'done' | 'error' | 'info'; title: string; body: string; tabId?: string }): void {
     if (!this.connected) return;
     this.send({ type: 'notify', ...n });
+  }
+
+  pushSummaryNow(): void {
+    this.scheduleSummary();
   }
 
   private scheduleSummary(): void {

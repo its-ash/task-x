@@ -249,7 +249,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
 
     return UiScaffold(
       scrollable: true,
-      onRefresh: () async => controller.refreshSessions(),
+      onRefresh: () => controller.refreshLimits(force: true),
       appBar: UiAppBar(
         titleWidget: Row(
           mainAxisSize: MainAxisSize.min,
@@ -387,7 +387,16 @@ class _SessionsScreenState extends State<SessionsScreen> {
             )
           else
             for (final machine in sessions.map((s) => s.deviceId).toSet()) ...[
-              _MachineOverview(windows: sessions.where((s) => s.deviceId == machine).toList()),
+              _MachineOverview(
+                windows: sessions.where((s) => s.deviceId == machine).toList(),
+                fallbackLimits: controller.usageLimits,
+                refreshingLimits: controller.refreshingLimits,
+                lastLimitsSync: controller.lastLimitsSync,
+                onRefreshLimits: () {
+                  HapticFeedback.lightImpact();
+                  controller.refreshLimits(force: true);
+                },
+              ),
               for (final s in sessions.where((s) => s.deviceId == machine)) ...[
                 _SessionCard(session: s, onTap: () => _openSession(context, s)),
                 const UiGap(UiSpace.sm),
@@ -704,8 +713,28 @@ class _SessionCard extends StatelessWidget {
 }
 
 class _MachineOverview extends StatelessWidget {
-  const _MachineOverview({required this.windows});
+  const _MachineOverview({
+    required this.windows,
+    required this.fallbackLimits,
+    required this.refreshingLimits,
+    required this.lastLimitsSync,
+    required this.onRefreshLimits,
+  });
+
   final List<WindowSession> windows;
+  final Map<String, dynamic> fallbackLimits;
+  final bool refreshingLimits;
+  final DateTime? lastLimitsSync;
+  final VoidCallback onRefreshLimits;
+
+  String _syncLabel() {
+    if (refreshingLimits) return 'Syncing…';
+    final ts = lastLimitsSync;
+    if (ts == null) return 'Tap to sync';
+    final hh = ts.hour.toString().padLeft(2, '0');
+    final mm = ts.minute.toString().padLeft(2, '0');
+    return 'Synced $hh:$mm';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -723,7 +752,8 @@ class _MachineOverview extends StatelessWidget {
       if (pendingApprovals > 0) (label: 'Approvals', value: '$pendingApprovals', status: UiStatus.warning),
       (label: 'Tokens', value: _compactTokens(sum((w) => w.tokens)), status: UiStatus.neutral),
     ];
-    final limitBars = extractRemainingLimits(windows);
+    final sessionBars = extractRemainingLimits(windows);
+    final limitBars = sessionBars.isNotEmpty ? sessionBars : extractLimitsFromMap(fallbackLimits);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: UiSpace.md),
@@ -739,25 +769,45 @@ class _MachineOverview extends StatelessWidget {
               for (final m in metrics) UiTag('${m.label}  ${m.value}', status: m.status),
             ],
           ),
-          if (limitBars.isNotEmpty) ...[
-            const UiGap(UiSpace.md),
-            UiCard(
-              variant: UiCardVariant.filled,
-              padding: const EdgeInsets.all(UiSpace.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Remaining limits', style: context.text.labelLarge?.copyWith(color: colors.text)),
-                      Text(
-                        '${limitBars.length} tracked',
-                        style: UiTypography.mono(fontSize: 11, color: colors.textMuted),
+          const UiGap(UiSpace.md),
+          UiCard(
+            variant: UiCardVariant.filled,
+            padding: const EdgeInsets.all(UiSpace.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text('Remaining limits', style: context.text.labelLarge?.copyWith(color: colors.text)),
+                    const Spacer(),
+                    Text(
+                      _syncLabel(),
+                      style: UiTypography.mono(fontSize: 11, color: colors.textMuted),
+                    ),
+                    const UiGap(UiSpace.xs),
+                    if (refreshingLimits)
+                      const Padding(
+                        padding: EdgeInsets.all(6),
+                        child: UiSpinner(size: 14),
+                      )
+                    else
+                      UiIconButton(
+                        Icons.sync_rounded,
+                        tooltip: 'Refresh CLI limits',
+                        size: UiSize.sm,
+                        onPressed: onRefreshLimits,
                       ),
-                    ],
-                  ),
-                  const UiGap(UiSpace.sm),
+                  ],
+                ),
+                const UiGap(UiSpace.sm),
+                if (limitBars.isEmpty)
+                  Text(
+                    refreshingLimits
+                        ? 'Fetching live quota bars from desktop CLI engines…'
+                        : 'No CLI limits reported yet. Tap sync to poll Claude, Gemini, Codex, and Grok.',
+                    style: context.text.bodySmall?.copyWith(color: colors.textMuted),
+                  )
+                else
                   for (var i = 0; i < limitBars.length; i++) ...[
                     if (i > 0) const UiGap(UiSpace.sm),
                     Row(
@@ -796,10 +846,9 @@ class _MachineOverview extends StatelessWidget {
                               : UiStatus.success,
                     ),
                   ],
-                ],
-              ),
+              ],
             ),
-          ],
+          ),
         ],
       ),
     );

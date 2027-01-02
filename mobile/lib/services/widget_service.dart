@@ -60,21 +60,34 @@ class WidgetService {
     }
   }
 
-  /// Builds a compact JSON snapshot for the native Android widget and pushes it (throttled to 400ms).
+  /// Builds a compact JSON snapshot for the native Android widget and pushes it.
   void scheduleSync({
     required bool connected,
     required List<WindowSession> sessions,
     String? activeWindowId,
     List<ProcEntry> activeProcs = const [],
+    Map<String, dynamic> fallbackLimits = const {},
+    bool immediate = false,
   }) {
     if (!_isAndroid) return;
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 400), () {
+    if (immediate) {
       unawaited(_pushNow(
         connected: connected,
         sessions: sessions,
         activeWindowId: activeWindowId,
         activeProcs: activeProcs,
+        fallbackLimits: fallbackLimits,
+      ));
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 250), () {
+      unawaited(_pushNow(
+        connected: connected,
+        sessions: sessions,
+        activeWindowId: activeWindowId,
+        activeProcs: activeProcs,
+        fallbackLimits: fallbackLimits,
       ));
     });
   }
@@ -84,6 +97,7 @@ class WidgetService {
     required List<WindowSession> sessions,
     String? activeWindowId,
     List<ProcEntry> activeProcs = const [],
+    Map<String, dynamic> fallbackLimits = const {},
   }) async {
     final payload = jsonEncode(
       buildWidgetPayload(
@@ -91,6 +105,7 @@ class WidgetService {
         sessions: sessions,
         activeWindowId: activeWindowId,
         activeProcs: activeProcs,
+        fallbackLimits: fallbackLimits,
       ),
     );
     if (payload == _lastPayload) return;
@@ -109,6 +124,7 @@ class WidgetService {
     required List<WindowSession> sessions,
     String? activeWindowId,
     List<ProcEntry> activeProcs = const [],
+    Map<String, dynamic> fallbackLimits = const {},
     DateTime? now,
   }) {
     final ts = now ?? DateTime.now();
@@ -165,7 +181,8 @@ class WidgetService {
     }
 
     // Aggregate remaining limits across all windows, prioritizing 5h / primary windows first.
-    final bars = extractRemainingLimits(sessions);
+    final sessionBars = extractRemainingLimits(sessions);
+    final bars = sessionBars.isNotEmpty ? sessionBars : extractLimitsFromMap(fallbackLimits);
     final widgetLimits = bars
         .take(4)
         .map((b) => {

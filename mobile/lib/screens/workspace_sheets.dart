@@ -143,23 +143,85 @@ class _ControlsSheetState extends State<ControlsSheet> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
+    final colors = context.colors;
+    final mapBars = extractLimitsFromMap(c.usageLimits);
+    final limitBars = mapBars.isNotEmpty ? mapBars : extractRemainingLimits(c.sessions);
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.68,
       child: ListView(
         padding: const EdgeInsets.only(bottom: UiSpace.lg),
         children: [
-          if (c.usageLimits.isNotEmpty) ...[
-            const UiSectionHeader('Usage & Quota'),
-            const UiGap(UiSpace.sm),
-            for (final entry in c.usageLimits.entries)
-              if (entry.value != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: UiSpace.xs),
-                  child: UiAlert(
-                    '${entry.key}: ${entry.value is Map ? (entry.value['label'] ?? entry.value['text'] ?? entry.value.toString()) : entry.value}',
-                    status: UiStatus.info,
-                  ),
+          Row(
+            children: [
+              const Expanded(child: UiSectionHeader('Remaining limits')),
+              if (c.refreshingLimits)
+                const Padding(padding: EdgeInsets.all(6), child: UiSpinner(size: 14))
+              else
+                UiIconButton(
+                  Icons.sync_rounded,
+                  tooltip: 'Sync limits',
+                  size: UiSize.sm,
+                  onPressed: () => c.refreshLimits(force: true),
                 ),
+            ],
+          ),
+          const UiGap(UiSpace.sm),
+          if (limitBars.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: UiSpace.md),
+              child: Text(
+                c.refreshingLimits ? 'Syncing CLI limits from desktop…' : 'Tap sync to fetch remaining CLI quotas.',
+                style: context.text.bodySmall?.copyWith(color: colors.textMuted),
+              ),
+            )
+          else ...[
+            UiCard(
+              variant: UiCardVariant.filled,
+              padding: const EdgeInsets.all(UiSpace.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < limitBars.length; i++) ...[
+                    if (i > 0) const UiGap(UiSpace.sm),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            limitBars[i].fullLabel,
+                            style: context.text.bodySmall?.copyWith(color: colors.text),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const UiGap(UiSpace.sm),
+                        Text(
+                          limitBars[i].metaLabel,
+                          style: UiTypography.mono(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: limitBars[i].remainingPct <= 20
+                                ? colors.danger
+                                : limitBars[i].remainingPct <= 50
+                                    ? colors.warning
+                                    : colors.success,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const UiGap(UiSpace.xs),
+                    UiProgressBar(
+                      limitBars[i].remainingFraction,
+                      height: 6,
+                      status: limitBars[i].remainingPct <= 20
+                          ? UiStatus.danger
+                          : limitBars[i].remainingPct <= 50
+                              ? UiStatus.warning
+                              : UiStatus.success,
+                    ),
+                  ],
+                ],
+              ),
+            ),
             const UiGap(UiSpace.md),
           ],
           const UiSectionHeader('Edit mode'),
