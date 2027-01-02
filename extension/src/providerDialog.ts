@@ -225,9 +225,9 @@ export class ProviderDialog {
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   html, body { height: 100%; }
-  body { margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background: var(--vscode-editor-background); }
+  body { --card: color-mix(in srgb, var(--vscode-foreground) 6%, var(--vscode-editor-background)); margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background: var(--vscode-editor-background); }
   .shell { display: grid; grid-template-columns: minmax(200px, 240px) 1fr; height: 100vh; }
-  .side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--vscode-panel-border); background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+  .side { display: flex; flex-direction: column; min-height: 0; margin: 10px; border-radius: 10px; background: var(--card); }
   .side-head { padding: 16px 16px 8px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--vscode-sideBarSectionHeader-foreground, var(--vscode-descriptionForeground)); }
   #providers { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
   .prov { display: grid; grid-template-columns: 20px 1fr auto; align-items: center; column-gap: 8px; width: 100%; padding: 8px; margin: 1px 0; font: inherit; text-align: left; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
@@ -266,12 +266,11 @@ export class ProviderDialog {
   .search input { padding-left: 26px; }
   .note { display: flex; gap: 6px; align-items: flex-start; margin: 0 0 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4; border-radius: 4px; border: 1px solid var(--vscode-editorWarning-foreground); background: color-mix(in srgb, var(--vscode-editorWarning-foreground) 10%, transparent); }
   .note:empty { display: none; }
-  .table { border: 1px solid var(--vscode-panel-border); border-radius: 4px; overflow: hidden; }
+  .table { background: var(--card); border-radius: 8px; overflow: hidden; }
   .thead, .mrow { display: grid; grid-template-columns: 20px minmax(0, 1fr) 90px 64px minmax(120px, 170px); align-items: center; gap: 8px; padding: 6px 10px; }
-  .thead { font-size: 11px; font-weight: 600; color: var(--vscode-descriptionForeground); background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent); border-bottom: 1px solid var(--vscode-panel-border); }
+  .thead { font-size: 11px; font-weight: 600; color: var(--vscode-descriptionForeground); background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent); }
   #modelList { max-height: 46vh; overflow-y: auto; }
-  .mrow { width: 100%; font: inherit; text-align: left; color: inherit; background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent); cursor: pointer; }
-  .mrow:last-child { border-bottom: 0; }
+  .mrow { width: 100%; font: inherit; text-align: left; color: inherit; background: transparent; border: 0; border-radius: 5px; cursor: pointer; }
   .mrow:nth-child(even):not([aria-selected=true]):not(:hover) { background: color-mix(in srgb, var(--vscode-foreground) 5%, transparent); }
   .mrow:hover { background: var(--vscode-list-hoverBackground); }
   .mrow:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
@@ -287,7 +286,7 @@ export class ProviderDialog {
   .empty { padding: 16px 10px; font-size: 12px; text-align: center; color: var(--vscode-descriptionForeground); }
   .custom { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   .custom label { flex: none; font-size: 12px; color: var(--vscode-descriptionForeground); }
-  footer { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 28px; border-top: 1px solid var(--vscode-panel-border); }
+  footer { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 16px; margin: 10px 12px; border-radius: 10px; background: var(--card); }
   footer .spacer { flex: 1; }
   #result { display: flex; gap: 6px; align-items: center; min-width: 0; font-size: 12px; }
   #result.ok { color: var(--vscode-testing-iconPassed); }
@@ -302,7 +301,7 @@ export class ProviderDialog {
   button.btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
   @media (max-width: 640px) {
     .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-    .side { max-height: 30vh; border-right: 0; border-bottom: 1px solid var(--vscode-panel-border); }
+    .side { max-height: 30vh; margin-bottom: 0; }
     .thead, .mrow { grid-template-columns: 20px minmax(0, 1fr) 64px; }
     .thead > :nth-child(3), .thead > :nth-child(5), .mrow > :nth-child(3), .mrow > :nth-child(5) { display: none; }
   }

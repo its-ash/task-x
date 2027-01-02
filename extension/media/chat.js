@@ -2,7 +2,7 @@
 (() => {
   const vscode = acquireVsCodeApi();
   const $ = (id) => document.getElementById(id);
-  const log = $('log'), input = $('input'), send = $('send'), progress = $('progress');
+  const log = $('log'), input = $('input'), send = $('send');
   const composerWrap = $('composerWrap'), inputBackdrop = $('inputBackdrop'), codeBtn = $('codeBtn');
   const modelBtn = $('modelBtn'), agentBtn = $('agentBtn'), settingsBtn = $('settingsBtn'), effortBtn = $('effortBtn'), mcpBtn = $('mcpBtn'), chromeBtn = $('chromeBtn');
   const nightPlanBtn = $('nightPlanBtn'), nightLoopBtn = $('nightLoopBtn');
@@ -2534,8 +2534,6 @@
     send.setAttribute('aria-label', send.title);
     send.classList.toggle('primary', !working && !asleep);
     send.classList.toggle('sleeping', asleep);
-    progress.classList.toggle('busy', working);
-    // While working, the input box gets the animated border (the top bar is no longer drawn).
     const form = $('form');
     form.classList.toggle('busy', working);
     form.setAttribute('aria-busy', String(working));
@@ -2718,7 +2716,6 @@
     const detail = el('div', `board-detail${st === 'run' && !it.steps.length ? ' starting' : ''}`, what);
     detail.title = it.error || it.objective;
     li.append(line, detail);
-    if (st === 'run') li.append(el('div', 'board-progress'));
     return li;
   }
   function renderBoard() {

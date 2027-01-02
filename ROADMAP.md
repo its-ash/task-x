@@ -129,6 +129,12 @@ Across three local comparisons on 213 tracked files, median reopen time went fro
 
 The benchmark compared the previous local VSIX with the rebuilt runtime on 217 tracked files. For one query over 21 samples per binary, median repeated retrieval time fell from 12.95 ms to 3.35 ms. The same 2,500-token budget covered 12 files instead of one. Source text fell from 9,212 to 8,903 bytes. The estimates including metadata were 2,493 and 2,500 tokens respectively. This benchmark measures local retrieval. It does not measure model quality, billed tokens or total task duration.
 
+## Phase 71 – Filled cards and runtime formatting
+
+- [x] Use theme colors to fill selected tabs, running tasks and status cards. Verified chat at widths from 260 to 800 px and checked tab states in light, dark and both high-contrast themes.
+- [x] Format the eight remaining Rust files. The runtime passed `cargo fmt --check`, Clippy and 397 tests.
+- [x] Run all 84 extension tests and verify that the VSIX contains the updated webviews and release runtime.
+
 ## What each phase delivers
 
 - **Team**:

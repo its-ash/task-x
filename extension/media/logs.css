@@ -86,7 +86,7 @@ button { font: inherit; color: inherit; background: none; border: none; cursor: 
 .action.on { color: var(--vscode-textLink-foreground, var(--c-info)); background: var(--vscode-toolbar-activeBackground, color-mix(in srgb, var(--c-info) 16%, transparent)); }
 
 #log { flex: 1; overflow: auto; padding: 2px 0; font-family: var(--mono); font-size: 12px; line-height: 18px; user-select: text; }
-.row { display: flex; gap: 8px; padding: 0 8px; white-space: pre; border-left: 2px solid transparent; }
+.row { display: flex; gap: 8px; padding: 0 8px; white-space: pre; border-radius: var(--radius-sm, 4px); }
 .row:hover { background: var(--vscode-list-hoverBackground); }
 body.wrap .row { white-space: pre-wrap; }
 body.wrap .msg { word-break: break-word; }
@@ -98,9 +98,9 @@ body.wrap .msg { word-break: break-word; }
 .debug .lvl { color: var(--c-debug); }
 .info .lvl { color: var(--c-info); }
 .warn .lvl { color: var(--c-warn); }
-.warn { border-left-color: var(--c-warn); background: color-mix(in srgb, var(--c-warn) 8%, transparent); }
+.row.warn { background: color-mix(in srgb, var(--c-warn) 12%, transparent); }
 .error .lvl, .error .msg { color: var(--c-error); }
-.error { border-left-color: var(--c-error); background: color-mix(in srgb, var(--c-error) 10%, transparent); }
+.row.error { background: color-mix(in srgb, var(--c-error) 12%, transparent); }
 
 /* Level segmented filter */
 .tabs {

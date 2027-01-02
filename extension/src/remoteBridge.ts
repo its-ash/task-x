@@ -516,7 +516,7 @@ body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);paddin
 .row{display:flex;gap:8px;margin-top:12px;justify-content:center}
 button{background:var(--vscode-button-background);color:var(--vscode-button-foreground);border:0;border-radius:6px;padding:7px 14px;cursor:pointer}
 button.danger{background:#c62828;color:#fff;padding:4px 10px;font-size:12px}
-.dev{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--vscode-widget-border)}
+.dev{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--vscode-foreground) 6%,transparent);overflow-wrap:anywhere}
 .badge{font-size:11px;padding:2px 6px;border-radius:99px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
 </style></head><body>
 <h2>Pair task-x Mobile</h2>

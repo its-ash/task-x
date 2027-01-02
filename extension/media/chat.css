@@ -73,25 +73,6 @@ body {
   background: var(--vscode-scrollbarSlider-activeBackground, color-mix(in srgb, var(--fg) 42%, transparent));
 }
 
-/* Indeterminate progress bar (native VS Code 2px top progress bar) */
-#progress { position: relative; height: 2px; overflow: hidden; flex: none; background: transparent; }
-#progress.busy::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--vscode-progressBar-background, var(--accent));
-  transform-origin: left;
-  animation: md-indeterminate 1.6s var(--md-motion-standard) infinite;
-}
-@keyframes md-indeterminate {
-  0% { transform: translateX(-100%) scaleX(.28); }
-  55% { transform: translateX(35%) scaleX(.55); }
-  100% { transform: translateX(100%) scaleX(.28); }
-}
-@media (prefers-reduced-motion: reduce) {
-  #progress.busy::after { animation: none; opacity: .75; }
-}
-
 /* Enter motion */
 .enter { animation: md-enter var(--md-duration-medium2) var(--md-motion-emphasized-decelerate) both; }
 .approval.enter, .questions.enter { animation-name: md-pop; }
@@ -106,7 +87,6 @@ body {
   gap: 4px;
   min-width: 0;
   min-height: 36px;
-  border-bottom: 1px solid var(--border-subtle);
   padding: 4px 8px;
   background: transparent;
 }
@@ -151,14 +131,12 @@ body {
 
 .chat-tab {
   --tab: var(--vscode-focusBorder, var(--accent));
-  --tab-bg: var(--surface-card);
-  --tab-fg: var(--vscode-tab-activeForeground, var(--fg));
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex: 0 1 156px;
-  min-width: 56px;
+  flex: 0 1 auto;
+  min-width: min(116px, 100%);
   max-width: 176px;
   height: 26px;
   padding: 0 4px 0 8px;
@@ -166,20 +144,21 @@ body {
   border-radius: var(--radius-md);
   font-size: 12px;
   color: var(--vscode-tab-inactiveForeground, var(--muted));
-  background: transparent;
+  background: var(--surface-card);
   cursor: pointer;
   user-select: none;
   transition: color var(--md-duration-short2) ease, background-color var(--md-duration-short2) ease;
 }
 .chat-tab:hover {
   color: var(--fg);
-  background: var(--hover-bg);
+  background: var(--surface-card-hover);
 }
-.chat-tab[aria-selected="true"] {
-  color: var(--tab-fg);
-  background: var(--tab-bg);
-  box-shadow: inset 0 -2px var(--tab, var(--accent));
-  font-weight: 500;
+.chat-tab[aria-selected="true"],
+.view-tab[aria-selected="true"],
+.run-mode[aria-pressed=true] {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--tab, var(--accent)) 18%, var(--surface-card));
+  font-weight: 600;
 }
 .chat-tab:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 
@@ -243,7 +222,7 @@ body {
 .tab-stop .codicon { font-size: 11px; }
 .tab-stop:hover { opacity: .9; }
 .chat-tab[data-status=running],
-.chat-tab[data-status=sleeping] { max-width: 216px; }
+.chat-tab[data-status=sleeping] { min-width: min(150px, 100%); max-width: 216px; }
 .chat-tab .tab-sleeping { color: var(--ok); }
 
 .new-tab {
@@ -271,12 +250,7 @@ body {
   cursor: pointer;
   transition: color var(--md-duration-short2) ease, background-color var(--md-duration-short2) ease;
 }
-.view-tab:hover { color: var(--fg); background: var(--hover-bg); }
-.view-tab[aria-selected="true"] {
-  color: var(--fg);
-  background: var(--surface-card);
-  font-weight: 500;
-}
+.view-tab:hover:not([aria-selected="true"]) { color: var(--fg); background: var(--hover-bg); }
 .view-tab .view-label { white-space: nowrap; }
 @media (max-width: 540px) { .folder-chip { display: none; } }
 @media (max-width: 420px) { .view-tab .view-label { display: none; } }
@@ -392,9 +366,7 @@ body[data-view="history"] #form { display: none !important; }
 .welcome-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
-  border-block: 1px solid var(--border-subtle);
-  padding-block: 8px;
+  gap: 6px;
 }
 @container (min-width: 460px) {
   .welcome-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -405,17 +377,17 @@ body[data-view="history"] #form { display: none !important; }
   gap: 10px;
   width: 100%;
   min-width: 0;
-  padding: 9px 6px;
+  padding: 10px;
   border: 0;
   border-radius: var(--radius-lg);
-  background: transparent;
+  background: var(--surface-card);
   color: var(--fg);
   font: inherit;
   text-align: left;
   cursor: pointer;
   transition: background-color var(--md-duration-short2) ease;
 }
-.welcome-card:hover { background: var(--list-hover); }
+.welcome-card:hover { background: var(--surface-card-hover); }
 .welcome-card:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: -1px;
@@ -1630,7 +1602,7 @@ button:disabled { opacity: .45; cursor: default; }
   container-type: inline-size;
   margin: 6px 10px 10px;
   padding: 8px 10px;
-  border: 1px solid var(--border-subtle);
+  border: 0;
   border-radius: var(--radius-xl);
   color: var(--vscode-agentsChatInput-foreground, var(--vscode-input-foreground, var(--fg)));
   background: var(--vscode-agentsChatInput-background, var(--vscode-input-background, var(--surface-card)));
@@ -2411,13 +2383,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .lane[data-role=testing] { --role: var(--role-testing); --role-container: var(--role-testing-container); --on-role-container: var(--on-role-testing-container); }
 .lane[data-role=review] { --role: var(--role-review); --role-container: var(--role-review-container); --on-role-container: var(--on-role-review-container); }
 .lane[data-role=documentation] { --role: var(--role-documentation); --role-container: var(--role-documentation-container); --on-role-container: var(--on-role-documentation-container); }
-.lane::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; opacity: .9; }
-.lane:not([data-state=run])::before { display: none; }
-.lane[data-state=run]::before {
-  background: linear-gradient(90deg, transparent, var(--role) 40%, var(--role) 60%, transparent);
-  animation: lane-progress 1.4s var(--md-motion-standard) infinite;
-}
-@keyframes lane-progress { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.lane[data-state=run] { background: color-mix(in srgb, var(--role) 13%, var(--surface-card)); }
 .lane-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; }
 .lane-head .spacer, .lane-foot .spacer { flex: 1; }
 .lane-role {
@@ -2496,13 +2462,12 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
   font: inherit;
   font-size: 12px;
   color: var(--muted);
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-md);
   background: transparent;
 }
 .run-mode .codicon { font-size: 13px; }
-.run-mode:hover:not(:disabled) { color: var(--fg); background: var(--hover-bg); }
-.run-mode[aria-pressed=true] { color: var(--fg); font-weight: 600; border-color: var(--vscode-contrastActiveBorder, var(--border-subtle)); background: var(--surface-card-hover); }
+.run-mode:hover:not(:disabled, [aria-pressed=true]) { color: var(--fg); background: var(--hover-bg); }
 .run-mode[aria-pressed=true] .codicon { color: var(--vscode-textLink-foreground, var(--accent)); }
 .run-mode:disabled[aria-pressed=true] { opacity: 1; }
 @container (max-width: 268px) { .run-mode .codicon { display: none; } }
@@ -2736,6 +2701,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .board-row[data-role=testing] { --role: var(--role-testing); }
 .board-row[data-role=review] { --role: var(--role-review); }
 .board-row[data-role=documentation] { --role: var(--role-documentation); }
+.board-row[data-state=run] { background: color-mix(in srgb, var(--role) 10%, var(--surface-card)); }
 .board-row:hover { background: var(--list-hover); }
 .board-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .board-line .spacer { flex: 1; }
@@ -2753,18 +2719,6 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 .board-detail { margin: 1px 0 0 20px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .board-row[data-state=fail] .board-detail { font-family: inherit; color: var(--bad); }
 .board-detail.starting { font-family: inherit; font-style: italic; }
-.board-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, var(--role) 40%, var(--role) 60%, transparent);
-  background-size: 50% 100%;
-  background-repeat: no-repeat;
-  animation: board-progress 1.4s var(--md-motion-standard) infinite;
-}
-@keyframes board-progress { from { background-position: -50% 0; } to { background-position: 150% 0; } }
 .board-bar { margin: 2px 4px 4px; }
 .board-acts .action.on { color: var(--vscode-textLink-foreground, var(--accent)); background: var(--hover-bg); }
 .board-compose {
@@ -2859,10 +2813,14 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground, var(--m
 :where(code, pre, .term-body, .stat, .slash-name, .slash-params, .row .msg) { font-feature-settings: "calt" 1, "liga" 1; }
 
 @media (prefers-reduced-motion: reduce) {
-  .codicon-modifier-spin, .lane[data-state=run]::before, .lane-step[data-state=run] > .dot, .board-progress, .lane.flash { animation: none; }
+  .codicon-modifier-spin, .lane-step[data-state=run] > .dot, .lane.flash { animation: none; }
 }
 
 /* High contrast: crisp contrast borders on all interactive & container elements */
+body.vscode-high-contrast .run-mode[aria-pressed=true],
+body.vscode-high-contrast-light .run-mode[aria-pressed=true],
+body.vscode-high-contrast .view-tab[aria-selected=true],
+body.vscode-high-contrast-light .view-tab[aria-selected=true],
 body.vscode-high-contrast .chat-tab[aria-selected="true"],
 body.vscode-high-contrast-light .chat-tab[aria-selected="true"],
 body.vscode-high-contrast .welcome-card,

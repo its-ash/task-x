@@ -4652,7 +4652,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     <button type="button" role="tab" id="tabHistory" class="view-tab" aria-controls="history" title="History"><span class="codicon codicon-history" aria-hidden="true"></span><span class="view-label">History</span></button>
   </div>
 </nav>
-<div id="progress" role="progressbar" aria-label="Working" aria-hidden="true"></div>
 <main id="log" role="log" aria-live="polite" aria-label="Chat"></main>
 <section id="history" aria-label="Task history" hidden></section>
 <section id="jobs" class="todos" aria-label="Background tasks" hidden></section>
