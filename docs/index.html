@@ -253,6 +253,7 @@
     font-size: 27px;
     box-shadow: var(--shadow-xs);
   }
+  .ico > .codicon[class*="codicon-"] { font-size: 27px; color: inherit; }
   .ico-circle { border-radius: 999px; }
   .ico-square { border-radius: 14px; }
   .ico-arch { border-radius: 26px 26px 8px 8px; }
@@ -354,6 +355,7 @@
     box-shadow: var(--shadow-xs);
     transition: transform 180ms var(--ease-out);
   }
+  .tile > .codicon[class*="codicon-"] { font-size: 30px; color: inherit; }
   .tile:hover { transform: translateY(-2px); }
   .tile-blue { background: var(--bau-blue); color: var(--ink-on-color); border-radius: 999px; }
   .tile-red { background: var(--bau-red); color: var(--ink-on-color); border-radius: 8px 28px 8px 8px; }
@@ -745,8 +747,8 @@
     transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
   }
   .doc-link:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover); text-decoration: none; }
-  .doc-link strong { display: block; font-family: var(--font-display); font-size: 16px; font-weight: 700; margin-bottom: 2px; }
-  .doc-link span { display: block; font-size: 13px; color: var(--ink-muted); }
+  .doc-link > div > strong { display: block; font-family: var(--font-display); font-size: 16px; font-weight: 700; margin-bottom: 2px; }
+  .doc-link > div > span { display: block; font-size: 13px; color: var(--ink-muted); }
 
   .closing {
     margin-top: 48px;
