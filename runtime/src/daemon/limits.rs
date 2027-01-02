@@ -67,11 +67,8 @@ impl CliLimits {
     }
 
     pub fn snapshot(&self) -> Value {
-        let filtered: HashMap<&String, &LimitEntry> = self
-            .entries
-            .iter()
-            .filter(|(k, _)| self.engines.is_empty() || self.engines.contains_key(*k))
-            .collect();
+        let filtered: HashMap<&String, &LimitEntry> =
+            self.entries.iter().filter(|(k, _)| self.engines.is_empty() || self.engines.contains_key(*k)).collect();
         json!({ "entries": filtered })
     }
 }
@@ -264,9 +261,7 @@ async fn fetch_codex_limits(cli_path: &Path) -> Result<Value, String> {
         }
         Err("Codex app-server exited before returning limits.".to_owned())
     };
-    let res = tokio::time::timeout(Duration::from_secs(15), io_task)
-        .await
-        .map_err(|_| "Timed out reading Codex limits.".to_owned())?;
+    let res = tokio::time::timeout(Duration::from_secs(15), io_task).await.map_err(|_| "Timed out reading Codex limits.".to_owned())?;
     let _ = child.kill().await;
     res
 }

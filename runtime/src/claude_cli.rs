@@ -1053,9 +1053,7 @@ async fn decide(line: &str, token: &str, call_id: String, task_id: &str, host: &
         {
             return json!({ "behavior": "allow", "updatedInput": input });
         }
-    } else if !supervised
-        && (listed(&host.allow, &tool) || listed(&host.allow, raw) || (bash && listed(&host.allow, "run_command")))
-    {
+    } else if !supervised && (listed(&host.allow, &tool) || listed(&host.allow, raw) || (bash && listed(&host.allow, "run_command"))) {
         return json!({ "behavior": "allow", "updatedInput": input });
     }
     let prompt_tool = if deletes { crate::agent::policy::COMMAND_DELETE.to_owned() } else { tool.clone() };

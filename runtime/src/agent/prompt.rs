@@ -181,6 +181,7 @@ pub struct Enriched {
     pub ambiguity: Option<&'static str>,
     pub instructions: Vec<String>,
     pub sources: Vec<ContextSource>,
+    pub excerpt_tokens: usize,
     #[serde(skip)]
     pub system: String,
     #[serde(skip)]
@@ -269,6 +270,7 @@ pub fn enrich(ws: Option<&Workspace>, i: &Inputs) -> Enriched {
 
     let mut sys = vec![ROLE.to_owned(), SECURITY.to_owned(), REPLY_FORMAT.to_owned(), format!("Permission mode: {}", i.mode_note)];
     let mut sources = Vec::new();
+    let mut excerpt_tokens = 0;
     let mut instr_names = Vec::new();
     let mut user = String::new();
 
@@ -290,7 +292,7 @@ pub fn enrich(ws: Option<&Workspace>, i: &Inputs) -> Enriched {
             if cmds.is_empty() { "none".into() } else { cmds.join("; ") },
         ));
 
-        sys.push("Batch independent reads in one turn. Use explore_code for a symbol and its callers, multi_search for patterns, and read_multiple_files for files. Start independent checks together. A background acknowledgement is pending, never a pass. Continue independent work, avoid changing check inputs, and use completion reports without polling. If only background work remains, end this turn and the runtime will resume with results. Recheck outdated results.".into());
+        sys.push("Batch independent reads in one turn. Use search_context for questions, explore_code for callers, change_impact for dependent files, and multi_search for patterns. Start independent checks together. A background acknowledgement is pending, never a pass. Continue independent work, avoid changing check inputs, and use completion reports without polling. If only background work remains, end this turn and the runtime will resume with results. Recheck outdated results.".into());
         let retrieval: Retrieval =
             retrieve::retrieve(&ws.index, i.request, &retrieve::Options { budget_tokens: i.budget_tokens, focus_paths: &focus });
         let applicable: &[Instruction] = &ws.instructions;
@@ -307,7 +309,7 @@ pub fn enrich(ws: Option<&Workspace>, i: &Inputs) -> Enriched {
         }
         let attached = mentioned(ws, &i.editor.mentions);
         if !retrieval.snippets.is_empty() {
-            user.push_str("<repository_context>\nExcerpts selected automatically for this request. They may be incomplete; read files with tools before editing them.\n");
+            let mut excerpts = String::new();
             for s in &retrieval.snippets {
                 if (!attached.is_empty() && attached.contains(&s.text))
                     || i.editor.selection.as_ref().is_some_and(|sel| sel.path == s.path && sel.text.contains(&s.text))
@@ -315,7 +317,7 @@ pub fn enrich(ws: Option<&Workspace>, i: &Inputs) -> Enriched {
                     continue;
                 }
                 let f = fence_for(&s.text);
-                user.push_str(&format!("\n{}:{}-{} ({})\n{f}\n{}\n{f}\n", s.path, s.start_line, s.end_line, s.reason, s.text));
+                excerpts.push_str(&format!("\n{}:{}-{} ({})\n{f}\n{}\n{f}\n", s.path, s.start_line, s.end_line, s.reason, s.text));
                 sources.push(ContextSource {
                     path: s.path.clone(),
                     start_line: s.start_line,
@@ -323,7 +325,12 @@ pub fn enrich(ws: Option<&Workspace>, i: &Inputs) -> Enriched {
                     reason: s.reason.clone(),
                 });
             }
-            user.push_str("</repository_context>\n\n");
+            if !excerpts.is_empty() {
+                excerpt_tokens = excerpts.len().div_ceil(4);
+                user.push_str("<repository_context>\nExcerpts selected automatically for this request. They may be incomplete. Read files with tools before editing them.\n");
+                user.push_str(&excerpts);
+                user.push_str("</repository_context>\n\n");
+            }
         }
         user.push_str(&attached);
     } else {
@@ -365,7 +372,7 @@ pub fn enrich(ws: Option<&Workspace>, i: &Inputs) -> Enriched {
     user.push_str("<user_request>\n");
     user.push_str(i.request);
     user.push_str("\n</user_request>");
-    Enriched { kind, plan, ambiguity, instructions: instr_names, sources, system: sys.join("\n\n"), user }
+    Enriched { kind, plan, ambiguity, instructions: instr_names, sources, excerpt_tokens, system: sys.join("\n\n"), user }
 }
 
 #[cfg(test)]

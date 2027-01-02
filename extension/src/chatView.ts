@@ -19,6 +19,7 @@ import {
   type Question,
   USER_MODES,
   type ChatMode,
+  type ContextSource,
   type CliFallback,
   type ContextWindowResult,
   EFFORTS,
@@ -197,7 +198,7 @@ type Item =
   | { kind: 'context'; text: string }
   | { kind: 'steer'; text: string }
   | { kind: 'compressed'; before: number; after: number; window: number; pruned: number; folded: number; dropped: boolean }
-  | { kind: 'taskInfo'; taskKind: string; label: string; files: string[]; instructions: { label: string; path: string }[]; skills: string[] }
+  | { kind: 'taskInfo'; sources?: ContextSource[]; excerptTokens?: number; taskKind: string; label: string; files: string[]; instructions: { label: string; path: string }[]; skills: string[] }
   | { kind: 'summary'; text: string; ok: boolean; canContinue?: boolean; status?: string; title?: string; stats?: string[]; error?: string; signIn?: boolean; raiseLimit?: boolean }
   | { kind: 'error'; text: string; retryText?: string }
   | { kind: 'questions'; questions: Question[]; answers: Record<string, string[]> | null; other?: Record<string, string> }
@@ -241,6 +242,8 @@ type Inbound =
   | { type: 'cancel'; tab?: unknown }
   | { type: 'clear' }
   | { type: 'newTab' }
+  | { type: 'reindex' }
+  | { type: 'selectRunMode'; tab: string; mode: ChatMode }
   | { type: 'toggleChrome' }
   | { type: 'selectTab'; id: string }
   | { type: 'closeTab'; id: string }
@@ -379,6 +382,7 @@ interface ChatTab {
   /** Chrome mode: this chat's web work goes to the user's Chrome through the task-x extension. */
   chrome?: boolean;
   modelChoice?: Choice;
+  runMode?: ChatMode;
 }
 
 /** One chat tab's running task: each tab runs its own, at the same time as the others. */
@@ -540,7 +544,7 @@ function toolDetail(tool: string, input: Record<string, unknown>): string {
   const claude = s('file_path') || s('filePath') || s('TargetFile') || s('AbsolutePath') || s('Path') || s('DirectoryPath') || s('SearchPath') || s('url') || s('Url') || s('notebook_path');
   if (claude) return claude.length > 120 ? `${claude.slice(0, 117)}…` : claude;
   if (tool === 'apply_patch') return [...s('patch').matchAll(/^\+\+\+ (?:b\/)?(.+)$/gm)].map((m) => m[1]).join(', ');
-  const v = s('path') || s('query') || s('Query') || s('pattern') || s('Pattern') || s('name') || s('glob') || (s('from') && `${s('from')} → ${s('to')}`) || s('rev');
+  const v = s('path') || s('paths') || s('query') || s('Query') || s('pattern') || s('Pattern') || s('name') || s('glob') || (s('from') && `${s('from')} → ${s('to')}`) || s('rev');
   return v.length > 120 ? `${v.slice(0, 117)}…` : v;
 }
 
@@ -1229,7 +1233,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const sharedTabs = this.sharedChromeTabs();
     const { planner, worker } = nightModels();
     const nightPlanner = planner?.kind === CLAUDE_KIND ? { ...planner, model: this.cliEngines.claudeModels.find(planner.model)?.id ?? 'default' } : planner;
-    this.post({ type: 'status', workspaceName, provider: cliEng ? cliEng.label : refLabel(ref), model: this.displayedModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: 'agent', editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightPlanner ?? null, nightWorker: worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), allowOutsideEdit: allowOutsideEdit(), ownsWorkspace: ownsWorkspace(), outsideEditWanted: outsideEditWanted(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null, cliEngines: this.cliEngines.toggles() });
+    this.post({ type: 'status', workspaceName, provider: cliEng ? cliEng.label : refLabel(ref), model: this.displayedModel(tab) || '(no model)', busy: this.runs.has(this.activeTab), sleeping: this.runs.get(this.activeTab)?.sleepingUntil ?? null, chrome: { on: this.isChromeOn(tab), ...this.chromeStatus, sharedTabs }, mode: tab.runMode ?? 'agent', showModes: eng === 'anvil' && !this.night, maxParallel: limits().maxParallel, editMode: editMode(), autoCommit: this.autoCommit, night: this.night, nightPlanner: nightPlanner ?? null, nightWorker: worker ?? null, refineModel: toolModels().refine ?? null, helperModel: toolModels().helper ?? null, effort: effort() ?? null, sandbox: sandboxOn(), allowOutsideEdit: allowOutsideEdit(), ownsWorkspace: ownsWorkspace(), outsideEditWanted: outsideEditWanted(), chatMode: activeChatMode()?.name ?? null, agent: windowChoice().agent ?? null, cliEngines: this.cliEngines.toggles() });
     void this.postModels();
   }
 
@@ -1998,7 +2002,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   /** Saves the open chat tabs. Subagent tabs show live activity only and are not saved. */
   private async saveTabs(): Promise<void> {
-    const tabs = this.tabs.filter((t) => t.kind === 'chat').map(({ id, kind, items, taskId, tokens, lastUsed, chrome, modelChoice }) => ({ id, kind, items: items.slice(-MAX_ITEMS), taskId, tokens, lastUsed, chrome, modelChoice }));
+    const tabs = this.tabs.filter((t) => t.kind === 'chat').map(({ id, kind, items, taskId, tokens, lastUsed, chrome, modelChoice, runMode }) => ({ id, kind, items: items.slice(-MAX_ITEMS), taskId, tokens, lastUsed, chrome, modelChoice, runMode }));
     const active = this.tabs.find((t) => t.id === this.activeTab)?.kind === 'chat' ? this.activeTab : this.chatTabId;
     await this.ctx.workspaceState.update(TABS_KEY, { tabs, active });
   }
@@ -2022,7 +2026,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         id,
         title: first.text.trim().split('\n')[0].slice(0, MAX_TITLE) || '(untitled)',
         status: last ? (last.ok ? 'completed' : 'failed') : 'cancelled',
-        mode: first.mode,
+        mode: snapshot.findLast((i) => i.kind === 'user')?.mode ?? first.mode,
         updatedMs: prev && prev.items.length === snapshot.length ? prev.updatedMs : Date.now(),
         files: new Set(snapshot.flatMap((i) => (i.kind === 'file' ? [i.path] : []))).size,
         items: snapshot,
@@ -2370,6 +2374,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const tab = typeof m.tab === 'string' && this.tabs.some((t) => t.id === m.tab) ? m.tab : undefined;
         this.cancel(tab);
         if (!tab || tab === this.nightTab) await this.setNightRequest(undefined);
+        break;
+      }
+      case 'reindex':
+        await vscode.commands.executeCommand('task-x.reindex');
+        break;
+      case 'selectRunMode': {
+        const tab = this.tabs.find((t) => t.kind === 'chat' && t.id === m.tab && t.id === this.activeTab);
+        if (!tab || !USER_MODES.includes(m.mode) || this.tabEngine(tab) !== 'anvil' || this.night || this.runs.has(tab.id)) break;
+        tab.runMode = m.mode;
+        this.refreshStatus();
+        await this.saveTabs();
         break;
       }
       case 'toggleChrome': {
@@ -3436,6 +3451,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.add({
           kind: 'taskInfo',
           taskKind: en.kind,
+          sources: en.sources,
+          excerptTokens: en.excerptTokens,
           label: TASK_KIND_LABELS[en.kind] ?? en.kind,
           files: [...new Set(en.sources.map((s) => s.path))],
           instructions: en.instructions.map((p) => ({ label: shortPath(p), path: p })),
@@ -3736,6 +3753,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       const items = saved ? saved.items : await this.loadTask(taskId);
       tab = reuse ?? this.addTab(blankTab());
       tab.items = items;
+      tab.runMode = items.findLast((i) => i.kind === 'user')?.mode;
       tab.taskId = taskId;
       if (!this.busy) await this.setNightRequest(undefined);
     }
@@ -3789,12 +3807,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const text = interrupted ? 'Continue' : raw.trim() || (images.length ? `Look at the attached image${images.length > 1 ? 's' : ''}.` : '');
     if (!text) return;
     const tab = this.chat.id;
+    const selected = this.chat.runMode;
+    const mode = modeOverride ?? (this.tabEngine() === 'anvil' && !this.night && selected && USER_MODES.includes(selected) ? selected : 'agent');
     if (text.length > MAX_INPUT_CHARS) return void vscode.window.showWarningMessage(`task-x: the message is longer than ${MAX_INPUT_CHARS} characters.`);
     if (!images.length && this.screenCommand(text)) return;
     // This tab's task runs (or is starting), or every run slot is taken: the request waits its turn.
     if (this.runs.has(tab) || this.startingTabs.has(tab) || this.runs.size >= MAX_PARALLEL_RUNS) {
       if (this.queue.length >= MAX_QUEUE) return void vscode.window.showWarningMessage(`task-x: only ${MAX_QUEUE} messages can wait. Stop a task or wait for one to finish.`);
-      this.queue.push({ text, mode: modeOverride, images, tab, editor: capturedEditor ?? this.editorContext(text) });
+      this.queue.push({ text, mode, images, tab, editor: capturedEditor ?? this.editorContext(text) });
       if (!this.runs.has(tab) && !this.startingTabs.has(tab)) void vscode.window.showInformationMessage(`task-x: ${MAX_PARALLEL_RUNS} chats are running. This request starts when one finishes.`);
       return void this.postQueue();
     }
@@ -3836,7 +3856,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     }
     if (this.night) this.nightTab = tab;
     this.runsChanged();
-    const mode: ChatMode = modeOverride ?? 'agent';
     // A new request starts without the old plan.
     this.todos = [];
     this.postTodos();
@@ -3880,7 +3899,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       run.questions.clear();
       run.cards.clear();
       // Steers the task never read are sent again as the next message, unless the tab was cleared.
-      if (!run.cleared) this.queue.push(...run.steering.splice(0).map((text) => ({ text, tab })));
+      if (!run.cleared) this.queue.push(...run.steering.splice(0).map((text) => ({ text, tab, mode })));
       else run.steering.length = 0;
       if (agentCompleted && pickedAgent && windowChoice().agent === pickedAgent) await setAgent(undefined);
       if (this.runs.get(tab) === run) this.runs.delete(tab);
@@ -3958,7 +3977,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         if (summary.status === 'completed') agentCompleted = true;
         this.add({ kind: 'summary', ...summaryText(summary) });
         this.noteOperations(summary);
-        await this.commitTask(summary, text);
+        if (mode === 'agent' || mode === 'team') await this.commitTask(summary, text);
         this.finished(summary, text);
         void this.refreshChanges();
       }
@@ -4496,7 +4515,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     let out = prompt;
     if (opts.useTaskTools) {
       out +=
-        '\n\n(The `task-x` MCP server is connected for this workspace. Prefer its Rust tools for indexed search, symbol/dependency graph (`find_symbol`, `find_definition`, `find_references`, `get_dependencies`, `search_regex`, `get_file_tree`), project memory (`remember`, `recall`), and safe edits (`read_range`, `replace_text`, `edit_files`, `replace_symbol_body`, `apply_patch` — prefer these over built-in `edit_file` because they tolerate whitespace/indentation differences and return closest-match hints on mismatch).)';
+        '\n\n(The `task-x` MCP server is connected for this workspace. Prefer its Rust tools for indexed search, ranked context (`search_context`), symbol/dependency graph (`change_impact`, `find_symbol`, `find_definition`, `find_references`, `get_dependencies`, `search_regex`, `get_file_tree`), project memory (`remember`, `recall`), and safe edits (`read_range`, `replace_text`, `edit_files`, `replace_symbol_body`, `apply_patch` — prefer these over built-in `edit_file` because they tolerate whitespace/indentation differences and return closest-match hints on mismatch).)';
     }
     if (opts.chrome) {
       out += this.chromePromptNote() || '\n\n(Chrome mode is enabled: use the `task-x` MCP `browser` tool to inspect, click, type, screenshot, and navigate in the user\'s Chrome browser.)';
@@ -4652,9 +4671,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   <div id="board" class="board" aria-label="Subtasks" hidden></div>
   <div id="todos" class="todos" aria-label="The agent's plan" hidden></div>
   <div id="queue" class="queue" aria-label="Queued messages" hidden></div>
+  <div id="runModes" class="run-modes" role="group" aria-label="Task mode" hidden></div>
   <div id="ctx" class="ctx" aria-label="Context sent with the message"></div>
   <div id="attachments" class="attachments" aria-label="Attached images" hidden></div>
-  <label for="input" class="sr-only">Message</label>
+  <label for="input" class="sr-only">Message task-x</label>
   <div id="composerWrap" class="composer-wrap">
     <div id="inputBackdrop" class="composer-backdrop" aria-hidden="true"></div>
     <textarea id="input" rows="1" spellcheck="true"></textarea>

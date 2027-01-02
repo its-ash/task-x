@@ -33,6 +33,7 @@ export function limits() {
   return {
     maxIterations: clamp(c.get('agent.maxIterations'), 1, 500, 100),
     maxOutputTokens: settings().maxTokens,
+    contextBudgetTokens: clamp(c.get('context.excerptTokens'), 500, 100_000, 3_000),
     maxParallel: clamp(c.get('team.maxParallel'), 1, 8, 3),
     // 0 lets the runtime use the model's known window.
     contextWindowTokens: clamp(c.get('context.windowTokens'), 0, 10_000_000, 0) || undefined,
@@ -107,7 +108,7 @@ export async function runParams(secrets: vscode.SecretStorage, o: { prompt: stri
     chatMode: o.mode,
     taskId: o.taskId,
     editor: o.editor,
-    policy: policy(),
+    policy: o.mode === 'ask' || o.mode === 'plan' ? { ...policy(), allowAll: false } : policy(),
     routes: await routes(secrets),
     fallbacks,
     roleProviders,

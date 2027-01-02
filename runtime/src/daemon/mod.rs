@@ -91,10 +91,8 @@ fn save_disk_cache(path: &PathBuf, cache: &HashMap<String, Cache>) {
     if path.as_os_str().is_empty() {
         return;
     }
-    let map: HashMap<&String, DiskCacheEntry> = cache
-        .iter()
-        .filter_map(|(k, c)| c.data.as_ref().map(|d| (k, DiskCacheEntry { at_ms: c.at_ms, data: d.clone() })))
-        .collect();
+    let map: HashMap<&String, DiskCacheEntry> =
+        cache.iter().filter_map(|(k, c)| c.data.as_ref().map(|d| (k, DiskCacheEntry { at_ms: c.at_ms, data: d.clone() }))).collect();
     let Ok(bytes) = serde_json::to_vec(&map) else { return };
     let tmp = path.with_extension("cache.tmp");
     if let Ok(mut f) = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)
@@ -146,10 +144,7 @@ pub async fn serve(path: PathBuf) -> io::Result<()> {
         ..Default::default()
     }));
     let mut tick = tokio::time::interval(Duration::from_secs(15));
-    let mut limits_tick = tokio::time::interval_at(
-        tokio::time::Instant::now() + Duration::from_secs(300),
-        Duration::from_secs(300),
-    );
+    let mut limits_tick = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_secs(300), Duration::from_secs(300));
     let mut last = Instant::now();
     loop {
         tokio::select! {
@@ -293,10 +288,8 @@ impl State {
                     self.cache.remove(&old);
                 }
                 self.next += 1;
-                self.cache.insert(
-                    key.to_owned(),
-                    Cache { owner: id.to_owned(), at_ms: now, lease_ms: now, data: None, revision: self.next },
-                );
+                self.cache
+                    .insert(key.to_owned(), Cache { owner: id.to_owned(), at_ms: now, lease_ms: now, data: None, revision: self.next });
                 Some(json!({"lease": self.next}))
             }
             "cache/publish" => {

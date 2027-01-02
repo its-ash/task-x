@@ -9,7 +9,12 @@ const CHARS_PER_TOKEN: usize = 4;
 const WINDOW_LINES: usize = 12;
 const MAX_SNIPPET_LINES: u32 = 80;
 const MAX_CANDIDATE_FILES: usize = 40;
+const MAX_QUERY_TERMS: usize = 48;
 const MAX_RELATED: usize = 6;
+const MAX_PER_FILE: usize = 3;
+const MAX_EXCERPTS: usize = 12;
+const MAX_EXCERPT_BYTES: usize = 3200;
+const QUERY_MATCH: &str = "matches query terms";
 
 const STOPWORDS: &[&str] = &[
     "the",
@@ -100,21 +105,24 @@ pub struct Retrieval {
 /// Lowercased query terms, including camelCase / snake_case parts of identifiers.
 pub fn terms(query: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut add = |t: String| {
-        if t.len() >= 3 && !STOPWORDS.contains(&t.as_str()) && !out.contains(&t) {
+    let add = |out: &mut Vec<String>, t: String| {
+        if out.len() < MAX_QUERY_TERMS && t.len() >= 3 && !STOPWORDS.contains(&t.as_str()) && !out.contains(&t) {
             out.push(t);
         }
     };
     for word in query.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+        if out.len() == MAX_QUERY_TERMS {
+            break;
+        }
         if word.is_empty() {
             continue;
         }
-        add(word.to_lowercase());
+        add(&mut out, word.to_lowercase());
         let mut cur = String::new();
         let mut prev_lower = false;
         for c in word.chars() {
             if (c == '_' || (c.is_uppercase() && prev_lower)) && !cur.is_empty() {
-                add(std::mem::take(&mut cur).to_lowercase());
+                add(&mut out, std::mem::take(&mut cur).to_lowercase());
             }
             if c != '_' {
                 cur.push(c);
@@ -122,7 +130,7 @@ pub fn terms(query: &str) -> Vec<String> {
             prev_lower = c.is_lowercase() || c.is_ascii_digit();
         }
         if !cur.is_empty() && cur.len() < word.len() {
-            add(cur.to_lowercase());
+            add(&mut out, cur.to_lowercase());
         }
     }
     out
@@ -138,27 +146,73 @@ fn line_slice(content: &str, start: u32, end: u32) -> String {
     content.lines().skip(start as usize - 1).take((end - start + 1) as usize).collect::<Vec<_>>().join("\n")
 }
 
+pub(crate) fn fit_excerpt(s: &mut Snippet, room: usize, terms: &[String]) -> bool {
+    if s.text.trim().is_empty() {
+        return false;
+    }
+    if s.text.len() <= room {
+        return true;
+    }
+    let lines: Vec<_> = s.text.split('\n').collect();
+    let anchor = if s.reason == QUERY_MATCH {
+        lines
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, line)| {
+                let lower = line.to_lowercase();
+                (terms.iter().filter(|t| lower.contains(t.as_str())).count(), std::cmp::Reverse(*i))
+            })
+            .map_or(0, |(i, _)| i)
+    } else {
+        0
+    };
+    if lines[anchor].len() > room {
+        return false;
+    }
+    let mut start = anchor;
+    let mut end = anchor;
+    let mut remaining = room - lines[anchor].len();
+    loop {
+        let before = start > 0 && lines[start - 1].len() < remaining;
+        let after = end + 1 < lines.len() && lines[end + 1].len() < remaining;
+        if before && (!after || anchor - start < end - anchor) {
+            start -= 1;
+            remaining -= lines[start].len() + 1;
+        } else if after {
+            end += 1;
+            remaining -= lines[end].len() + 1;
+        } else {
+            break;
+        }
+    }
+    s.end_line = s.start_line + end as u32;
+    s.start_line += start as u32;
+    s.text = lines[start..=end].join("\n");
+    !s.text.trim().is_empty()
+}
+
 pub struct Options<'a> {
     pub budget_tokens: usize,
     pub focus_paths: &'a [String],
 }
 
 pub fn retrieve(index: &Index, query: &str, opts: &Options) -> Retrieval {
-    let mut terms = terms(query);
-    terms.truncate(48);
+    let terms = terms(query);
     let focus: HashSet<&str> = opts.focus_paths.iter().map(String::as_str).collect();
     // Secret-looking files (`.env`, keys, credentials) never go into automatic context; the model
     // can still read one on purpose with read_file, which the user sees.
     let texts: Vec<_> = index.files().filter(|f| f.content.is_some() && !super::index::is_secret(&f.rel)).collect();
     let n = texts.len().max(1) as f32;
+    let avg_bytes = (texts.iter().map(|f| f.size).sum::<u64>() as f32 / n).max(1.0);
     let mut idf = HashMap::new();
     let mut scores = vec![0.0; texts.len()];
     for term in &terms {
         let hits = index.occurrences(term, &texts);
-        let weight = (n / (hits.len() as f32 + 1.0)).ln().max(0.0) + 1.0;
+        let weight = ((n + 1.0) / (hits.len() as f32 + 0.5)).ln();
         idf.insert(term.as_str(), weight);
         for &(i, count) in hits.iter() {
-            scores[i] += (1.0 + count as f32).ln() * weight;
+            let norm = 1.2 * (0.25 + 0.75 * texts[i].size as f32 / avg_bytes);
+            scores[i] += weight * 2.2 * count as f32 / (count as f32 + norm);
         }
     }
     let mut cands: Vec<Candidate> = Vec::new();
@@ -177,40 +231,42 @@ pub fn retrieve(index: &Index, query: &str, opts: &Options) -> Retrieval {
             let exact = terms.contains(&name);
             let partial = !exact && name.len() >= 4 && terms.iter().any(|t| name.contains(t.as_str()));
             if exact || partial {
-                let w = if exact { 10.0 } else { 3.0 };
-                score += w;
+                let w: f32 = if exact { 20.0 } else { 3.0 };
                 let end = s.end_line.min(s.start_line + MAX_SNIPPET_LINES - 1);
                 ranges.push((s.start_line, end, w, format!("defines {} `{}`", s.kind, s.name)));
             }
         }
-        let mut best_line = None;
-        let mut best_hits = 0.0;
-        if ranges.is_empty() && score > 0.0 {
-            for (i, line) in f.lower().lines().enumerate() {
-                let hits: f32 = terms.iter().filter(|t| line.contains(t.as_str())).map(|t| idf[t.as_str()]).sum();
-                if hits > best_hits {
-                    best_hits = hits;
-                    best_line = Some(i as u32 + 1);
-                }
-            }
-        }
-        if let Some(l) = best_line {
-            let start = l.saturating_sub(WINDOW_LINES as u32).max(1);
-            ranges.push((start, l + WINDOW_LINES as u32, best_hits, "matches query terms".into()));
+        ranges.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+        ranges.truncate(MAX_PER_FILE);
+        if let Some(r) = ranges.first() {
+            score += r.2;
         }
         if focus.contains(f.rel.as_str()) {
             score += 8.0;
-            if ranges.is_empty() {
-                ranges.push((1, MAX_SNIPPET_LINES, 1.0, "open in editor".into()));
-            }
         }
-        if score > 0.0 && !ranges.is_empty() {
+        if score > 0.0 {
             cands.push(Candidate { file: f, score, ranges });
         }
     }
     cands.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.file.rel.cmp(&b.file.rel)));
     cands.truncate(MAX_CANDIDATE_FILES);
     let files_considered = cands.len();
+    for c in cands.iter_mut().filter(|c| c.ranges.is_empty()) {
+        let mut best = (0, 0.0);
+        for (i, line) in c.file.lower().lines().enumerate() {
+            let hits: f32 = terms.iter().filter(|t| line.contains(t.as_str())).map(|t| idf[t.as_str()]).sum();
+            if hits > best.1 {
+                best = (i as u32 + 1, hits);
+            }
+        }
+        if best.0 > 0 {
+            let radius = WINDOW_LINES as u32;
+            c.ranges.push((best.0.saturating_sub(radius).max(1), best.0 + radius, best.1, QUERY_MATCH.into()));
+        } else {
+            let reason = if focus.contains(c.file.rel.as_str()) { "open in editor" } else { "matches path" };
+            c.ranges.push((1, WINDOW_LINES as u32, 1.0, reason.into()));
+        }
+    }
 
     // Ranges per file: (start, end, score, reason). Related definitions are added for top files.
     let mut picked: BTreeMap<String, Vec<(u32, u32, f32, String)>> = BTreeMap::new();
@@ -226,7 +282,18 @@ pub fn retrieve(index: &Index, query: &str, opts: &Options) -> Retrieval {
         if rank >= 5 || related >= MAX_RELATED {
             continue;
         }
+        let Some(text) = c.file.content.as_deref() else { continue };
+        let local: HashSet<&str> = text
+            .lines()
+            .enumerate()
+            .take(c.ranges.iter().map(|r| r.1 as usize).max().unwrap_or_default())
+            .filter(|(i, _)| c.ranges.iter().any(|r| (r.0..=r.1).contains(&(*i as u32 + 1))))
+            .flat_map(|(_, line)| line.split(|ch: char| !ch.is_alphanumeric() && ch != '_'))
+            .collect();
         for name in &c.file.symbols.references {
+            if !local.contains(name.as_str()) {
+                continue;
+            }
             if related >= MAX_RELATED {
                 break;
             }
@@ -235,7 +302,7 @@ pub fn retrieve(index: &Index, query: &str, opts: &Options) -> Retrieval {
                 continue; // Skip unknown and ambiguous names.
             }
             let (path, s) = &defs[0];
-            if !seen_defs.insert((path.clone(), s.start_line)) {
+            if super::index::is_secret(path) || !seen_defs.insert((path.clone(), s.start_line)) {
                 continue;
             }
             related += 1;
@@ -260,9 +327,9 @@ pub fn retrieve(index: &Index, query: &str, opts: &Options) -> Retrieval {
             match merged.last_mut() {
                 Some(last) if s <= last.1 + 1 => {
                     last.1 = last.1.max(e);
-                    last.2 = last.2.max(sc);
-                    if !last.3.contains(&why) {
-                        last.3 = format!("{}; {why}", last.3);
+                    if sc > last.2 {
+                        last.2 = sc;
+                        last.3 = why;
                     }
                 }
                 _ => merged.push((s, e, sc, why)),
@@ -282,16 +349,31 @@ pub fn retrieve(index: &Index, query: &str, opts: &Options) -> Retrieval {
         }
     }
     snippets.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| (&a.path, a.start_line).cmp(&(&b.path, b.start_line))));
-    let budget_chars = opts.budget_tokens * CHARS_PER_TOKEN;
+    let budget_chars = opts.budget_tokens.saturating_mul(CHARS_PER_TOKEN);
     let mut used = 0;
-    snippets.retain(|s| {
-        let cost = s.text.len() + s.path.len() + 16;
-        if used + cost > budget_chars {
-            return false;
+    let mut selected = Vec::new();
+    let mut by_file: HashMap<String, usize> = HashMap::new();
+    let mut rounds = std::array::from_fn::<_, MAX_PER_FILE, _>(|_| Vec::new());
+    for snippet in snippets {
+        let rank = by_file.entry(snippet.path.clone()).or_default();
+        if let Some(round) = rounds.get_mut(*rank) {
+            round.push(snippet);
+            *rank += 1;
         }
-        used += cost;
-        true
-    });
+    }
+    for mut excerpt in rounds.into_iter().flatten() {
+        if selected.len() == MAX_EXCERPTS {
+            break;
+        }
+        let header = excerpt.path.len() + excerpt.reason.len() + 36;
+        let room = budget_chars.saturating_sub(used + header).min(MAX_EXCERPT_BYTES);
+        if !fit_excerpt(&mut excerpt, room, &terms) {
+            continue;
+        }
+        used += header + excerpt.text.len();
+        selected.push(excerpt);
+    }
+    let snippets = selected;
     Retrieval { terms, snippets, files_considered, budget_tokens: opts.budget_tokens, used_tokens: used.div_ceil(CHARS_PER_TOKEN) }
 }
 
@@ -327,6 +409,27 @@ mod tests {
         assert!(!r.snippets.iter().any(|s| s.path == "src/other.rs"));
         let tiny = retrieve(&idx, "parse_config", &Options { budget_tokens: 10, focus_paths: &[] });
         assert!(tiny.used_tokens <= 10);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn excerpts_diversify_files_and_keep_matching_lines_within_budget() {
+        let noise = "unrelated padding to force a narrow search window\n".repeat(12);
+        let root = temp_repo(&[
+            ("a.rs", "pub fn parse_one() {}\n\npub fn parse_two() {}\n\npub fn parse_three() {}\n\npub fn parse_four() {}\n"),
+            ("b.rs", "pub fn parse_five() {}\n"),
+            ("notes.md", &format!("{noise}unique_needle 🦀\n{noise}")),
+        ]);
+        let mut idx = Index::new(root.clone(), &[]).unwrap();
+        idx.refresh();
+        let r = retrieve(&idx, "parse", &Options { budget_tokens: 800, focus_paths: &[] });
+        assert_ne!(r.snippets[0].path, r.snippets[1].path);
+        assert!(r.snippets.iter().filter(|s| s.path == "a.rs").count() <= MAX_PER_FILE);
+        let r = retrieve(&idx, "unique_needle", &Options { budget_tokens: 80, focus_paths: &[] });
+        assert!(r.used_tokens <= 80);
+        let s = &r.snippets[0];
+        assert!(s.text.contains("unique_needle 🦀"));
+        assert_eq!(s.text, line_slice(idx.get("notes.md").unwrap().content.as_ref().unwrap(), s.start_line, s.end_line));
         std::fs::remove_dir_all(root).ok();
     }
 

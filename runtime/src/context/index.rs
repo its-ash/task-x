@@ -396,6 +396,10 @@ impl Index {
         &self.exclude_patterns
     }
 
+    pub fn extra_excludes(&self) -> &[String] {
+        &self.exclude_patterns[DEFAULT_EXCLUDES.len()..]
+    }
+
     pub fn stats(&self) -> &IndexStats {
         &self.stats
     }

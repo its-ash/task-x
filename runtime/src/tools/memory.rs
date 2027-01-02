@@ -90,12 +90,7 @@ fn parse_note_items(input: Option<NoteInput>) -> (Vec<String>, bool) {
     let mut items = Vec::new();
     let mut any_truncated = false;
     for line in raw_lines {
-        let cleaned = line
-            .trim()
-            .trim_start_matches("- ")
-            .trim_start_matches("* ")
-            .trim_start_matches("• ")
-            .trim();
+        let cleaned = line.trim().trim_start_matches("- ").trim_start_matches("* ").trim_start_matches("• ").trim();
         if cleaned.is_empty() {
             continue;
         }
@@ -111,23 +106,14 @@ fn parse_note_items(input: Option<NoteInput>) -> (Vec<String>, bool) {
 fn strip_header(raw: &str) -> &str {
     let t = raw.trim();
     let without_title = t.strip_prefix("# Project memory").map_or(t, str::trim_start);
-    without_title
-        .strip_prefix("Notes task-x keeps about this project. Edit or delete them freely.")
-        .map_or(without_title, str::trim_start)
+    without_title.strip_prefix("Notes task-x keeps about this project. Edit or delete them freely.").map_or(without_title, str::trim_start)
 }
 
 fn append_unique_notes(base: &str, notes: &[String]) -> (String, usize) {
     let mut out = base.trim_end().to_owned();
     let mut added = 0;
     for n in notes {
-        let exists = out.lines().any(|l| {
-            l.trim()
-                .trim_start_matches("- ")
-                .trim_start_matches("* ")
-                .trim_start_matches("• ")
-                .trim()
-                == n
-        });
+        let exists = out.lines().any(|l| l.trim().trim_start_matches("- ").trim_start_matches("* ").trim_start_matches("• ").trim() == n);
         if !exists {
             out.push_str("\n- ");
             out.push_str(n);

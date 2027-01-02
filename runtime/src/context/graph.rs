@@ -516,6 +516,41 @@ impl ProjectGraph {
         })
     }
 
+    pub fn impact(&self, paths: &[String], depth: usize, limit: usize) -> Value {
+        let mut seen = HashSet::new();
+        let mut frontier = Vec::new();
+        let mut missing = Vec::new();
+        for path in paths {
+            match self.id(path) {
+                Some(v) if seen.insert(v) => frontier.push(v),
+                None => missing.push(path),
+                _ => {}
+            }
+        }
+        let mut rows = Vec::new();
+        let mut total = 0;
+        for distance in 1..=depth {
+            let mut edges: Vec<_> = frontier.drain(..).flat_map(|v| self.inc[v].iter().map(|&k| &self.edges[k])).collect();
+            edges.sort_by_key(|e| (e.kind != EdgeKind::Import, std::cmp::Reverse(e.weight), e.from, e.to));
+            for edge in edges {
+                if !seen.insert(edge.from) {
+                    continue;
+                }
+                frontier.push(edge.from);
+                total += 1;
+                if rows.len() < limit {
+                    rows.push(
+                        json!({"path":self.nodes[edge.from].path,"distance":distance,"via":self.nodes[edge.to].path,"kind":edge.kind}),
+                    );
+                }
+            }
+            if frontier.is_empty() {
+                break;
+            }
+        }
+        json!({"dependents":rows,"total":total,"missing":missing})
+    }
+
     /// What one file depends on and what depends on it.
     pub fn neighbors(&self, path: &str) -> Option<Value> {
         let v = self.id(path)?;

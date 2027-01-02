@@ -82,14 +82,20 @@ const run = (chatMode: string, taskId: string) =>
 
 test('agent mode edits after approval and reports no validation', { skip: !binary && 'runtime not built' }, async () => {
   const approvals: ApprovalRequest[] = [];
-  const types: string[] = [];
   rt.client.onRequest('agent/requestApproval', async (p) => {
     approvals.push(p as ApprovalRequest);
     return { decision: 'allow' };
   });
-  const off = rt.client.onNotification('agent/event', (p) => types.push((p as AgentEventParams).event.type));
+  const events: AgentEventParams['event'][] = [];
+  const off = rt.client.onNotification('agent/event', (p) => events.push((p as AgentEventParams).event));
   const s = await run('agent', 'e2e1');
   off();
+  const types: string[] = events.map((e) => e.type);
+  const started = events.find((e) => e.type === 'started');
+  assert.ok(started?.tools.includes('search_context'));
+  assert.ok(started?.tools.includes('change_impact'));
+  assert.ok((started?.enrichment.excerptTokens ?? 0) > 0);
+  assert.ok(started?.enrichment.sources.some((source) => source.path === 'app.txt' && source.startLine === 1));
   assert.equal(s.status, 'completed');
   assert.deepEqual(s.changedFiles, ['app.txt']);
   assert.equal(s.validationRan, false);

@@ -148,7 +148,11 @@ impl Policy {
     /// while `deny` and a read-only mode still refuse it.
     pub fn decide_supervised(&self, tool: &str, p: Permission) -> Decision {
         match self.decide(tool, p) {
-            Decision::Allow if self.config.edit_mode != Some(EditMode::Auto) && !self.config.allow_all && !self.session_grants.contains(tool) => Decision::Ask,
+            Decision::Allow
+                if self.config.edit_mode != Some(EditMode::Auto) && !self.config.allow_all && !self.session_grants.contains(tool) =>
+            {
+                Decision::Ask
+            }
             d => d,
         }
     }
@@ -229,7 +233,12 @@ mod tests {
         granted.grant_session("browser");
         assert_eq!(granted.decide_supervised("browser", p), Decision::Allow, "the user allowed it for the session");
         assert_eq!(pol(Mode::ReadOnly).decide_supervised("browser", p), Decision::Deny);
-        let denied = Policy::new(PolicyConfig { mode: Mode::Autonomous, edit_mode: Some(EditMode::Auto), deny: vec!["browser".into()], ..Default::default() });
+        let denied = Policy::new(PolicyConfig {
+            mode: Mode::Autonomous,
+            edit_mode: Some(EditMode::Auto),
+            deny: vec!["browser".into()],
+            ..Default::default()
+        });
         assert_eq!(denied.decide_supervised("browser", p), Decision::Deny);
     }
 
@@ -354,7 +363,11 @@ mod tests {
         let mut p = with(Some(EditMode::Safe), false, &[], &[]);
         p.grant_session(COMMAND_DELETE);
         assert_eq!(p.decide_command_delete(), Decision::Allow, "allow for this session");
-        assert_eq!(Policy::new(PolicyConfig { mode: Mode::ReadOnly, edit_mode: Some(EditMode::Auto), ..Default::default() }).decide_command_delete(), Decision::Deny);
+        assert_eq!(
+            Policy::new(PolicyConfig { mode: Mode::ReadOnly, edit_mode: Some(EditMode::Auto), ..Default::default() })
+                .decide_command_delete(),
+            Decision::Deny
+        );
     }
 
     #[test]

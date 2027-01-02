@@ -8,13 +8,18 @@
   const nightPlanBtn = $('nightPlanBtn'), nightLoopBtn = $('nightLoopBtn');
   const refineBtn = $('refineBtn');
 
-  const PLACEHOLDER = 'Tell task-x what to change';
+  const RUN_MODES = {
+    ask: ['Ask', 'question', 'Ask a question about your code'],
+    plan: ['Plan', 'checklist', 'Describe the change to plan'],
+    agent: ['Agent', 'sparkle', 'Describe a task or drop an image'],
+    team: ['Team', 'organization', 'Describe work to split into parallel tasks'],
+  };
   const ROLE_ICONS = { research: 'search', implementation: 'code', testing: 'beaker', review: 'eye', documentation: 'book' };
   const TOOL_LABELS = {
     read_file: 'Read', read_range: 'Read', read_multiple_files: 'Read files', read_symbol: 'Read symbol', get_file_outline: 'Outlined',
     list_files: 'Listed', find_files: 'Found files', get_file_tree: 'Listed tree', get_file_metadata: 'Inspected', detect_language: 'Inspected',
     get_project_structure: 'Inspected project', search_text: 'Searched', search_regex: 'Searched', find_all: 'Searched', find_symbol: 'Found symbol',
-    explore_code: 'Explored code', find_definition: 'Found definition', find_references: 'Found references', search_files_by_content: 'Searched', replace_text: 'Edited',
+    search_context: 'Searched index', change_impact: 'Traced dependents', explore_code: 'Explored code', find_definition: 'Found definition', find_references: 'Found references', search_files_by_content: 'Searched', replace_text: 'Edited',
     replace_all: 'Edited', insert_at_line: 'Edited', delete_range: 'Edited', apply_patch: 'Patched', create_file: 'Created', rename_file: 'Renamed',
     delete_file: 'Deleted', git_status: 'Git status', git_diff: 'Git diff', git_log: 'Git log', git_show: 'Git show', get_changed_files: 'Changed files',
     get_file_history: 'File history', format_code: 'Formatted', run_linter: 'Linted', run_tests: 'Ran tests', check_build: 'Built',
@@ -1583,11 +1588,28 @@
     { key: '/', label: 'Skills & commands' },
     { key: '#', label: 'Context' },
   ];
-  const welcomeSubtitle = () =>
-    state.workspaceName
-      ? `Ask questions, edit files, or run commands in ${state.workspaceName}.`
-      : 'Ask questions, edit files, or run commands in your workspace.';
+  function updateWelcome() {
+    const title = log.querySelector('.welcome-title');
+    if (!title) return;
+    title.textContent = state.workspaceName || 'New chat';
+    title.title = title.textContent;
+    const ix = state.index;
+    const status = log.querySelector('.welcome-sub');
+    status.classList.toggle('failed', ix?.state === 'failed');
+    status.textContent = ix?.state === 'ready' ? `${ix.files.toLocaleString()} files indexed · ${ix.symbols.toLocaleString()} symbols`
+      : ix?.state === 'indexing' ? (ix.phase === 'graph' ? 'Building dependency graph…' : `Indexing ${ix.files} files…`)
+      : ix?.state === 'failed' ? 'Index unavailable' : 'Start with a question or a task';
+    const graph = log.querySelector('.welcome-graph');
+    graph.hidden = ix?.state !== 'ready' && ix?.state !== 'failed';
+    graph.title = ix?.state === 'failed' ? ix.error : 'Open dependency graph';
+    graph.setAttribute('aria-label', ix?.state === 'failed' ? 'Rebuild index' : graph.title);
+    graph.replaceChildren(icon(ix?.state === 'failed' ? 'refresh' : 'type-hierarchy'));
+  }
   function runWelcomeAction(a) {
+    if (input.value.trim() || attachments.length) {
+      triggerWelcomeHint(a.prompt);
+      return;
+    }
     if (a.submit && !state.busy) {
       input.value = a.prompt;
       autosize();
@@ -1620,8 +1642,9 @@
     const badge = el('div', 'welcome-badge');
     badge.append(brandLogoSvg('welcome-logo'));
     const head = el('div', 'welcome-head');
-    head.append(el('h2', 'welcome-title', 'What are we working on?'), el('p', 'welcome-sub', welcomeSubtitle()));
-    hero.append(badge, head);
+    head.append(el('h2', 'welcome-title'), el('p', 'welcome-sub'));
+    const graph = button('action welcome-graph', [], () => vscode.postMessage({ type: state.index?.state === 'failed' ? 'reindex' : 'showGraph' }));
+    hero.append(badge, head, graph);
 
     const grid = el('div', 'welcome-grid');
     grid.setAttribute('role', 'group');
@@ -1651,6 +1674,7 @@
     inner.append(hero, grid, hints);
     w.append(inner);
     log.append(w);
+    updateWelcome();
   }
   function response() {
     if (!turn) {
@@ -1947,22 +1971,30 @@
   }
   // What the agent works with: the task kind, the context files it was given, instructions, skills.
   const KIND_ICONS = { question: 'question', bugInvestigation: 'bug', codeModification: 'code', newFeature: 'sparkle', refactoring: 'wand', testing: 'beaker', documentation: 'book', repositoryWide: 'repo', architecture: 'type-hierarchy' };
-  const MAX_INFO_FILES = 4;
   function taskInfo(it) {
     const row = el('div', 'task-info');
     row.setAttribute('aria-label', 'Task context');
     const kind = el('span', 'tchip kind');
     kind.append(icon(KIND_ICONS[it.taskKind] || 'circle-filled'), el('span', null, it.label));
     row.append(kind);
-    const files = it.files || [];
-    for (const f of files.slice(0, MAX_INFO_FILES)) {
-      const b = button('tchip file', [icon('file'), el('span', 'tname', f.split('/').pop())], () => vscode.postMessage({ type: 'openFile', path: f }), `Context: ${f}`);
-      row.append(b);
-    }
-    if (files.length > MAX_INFO_FILES) {
-      const more = el('span', 'tchip more', `+${files.length - MAX_INFO_FILES}`);
-      more.title = files.slice(MAX_INFO_FILES).join('\n');
-      row.append(more);
+    const sources = it.sources?.length ? it.sources : (it.files || []).map((path) => ({ path }));
+    if (sources.length) {
+      const details = el('details', 'context-sources');
+      const summary = el('summary', 'source-toggle');
+      const count = new Set(sources.map((s) => s.path)).size;
+      summary.append(icon('chevron-right'), icon('library'), el('span', '', `${count} indexed file${count === 1 ? '' : 's'}`));
+      if (it.excerptTokens) summary.append(el('span', 'source-tokens', `~${it.excerptTokens.toLocaleString()} tokens`));
+      details.append(summary);
+      for (const s of sources) {
+        const range = s.startLine ? `#L${s.startLine}-L${s.endLine}` : '';
+        const link = button('source-link', [
+          el('span', 'source-path', s.path),
+          el('span', 'source-lines', range.slice(1)),
+        ], () => vscode.postMessage({ type: 'openFile', path: s.path.split('/').map(encodeURIComponent).join('/') + range }), s.path + range);
+        if (s.reason) link.append(el('span', 'source-reason', s.reason));
+        details.append(link);
+      }
+      row.append(details);
     }
     for (const ins of it.instructions || []) {
       const c = el('span', 'tchip instr');
@@ -2430,6 +2462,24 @@
   let lastBusy = false;
   const fmtWindow = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
   function renderToolbar() {
+    const modes = $('runModes');
+    modes.hidden = !state.showModes;
+    if (!modes.childElementCount) {
+      for (const [mode, [label, glyph, hint]] of Object.entries(RUN_MODES)) {
+        const control = button('run-mode', [icon(glyph), label], () => {
+          vscode.postMessage({ type: 'selectRunMode', tab: activeTab, mode });
+          input.focus();
+        }, hint);
+        control.dataset.mode = mode;
+        modes.append(control);
+      }
+    }
+    const mode = state.showModes && Object.hasOwn(RUN_MODES, state.mode) ? state.mode : 'agent';
+    for (const control of modes.children) {
+      control.setAttribute('aria-pressed', String(control.dataset.mode === mode));
+      control.disabled = !!state.busy;
+      if (control.dataset.mode === 'team') control.title = `Run up to ${state.maxParallel || 3} subagents in parallel per parent`;
+    }
     if (state.busy !== lastBusy) { lastBusy = state.busy; if (!state.busy) log.querySelectorAll('.tool-stop').forEach((b) => b.remove()); }
     const modelName = (choice) => state.modelGroups.find((g) => g.kind === choice?.kind)?.models.find((m) => m.id === choice.model)?.displayName || choice?.model;
     const model = modelName(state.active) || 'Pick a model';
@@ -2439,8 +2489,8 @@
     else delete modelBtn.dataset.brand;
     modelBtn.replaceChildren(...(act?.model ? [icon(groupIcon(act), 'brand-icon')] : []), el('span', 'text', model), ...(win ? [el('span', 'model-window', fmtWindow(win))] : []), icon('chevron-down'));
     modelBtn.title = win ? `Model: ${model}. Context window: ${win.toLocaleString()} tokens.` : `Model: ${model}`;
-    agentBtn.replaceChildren(icon(state.agent ? 'person' : 'task-x'), el('span', 'text', state.agent || 'Agent'), icon('chevron-down'));
-    agentBtn.title = state.agent ? `Agent: ${state.agent}. The next task runs as this agent, then resets to default. Start a message with @name to use another one.` : 'Agent: default. Pick a custom agent to run the next task as it.';
+    agentBtn.replaceChildren(icon('person'), el('span', 'text', state.agent || 'Custom agent'), icon('chevron-down'));
+    agentBtn.title = state.agent ? `Agent: ${state.agent}. The next task runs as this agent, then resets to default. Start a message with @name to use another one.` : 'Pick a custom agent for the next task.';
     agentBtn.setAttribute('aria-label', agentBtn.title);
     agentBtn.classList.toggle('on', !!state.agent);
     agentBtn.disabled = state.busy;
@@ -2479,7 +2529,7 @@
       void send.offsetWidth; // restart the icon transition
       send.classList.add('morph');
     }
-    send.replaceChildren(working ? icon('task-x', 'busy-mark') : icon('send'));
+    send.replaceChildren(working ? icon('debug-stop') : icon('arrow-up'));
     send.title = asleep ? `Sleeping until ${new Date(state.sleeping).toLocaleTimeString()}. Send a message to wake it (Enter)` : working ? 'Stop' : 'Send (Enter)';
     send.setAttribute('aria-label', send.title);
     send.classList.toggle('primary', !working && !asleep);
@@ -2491,7 +2541,7 @@
     form.setAttribute('aria-busy', String(working));
     input.placeholder = asleep
       ? 'The agent is sleeping. Enter wakes it with your message; Stop on the tab ends the task.'
-      : working ? 'Enter steers the running task. Ctrl+Enter queues the next message. Stop ends the task.' : `${PLACEHOLDER} (Enter to send, Shift+Enter for a new line)`;
+      : working ? 'Steer this task or queue with Ctrl+Enter' : RUN_MODES[mode][2];
   }
   for (const b of [modelBtn, agentBtn, nightPlanBtn, nightLoopBtn, settingsBtn, effortBtn, mcpBtn]) { b.setAttribute('aria-haspopup', b === settingsBtn || b === effortBtn || b === mcpBtn ? 'dialog' : 'menu'); b.setAttribute('aria-expanded', 'false'); }
 
@@ -3788,7 +3838,7 @@
         break;
       }
       case 'status':
-        state = { ...state, busy: m.busy, sleeping: m.sleeping ?? null, chrome: m.chrome ?? state.chrome, editMode: m.editMode ?? state.editMode, autoCommit: m.autoCommit ?? state.autoCommit, night: m.night ?? state.night, nightPlanner: m.nightPlanner ?? state.nightPlanner, nightWorker: m.nightWorker ?? state.nightWorker, refineModel: 'refineModel' in m ? m.refineModel : state.refineModel, helperModel: 'helperModel' in m ? m.helperModel : state.helperModel, agent: 'agent' in m ? m.agent : state.agent, effort: 'effort' in m ? m.effort : state.effort, sandbox: m.sandbox ?? state.sandbox, allowOutsideEdit: m.allowOutsideEdit ?? state.allowOutsideEdit, ownsWorkspace: m.ownsWorkspace ?? state.ownsWorkspace, outsideEditWanted: m.outsideEditWanted ?? state.outsideEditWanted, chatMode: 'chatMode' in m ? m.chatMode : state.chatMode, cliEngines: Array.isArray(m.cliEngines) ? m.cliEngines : state.cliEngines };
+        state = { ...state, mode: m.mode, showModes: m.showModes, maxParallel: m.maxParallel, busy: m.busy, sleeping: m.sleeping ?? null, chrome: m.chrome ?? state.chrome, editMode: m.editMode ?? state.editMode, autoCommit: m.autoCommit ?? state.autoCommit, night: m.night ?? state.night, nightPlanner: m.nightPlanner ?? state.nightPlanner, nightWorker: m.nightWorker ?? state.nightWorker, refineModel: 'refineModel' in m ? m.refineModel : state.refineModel, helperModel: 'helperModel' in m ? m.helperModel : state.helperModel, agent: 'agent' in m ? m.agent : state.agent, effort: 'effort' in m ? m.effort : state.effort, sandbox: m.sandbox ?? state.sandbox, allowOutsideEdit: m.allowOutsideEdit ?? state.allowOutsideEdit, ownsWorkspace: m.ownsWorkspace ?? state.ownsWorkspace, outsideEditWanted: m.outsideEditWanted ?? state.outsideEditWanted, chatMode: 'chatMode' in m ? m.chatMode : state.chatMode, cliEngines: Array.isArray(m.cliEngines) ? m.cliEngines : state.cliEngines };
         if ('workspaceName' in m) {
           const fc = $('folderChip');
           const name = String(m.workspaceName || '').trim();
@@ -3800,8 +3850,7 @@
               fc.title = `Workspace: ${name}`;
             }
           }
-          const sub = log.querySelector('.welcome-sub');
-          if (sub) sub.textContent = welcomeSubtitle();
+          updateWelcome();
         }
         renderToolbar();
         fillSettings();
@@ -3957,7 +4006,7 @@
         if (m.query === fileQuery) { fileItems = m.items; if (slashOpen && menuKind === 'file') renderFiles(m.query); }
         break;
       case 'editor': renderContext(m); break;
-      case 'index': state.index = m.index; renderIndex(); break;
+      case 'index': state.index = m.index; renderIndex(); updateWelcome(); break;
       case 'activityCount': renderActivity(m.agents, m.terminals); break;
       case 'contextUsage': renderMeter(m.used, m.window); break;
       case 'tokens': renderTokens(m); break;

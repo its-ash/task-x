@@ -4,6 +4,7 @@ use super::fs::{large_file, read_text};
 use super::schema::{int, object, path};
 use super::{Permission, ToolCtx, ToolDef, ToolError, ToolErrorKind, ToolResult, json_in, normalize_input, parse, stream, tool};
 use crate::context::index::{MAX_FILE_BYTES, globset};
+use crate::context::retrieve;
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,6 +30,30 @@ fn search_schema(field: &str, desc: &str) -> Value {
 pub fn tools() -> Vec<ToolDef> {
     use Permission::Read;
     vec![
+        tool(
+            "search_context",
+            "Rank indexed code for a question or identifiers. Returns short excerpts with paths and lines.",
+            Read,
+            || {
+                object(
+                    json!({"query":{"type":"string","maxLength":1000},"budgetTokens":int("Approximate tokens, default 800, max 2500",100)}),
+                    &["query"],
+                )
+            },
+            search_context,
+        ),
+        tool(
+            "change_impact",
+            "Trace indexed dependents of files through imports and symbol references. Results are estimates.",
+            Read,
+            || {
+                object(
+                    json!({"paths":{"type":"array","minItems":1,"maxItems":20,"items":path("Workspace file")},"depth":int("Hops, default 2, max 4",1),"limit":int("Files, default 20, max 80",1)}),
+                    &["paths"],
+                )
+            },
+            change_impact,
+        ),
         tool(
             "search_text",
             "Search indexed files for a literal string. Returns path, line, and excerpt.",
@@ -136,6 +161,56 @@ pub fn tools() -> Vec<ToolDef> {
             get_dependencies,
         ),
     ]
+}
+
+fn search_context(c: &ToolCtx, input: Value) -> ToolResult {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Query {
+        query: String,
+        budget_tokens: Option<usize>,
+    }
+    let q: Query = parse(input)?;
+    if q.query.trim().is_empty() || q.query.chars().count() > MAX_PATTERN {
+        return Err(ToolError::invalid("query must contain 1 to 1000 characters"));
+    }
+    let budget_tokens = q.budget_tokens.unwrap_or(800).clamp(100, 2500);
+    let r = c.with_workspace(|w| retrieve::retrieve(&w.index, &q.query, &retrieve::Options { budget_tokens, focus_paths: &[] }))?;
+    let mut excerpts = Vec::new();
+    let mut remaining = budget_tokens * 4 - 16;
+    for mut s in r.snippets {
+        loop {
+            let row = json!({"path":s.path,"startLine":s.start_line,"endLine":s.end_line,"text":s.text});
+            let bytes = row.to_string().len() + 1;
+            if bytes <= remaining {
+                remaining -= bytes;
+                excerpts.push(row);
+                break;
+            }
+            let room = s.text.len().saturating_sub(bytes - remaining);
+            if !retrieve::fit_excerpt(&mut s, room, &r.terms) {
+                break;
+            }
+        }
+    }
+    Ok(json!({"excerpts":excerpts}))
+}
+
+fn change_impact(c: &ToolCtx, input: Value) -> ToolResult {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Query {
+        paths: Vec<String>,
+        depth: Option<usize>,
+        limit: Option<usize>,
+    }
+    let q: Query = parse(input)?;
+    if !(1..=20).contains(&q.paths.len()) {
+        return Err(ToolError::invalid("provide 1 to 20 paths"));
+    }
+    let paths = q.paths.iter().map(|p| c.resolve(p).map(|(_, rel)| rel)).collect::<Result<Vec<_>, _>>()?;
+    let graph = c.with_workspace(|w| w.graph())?;
+    Ok(graph.impact(&paths, q.depth.unwrap_or(2).clamp(1, 4), q.limit.unwrap_or(20).clamp(1, 80)))
 }
 
 #[derive(Deserialize)]
@@ -609,6 +684,26 @@ mod tests {
         assert_eq!(run(&c, "find_all", json!({ "path": "b.ts", "query": "foo" })).unwrap()["count"], 2);
         let f = run(&c, "search_files_by_content", json!({ "query": "foo", "caseSensitive": true })).unwrap();
         assert_eq!(f["files"][0], json!({ "path": "b.ts", "matches": 2 }));
+    }
+
+    #[test]
+    fn bounded_context_and_transitive_impact() {
+        let c = ctx(&[
+            ("lib.rs", "pub fn parse_input() {}\n"),
+            ("api.rs", "pub fn serve() { parse_input(); }\n"),
+            ("main.rs", "fn main() { serve(); }\n"),
+        ]);
+        let r = run(&c, "search_context", json!({"query":"parse_input", "budgetTokens":100})).unwrap();
+        assert_eq!(r["excerpts"][0]["path"], "lib.rs");
+        assert!(r.to_string().len() <= 400);
+        assert!(run(&c, "search_context", json!({"query":" "})).is_err());
+        let r = run(&c, "change_impact", json!({"paths":["lib.rs","lib.rs"]})).unwrap();
+        assert_eq!(r["total"], 2);
+        assert_eq!(r["dependents"][1]["via"], "api.rs");
+        assert_eq!(r["dependents"][1]["distance"], 2);
+        let r = run(&c, "change_impact", json!({"paths":["lib.rs"], "depth":1})).unwrap();
+        assert_eq!(r["total"], 1);
+        assert!(run(&c, "change_impact", json!({"paths":["../outside"]})).is_err());
     }
 
     #[test]

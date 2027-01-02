@@ -296,8 +296,8 @@ export interface ContextResult {
 
 export const CHAT_MODES = ['ask', 'plan', 'agent', 'team'] as const;
 export type ChatMode = (typeof CHAT_MODES)[number];
-/** The modes the chat offers: Agent only. Other modes still run when the runtime is asked for them. */
-export const USER_MODES: readonly ChatMode[] = ['agent'];
+export const USER_MODES: readonly ChatMode[] = CHAT_MODES;
+export type ContextSource = Pick<Snippet, 'path' | 'startLine' | 'endLine' | 'reason'>;
 export type ApprovalMode = 'readOnly' | 'askBeforeEdit' | 'askBeforeExecution' | 'autonomous';
 export type ApprovalDecision = 'allow' | 'allowSession' | 'deny';
 
@@ -686,7 +686,7 @@ export interface AgentSummary {
 }
 
 export type AgentEvent =
-  | { type: 'started'; chatMode: ChatMode; enrichment: { kind: string; plan: string[]; instructions: string[]; sources: { path: string; startLine: number; endLine: number; reason: string }[]; ambiguity: string | null }; tools: string[]; skills?: { name: string; reason: string }[]; agent?: string | null }
+  | { type: 'started'; chatMode: ChatMode; enrichment: { kind: string; plan: string[]; instructions: string[]; sources: ContextSource[]; excerptTokens?: number; ambiguity: string | null }; tools: string[]; skills?: { name: string; reason: string }[]; agent?: string | null }
   | { type: 'iteration'; n: number }
   | { type: 'textDelta'; text: string }
   | { type: 'assistantMessage'; text: string; toolCalls: number }

@@ -30,6 +30,10 @@ const MAX_LINE: usize = 32 * 1024 * 1024;
 const RESCAN_AFTER: Duration = Duration::from_secs(2);
 pub const SEARCH_TOOLS: &[&str] = &[
     "search_text",
+    "multi_search",
+    "explore_code",
+    "search_context",
+    "change_impact",
     "search_regex",
     "find_all",
     "find_symbol",

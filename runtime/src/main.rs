@@ -50,7 +50,7 @@ async fn main() -> ExitCode {
     let first = std::env::args().nth(1);
     if first.as_deref() == Some("daemon") {
         let Some(path) = std::env::args_os().nth(2) else { return ExitCode::FAILURE };
-        return if daemon::serve(path.into()).await.is_ok() {ExitCode::SUCCESS} else {ExitCode::FAILURE};
+        return if daemon::serve(path.into()).await.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
     // Chrome starts the binary as the task-x extension's native messaging host.
     if chrome::is_host_launch(first.as_deref()) {

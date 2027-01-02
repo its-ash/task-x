@@ -263,8 +263,7 @@ impl ProcTracker {
             }
             let stop_started = std::time::Instant::now();
             loop {
-                let (root_pid, command, known) =
-                    (root.load(std::sync::atomic::Ordering::SeqCst), command.clone(), observed_pids.clone());
+                let (root_pid, command, known) = (root.load(std::sync::atomic::Ordering::SeqCst), command.clone(), observed_pids.clone());
                 let pids = tokio::task::spawn_blocking(move || {
                     let mut pids = matching_under(root_pid, &command);
                     for pid in known {
@@ -307,12 +306,8 @@ impl ProcTracker {
                 Some("cancelled") => (crate::procs::Status::Stopped, None),
                 _ => (crate::procs::Status::Failed, Some(1)),
             };
-            let keys: Vec<String> = self
-                .active
-                .iter()
-                .filter(|(_, entry)| entry.subagent_id.as_deref() == Some(sub_id))
-                .map(|(k, _)| k.clone())
-                .collect();
+            let keys: Vec<String> =
+                self.active.iter().filter(|(_, entry)| entry.subagent_id.as_deref() == Some(sub_id)).map(|(k, _)| k.clone()).collect();
             for k in keys {
                 if let Some(entry) = self.active.remove(&k) {
                     entry.done.cancel();
@@ -1023,7 +1018,7 @@ pub fn repo_context(host: &Host, request: &str, resumed: bool, budget_tokens: us
     } else {
         let langs: Vec<String> = ws.project.languages.iter().take(5).map(|l| format!("{} ({})", l.language, l.files)).collect();
         format!(
-            "<repository_context>\nWorkspace: {} files indexed. Languages: {}.\nExcerpts selected automatically from the task-x index for this request. They may be incomplete; read files with tools before editing them. Use the task-x search tools (search_regex, find_symbol, find_references) instead of listing the file tree.\n",
+            "<repository_context>\nWorkspace: {} files indexed. Languages: {}.\nExcerpts selected automatically from the task-x index for this request. They may be incomplete; read files with tools before editing them. Use the task-x search tools (search_context, change_impact, search_regex, find_symbol, find_references) instead of listing the file tree.\n",
             ws.index.stats().files,
             if langs.is_empty() { "unknown".into() } else { langs.join(", ") },
         )
@@ -1729,8 +1724,7 @@ mod tests {
     async fn detects_completed_mirrored_command_when_tool_finished_is_missed() {
         let marker = format!("sleep 1.{}", 100 + (std::process::id() % 800));
         // The CLI stays alive after the child command exits, simulating a missed `toolFinished`.
-        let mut cli =
-            std::process::Command::new("sh").args(["-c", &format!("sh -c '{marker}; true'; exec sleep 30")]).spawn().unwrap();
+        let mut cli = std::process::Command::new("sh").args(["-c", &format!("sh -c '{marker}; true'; exec sleep 30")]).spawn().unwrap();
         let mut t = ProcTracker::new("t-auto-done", Path::new("."));
         t.set_root(Some(cli.id()));
         tokio::time::sleep(Duration::from_millis(150)).await;

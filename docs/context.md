@@ -27,10 +27,10 @@ Instructions are guidance only. They cannot grant permissions or change security
 
 ## Retrieval
 
-1. The query is split into terms. Identifiers are also split at camelCase and snake_case boundaries, and common words are dropped.
-2. Each file gets a score from symbol-name matches (exact matches score highest), path matches, and term frequency weighted by IDF. Open editor files get extra score.
-3. A symbol match gives that symbol's line range (up to 80 lines). Other files give a window around the best-matching line.
-4. For the top files, the runtime adds the definitions of names they reference, when the name has exactly one definition.
-5. Overlapping ranges merge. Snippets are taken in score order until the token budget (about 4 characters per token) is used.
+1. The index uses up to 48 distinct terms, including camelCase and snake_case parts. It drops common words and caches term counts until an index update.
+2. BM25 scoring uses file size to normalize term frequency. The runtime also scores path and symbol matches and gives extra weight to open files. Repeated partial symbol matches in one file cannot keep increasing its score.
+3. The runtime examines up to 40 ranked files. It selects matching definitions or a window around the strongest line match. It adds up to six unambiguous definitions referenced in the selected ranges of the top five files.
+4. Overlapping ranges merge. Each file gets a first turn before any file gets another excerpt. The runtime takes up to three excerpts per file and twelve in total. It trims on line boundaries and includes path and reason overhead in the estimate.
+5. Built-in chat uses an estimated 3,000 tokens for excerpts by default. Change `task-x.context.excerptTokens` to adjust it. Subagents use up to 1,600. Expand the indexed files in a chat to see why each excerpt was selected and open its lines.
 
 Every snippet records its path, line range, score, and reason. Run **task-x: Preview Context for a Request…** to see them, and **task-x: Inspect Workspace Context** to see the project summary, instructions, and exclusions.

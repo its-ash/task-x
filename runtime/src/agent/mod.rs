@@ -50,8 +50,16 @@ const PROVIDER_RETRIES: u32 = 3;
 const MAX_IDENTICAL_FAILURES: u32 = 2;
 const STUCK_ROUNDS: u32 = 3;
 const HOUSEKEEPING_TOOLS: &[&str] = &["remember", "todo_write"];
-const INDEX_QUERIES: &[&str] =
-    &["search_text", "search_regex", "multi_search", "find_references", "explore_code", "search_files_by_content"];
+const INDEX_QUERIES: &[&str] = &[
+    "search_context",
+    "change_impact",
+    "search_text",
+    "search_regex",
+    "multi_search",
+    "find_references",
+    "explore_code",
+    "search_files_by_content",
+];
 const VALIDATION_TOOLS: &[&str] = &["run_tests", "check_build", "run_linter", "format_code", "get_diagnostics"];
 /// A command still running after this long stops holding the loop: it continues in the background
 /// and its output arrives as a message. Long typechecks, builds, and installs would otherwise block
@@ -131,7 +139,7 @@ pub struct Limits {
     /// Compression starts when the history passes this share of the window (30..=95).
     #[serde(default = "d_compact_percent")]
     pub compact_percent: u32,
-    /// Subagents that run at the same time in Team mode (1..=8).
+    /// Concurrent subagents per parent (1..=8).
     #[serde(default = "d_parallel")]
     pub max_parallel: u32,
     /// Offer a core set of tools and load the others on first use (`find_tool`, or calling one by
@@ -170,7 +178,7 @@ fn d_lazy_tools() -> bool {
     true
 }
 fn d_ctx() -> usize {
-    8_000
+    3_000
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -329,6 +337,7 @@ struct SubTotals {
 /// A prepared subagent: everything it needs to run and report, owned, so it can run in the lead's
 /// turn (`finish().await`) or in its own task (a background subagent).
 struct SubJob {
+    _slot: tokio::sync::OwnedSemaphorePermit,
     host: Host,
     params: RunParams,
     child_id: String,
@@ -398,7 +407,19 @@ impl SubJob {
         let (mut files, mut added, mut removed) = (Vec::new(), 0, 0);
         if role.writes() {
             let (repo, cancel, nm) = (self.cwd.clone(), self.cancel.clone(), name.clone());
-            let patch = tokio::task::spawn_blocking(move || team::diff(&repo, &nm, &cancel)).await.map_err(|e| e.to_string())??;
+            let patch =
+                match tokio::task::spawn_blocking(move || team::diff(&repo, &nm, &cancel)).await.map_err(|e| e.to_string()).and_then(|r| r)
+                {
+                    Ok(patch) => patch,
+                    Err(error) => {
+                        self.emit(json!({
+                            "type": "subagentFinished", "name": name, "taskId": child_id, "role": role, "agent": agent_name,
+                            "status": if self.cancel.is_cancelled() { "cancelled" } else { "failed" }, "error": error,
+                            "worktree": name, "tokens": tokens, "costUsd": m.cost_usd, "unpricedTokens": m.unpriced_tokens,
+                        }));
+                        return Err(error);
+                    }
+                };
             (added, removed) = team::patch_stat(&patch);
             files = team::patch_paths(&patch);
             out["worktree"] = json!(name);
@@ -753,6 +774,7 @@ struct Run {
     /// Subagent worktrees created by this task → whether their patch was applied.
     worktrees: Mutex<HashMap<String, bool>>,
     sub_count: std::sync::atomic::AtomicU32,
+    sub_slots: Arc<tokio::sync::Semaphore>,
     sub_totals: Arc<Mutex<SubTotals>>,
     /// The token budget shared with this task's subagents (`limits.max_total_tokens`).
     budget: Option<Arc<Budget>>,
@@ -816,6 +838,8 @@ const CORE_TOOLS: &[&str] = &[
     "search_regex",
     "multi_search",
     "explore_code",
+    "search_context",
+    "change_impact",
     "read_multiple_files",
     "find_files",
     "find_symbol",
@@ -878,7 +902,14 @@ fn docs_spec() -> crate::provider::ToolSpec {
 /// Read calls whose repeat, with the same result still in the conversation, is answered with a
 /// short note instead of the same content again.
 const REREAD_TOOLS: &[&str] = &[
+    "search_text",
+    "search_regex",
+    "find_symbol",
+    "find_definition",
+    "get_dependencies",
     "explore_code",
+    "search_context",
+    "change_impact",
     "multi_search",
     "find_references",
     "read_file",
@@ -1152,6 +1183,19 @@ fn plan_order(steps: &[PlanStep]) -> Result<Vec<usize>, String> {
         }
     }
     Ok(order)
+}
+
+fn plan_priority(steps: &[PlanStep], order: &[usize], index: &HashMap<&str, usize>) -> Vec<usize> {
+    let mut priority = order.to_vec();
+    let mut chain = vec![1; steps.len()];
+    for &i in order.iter().rev() {
+        for dep in &steps[i].depends_on {
+            let d = index[dep.as_str()];
+            chain[d] = chain[d].max(chain[i] + 1);
+        }
+    }
+    priority.sort_by_key(|&i| std::cmp::Reverse(chain[i]));
+    priority
 }
 
 /// What one round of tool calls amounted to.
@@ -1911,6 +1955,14 @@ impl Run {
         provider: Option<ProviderConfig>,
         step: Option<&str>,
     ) -> Result<SubJob, String> {
+        let slot = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return Err("cancelled".into()),
+            slot = self.sub_slots.clone().acquire_owned() => slot.map_err(|_| "subagent queue closed")?,
+        };
+        if self.over_budget() {
+            return Err("token budget exhausted".into());
+        }
         let n = self.sub_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let label = agent
             .map_or_else(|| format!("{role:?}"), |a| a.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(20).collect());
@@ -1939,15 +1991,19 @@ impl Run {
                 .map_err(|e| e.to_string())??;
             self.worktrees.lock().expect("worktrees lock").insert(name.clone(), false);
             let d2 = d.clone();
-            let ws = match tokio::task::spawn_blocking(move || Workspace::open(&d2, &[])).await.map_err(|e| e.to_string()).and_then(|r| r) {
-                Ok(ws) => ws,
-                Err(e) => {
-                    let (repo, nm) = (self.cwd.clone(), name.clone());
-                    let _ = tokio::task::spawn_blocking(move || team::remove(&repo, &nm, true, false, &CancellationToken::new())).await;
-                    self.worktrees.lock().expect("worktrees lock").remove(&name);
-                    return Err(e);
-                }
-            };
+            let excludes =
+                self.host.workspace.read().expect("workspace lock").as_ref().map(|w| w.index.extra_excludes().to_vec()).unwrap_or_default();
+            let ws =
+                match tokio::task::spawn_blocking(move || Workspace::open(&d2, &excludes)).await.map_err(|e| e.to_string()).and_then(|r| r)
+                {
+                    Ok(ws) => ws,
+                    Err(e) => {
+                        let (repo, nm) = (self.cwd.clone(), name.clone());
+                        let _ = tokio::task::spawn_blocking(move || team::remove(&repo, &nm, true, false, &CancellationToken::new())).await;
+                        self.worktrees.lock().expect("worktrees lock").remove(&name);
+                        return Err(e);
+                    }
+                };
             host.workspace = Arc::new(RwLock::new(Some(ws)));
             dir = Some(d);
         }
@@ -1956,6 +2012,9 @@ impl Run {
         host.emit =
             Arc::new(move |task, ev| parent_emit(&parent_id, json!({ "type": "subagent", "name": nm, "taskId": task, "event": ev })));
         let mut policy = self.policy_cfg.clone();
+        if !role.writes() {
+            policy.allow_all = false;
+        }
         if role.writes() && policy.mode == Mode::AskBeforeEdit {
             policy.mode = Mode::AskBeforeExecution; // Writes land in the isolated worktree, reviewed later.
         }
@@ -1971,6 +2030,7 @@ impl Run {
             policy,
             editor: EditorContext::default(),
             limits: Limits {
+                context_budget_tokens: self.limits.context_budget_tokens.min(1600),
                 max_iterations: agent.and_then(|a| a.max_iterations).unwrap_or(SUBAGENT_ITERATIONS),
                 deadline_secs: Some(SUBAGENT_DEADLINE_SECS),
                 // A subagent may spend only what is left of the lead's budget, not a budget of its own.
@@ -1991,6 +2051,7 @@ impl Run {
             budget: self.budget.clone(),
         };
         Ok(SubJob {
+            _slot: slot,
             host,
             params,
             child_id,
@@ -2055,6 +2116,7 @@ impl Run {
             })).collect::<Vec<_>>(),
         }));
         let index: HashMap<&str, usize> = steps.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+        let priority = plan_priority(&steps, &order, &index);
         let mut results: HashMap<usize, StepResult> = HashMap::new();
         let mut started: HashSet<usize> = HashSet::new();
         let mut running = FuturesUnordered::new();
@@ -2063,7 +2125,7 @@ impl Run {
             let mut changed = !self.cancel.is_cancelled();
             while changed {
                 changed = false;
-                for &i in &order {
+                for &i in &priority {
                     if running.len() >= max || started.contains(&i) {
                         continue;
                     }
@@ -2831,23 +2893,19 @@ impl Run {
                 }
             }
             let started = Instant::now();
-            let limit = if batch.iter().any(|(_, t)| matches!(t, Target::Subagent(..))) {
-                self.limits.max_parallel.clamp(1, MAX_PARALLEL) as usize
-            } else {
-                8
-            };
             let mut outs = Vec::with_capacity(batch.len());
             {
-                let mut pending = futures_util::stream::iter(
-                    batch
-                        .iter()
-                        .map(|(n, t)| {
-                            let future = self.execute(t, &calls[*n]);
-                            async move { (*n, future.await) }
-                        })
-                        .collect::<Vec<_>>(),
-                )
-                .buffer_unordered(limit);
+                let mut reads = Vec::new();
+                let mut agents = Vec::new();
+                for (n, t) in &batch {
+                    let future = self.execute(t, &calls[*n]);
+                    let queue = if matches!(t, Target::Subagent(..)) { &mut agents } else { &mut reads };
+                    queue.push(async move { (*n, future.await) });
+                }
+                let mut pending = futures_util::stream::select(
+                    futures_util::stream::iter(reads).buffer_unordered(8),
+                    futures_util::stream::iter(agents).buffer_unordered(self.limits.max_parallel.clamp(1, MAX_PARALLEL) as usize),
+                );
                 while let Some((n, mut res)) = pending.next().await {
                     let image = res.as_mut().ok().and_then(tools::fs::take_image);
                     let reported = batch.len() > 1 && !res.as_ref().is_ok_and(|v| v["background"] == true);
@@ -3944,6 +4002,7 @@ async fn prepare(host: Host, p: RunParams, cancel: CancellationToken) -> Result<
         policy_cfg: policy_cfg_keep,
         worktrees: Mutex::default(),
         sub_count: Default::default(),
+        sub_slots: Arc::new(tokio::sync::Semaphore::new(p.limits.max_parallel.clamp(1, MAX_PARALLEL) as usize)),
         sub_totals: Arc::default(),
         budget,
         token_ratio: 1.0,
@@ -5673,6 +5732,15 @@ mod tests {
     }
 
     #[test]
+    fn prioritizes_longer_dependency_chains_without_changing_merge_order() {
+        let steps = [step("solo", &[]), step("start", &[]), step("middle", &["start"]), step("end", &["middle"])];
+        let order = plan_order(&steps).unwrap();
+        let index = steps.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+        assert_eq!(plan_priority(&steps, &order, &index), [1, 2, 0, 3]);
+        assert_eq!(order, [0, 1, 2, 3]);
+    }
+
+    #[test]
     fn plan_order_follows_dependencies_and_rejects_bad_plans() {
         let order = plan_order(&[step("c", &["a", "b"]), step("a", &[]), step("b", &["a"])]).unwrap();
         assert_eq!(order, [1, 2, 0]);
@@ -5681,6 +5749,51 @@ mod tests {
         assert!(plan_order(&[step("a", &[]), step("a", &[])]).unwrap_err().contains("twice"));
         assert!(plan_order(&[step("bad id", &[])]).is_err());
         assert!(plan_order(&[]).is_err());
+    }
+
+    #[tokio::test]
+    async fn reads_finish_while_a_subagent_waits_for_capacity() {
+        let root = temp_repo(&[("a.txt", "hello")]);
+        std::fs::create_dir(root.join(".git")).unwrap();
+        let mut p = params("http://127.0.0.1:1", ChatMode::Team, Mode::Autonomous);
+        p.limits.max_parallel = 1;
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let cancel = CancellationToken::new();
+        let mut run = prepare(host(&root, ApprovalDecision::Allow, events.clone()), p, cancel.clone()).await.unwrap();
+        let _slot = run.sub_slots.clone().acquire_owned().await.unwrap();
+        let calls = [
+            ToolCall { id: "sub".into(), name: "run_subagent".into(), input: json!({"role":"research","objective":"inspect"}) },
+            ToolCall { id: "file".into(), name: "read_file".into(), input: json!({"path":"a.txt"}) },
+        ];
+        let wait = async {
+            while !events.lock().unwrap().iter().any(|e| e["type"] == "toolFinished" && e["callId"] == "file" && e["ok"] == true) {
+                tokio::task::yield_now().await;
+            }
+            cancel.cancel();
+        };
+        let (round, _) = tokio::time::timeout(Duration::from_secs(3), async { tokio::join!(run.run_calls(&calls), wait) }).await.unwrap();
+        assert!(matches!(&round.parts[0], ContentPart::ToolResult { tool_use_id, is_error:true, .. } if tool_use_id == "sub"));
+        assert!(matches!(&round.parts[1], ContentPart::ToolResult { tool_use_id, is_error:false, .. } if tool_use_id == "file"));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[tokio::test]
+    async fn subagent_slots_cover_setup_and_release_on_drop_or_cancel() {
+        let root = temp_repo(&[("a.txt", "hello")]);
+        let mut p = params("http://127.0.0.1:1", ChatMode::Team, Mode::Autonomous);
+        p.limits.max_parallel = 1;
+        let cancel = CancellationToken::new();
+        let run = prepare(host(&root, ApprovalDecision::Allow, Arc::default()), p, cancel.clone()).await.unwrap();
+        let call = ToolCall { id: "job".into(), name: "run_subagent".into(), input: json!({"objective":"inspect"}) };
+        let setup = || run.setup_sub(team::Role::Research, None, &call, &[], None, None);
+        let job = setup().await.unwrap();
+        assert_eq!(job.params.limits.context_budget_tokens, 1600);
+        assert!(tokio::time::timeout(Duration::from_millis(10), setup()).await.is_err());
+        drop(job);
+        let _next = setup().await.unwrap();
+        cancel.cancel();
+        assert!(matches!(setup().await, Err(e) if e == "cancelled"));
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[cfg(unix)]

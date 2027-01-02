@@ -67,6 +67,9 @@ Run `task-x-runtime --help` for every option.
 
 ### Chat
 
+- With a built-in provider, select **Ask** for questions, **Plan** for a read-only plan, **Agent** for changes, or **Team** for parallel work in a Git repository. Each tab keeps its selection. The setting `task-x.team.maxParallel` controls concurrent subagents per parent.
+- Expand **indexed files** in a reply to inspect the source ranges and estimated token count. Set `task-x.context.excerptTokens` to adjust automatic retrieval. The agent can request more code with `search_context` and trace dependents with `change_impact`.
+
 - **Settings dialog** (the button beside the model picker, labelled with the edit mode): the edit mode, Loop Mode, and Auto-commit.
 - **Edit mode** (`task-x.agent.editMode`). Commands always run in the OS sandbox where one is available, so they can write only inside the workspace, temp folders, and build caches.
   - *Auto* (default): ordinary tools run without asking, MCP tools included. Commands that delete files still ask, and Chrome-mode `browser` calls still ask. **Allow outside edit** (off by default) lets edit tools change files outside the project when you own the workspace and the file. `.git` and system paths stay closed.

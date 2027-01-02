@@ -15,6 +15,7 @@ import { runBestOf } from './compareView.js';
 import { parseFindings } from './findings.js';
 import { DiagramPanel } from './diagramView.js';
 import { GraphPanel } from './graphView.js';
+import { limits } from './runParams.js';
 import { claudeSignIn, claudeSignOut } from './claudeCode.js';
 import { LogView, levelOf } from './logView.js';
 import { registerLspBridge } from './lspBridge.js';
@@ -505,7 +506,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       if (!sync.summary) await sync.open(rt.client);
       const active = vscode.window.activeTextEditor?.document.uri;
       const focus = active ? [WorkspaceSync.relative(active)].filter((p): p is string => !!p) : [];
-      await showMarkdown(renderRetrieval(query, await sync.retrieve(query.trim(), focus)));
+      await showMarkdown(renderRetrieval(query, await sync.retrieve(query.trim(), focus, limits().contextBudgetTokens)));
     } catch (e) {
       vscode.window.showErrorMessage(`task-x: ${describeError(e)}`);
     }

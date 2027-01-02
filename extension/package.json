@@ -1173,6 +1173,13 @@
           "maximum": 3,
           "markdownDescription": "Levels of subagents. 1: only the lead agent delegates. 2 (default): a writing subagent may hand a part of its work to its own subagent. Subagents run in parallel and can run in the background (`run_subagent` with `background: true`)."
         },
+        "task-x.context.excerptTokens": {
+          "type": "integer",
+          "default": 3000,
+          "minimum": 500,
+          "maximum": 100000,
+          "description": "Estimated token budget for automatic code excerpts with built-in providers. Subagents use at most 1600."
+        },
         "task-x.context.repoMapTokens": {
           "type": "integer",
           "default": 1000,
@@ -1488,7 +1495,7 @@
           "default": 3,
           "minimum": 1,
           "maximum": 8,
-          "description": "In Team mode, the number of subagents that run at the same time."
+          "description": "Maximum simultaneous subagents per parent, including background jobs and Team steps."
         },
         "task-x.team.roleProviders": {
           "type": "object",

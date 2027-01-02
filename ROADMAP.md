@@ -2,7 +2,9 @@
 
 This file records the state of the work between sessions. Mark an item done only after a test or a manual check proves it.
 
-**Last verified:**
+**Last verified on 2027-01-02** — [Phase 70](#phase-70--parallel-work-and-indexed-context). All 382 Rust unit tests, 15 protocol tests and 84 extension tests passed. Clippy passed with warnings denied.
+
+**Earlier verification**
 - Runtime: `cargo test` passes 380 tests (365 unit, 15 protocol; 2026-12-26); `cargo clippy --all-targets -- -D warnings` reports no warnings. Claude Code and Antigravity honor `allowTools` on the approval card; a deleting `Bash` command still asks unless `run_command:delete` is listed. A Grok run stays `completed` when Grok then exits 1 for leftover background work or a later turn, and the chat gets a `warning`. The runtime waits up to 6 hours for that background work. New in this round: hook events and JSON answers (stop sends the agent back, prompt context, a trusted hook that approves and rewrites input, Claude-format plugin hooks with exit code 2), background and nested subagents, checkpoints with rewind, fork, compact, and cost (unit and protocol tests), built-in `/init`, the marketplace (add, install, update, uninstall from folder sources), the change scan, the saved graph and PageRank, the repo map in the first request, `recall` across tasks, OAuth sign-in with PKCE and refresh against a local OAuth and MCP server, and the CLI (`exec` with `--json` against a mock model, exit codes). The unit tests include custom agents (Claude Code agent files, `run_subagent { agent }`, a plan step with an agent, `@name` for a whole task, model aliases), commands (`$ARGUMENTS`, `$1`, folder namespaces, `allowed-tools`, kept out of the skill index), plugins (Claude Code installs with `enabledPlugins`, `.task-x/plugins`, `.task-x/plugins.json`), and a protocol test for `plugins/configure`, `plugins/list`, `agents/list`, and plugin commands in `skills/resolve`. They also include prompt caching (breakpoints, and cache reads priced at a tenth), shortened command output with `read_log`, repeated reads answered with a note, the 300-line read default with an outline, `multi_search` and multi-name `read_symbol`, the lazy tool list (`find_tool`, and a deferred tool loaded by name), `summarize_file` through the helper model, project memory in the prompt, a Team-mode run (plan → research and implementation subagents → merge into the edit log), best-of-N with two candidates, plan validation, cost estimates, checkpoint reload, a 70 KB skill file, forced summaries at the iteration and tool-call limits, destructive-tool opt-in, error classes, retry backoff, a fallback that rebuilds the request for the new model's window, a blocking hook that runs before the approval prompt, `web_fetch` refusing local and private targets, approval previews for every editing tool, streamed tool calls that share one index or repeat their arguments, subagent roles written in any capitalisation or as an alias, hidden folders pruned from the index while hidden files stay, `edit_files` accepting the batch shapes models send and a loose top level, `copy_file`/`move_file` bringing a file in from outside the workspace, a worktree the agent created being discarded without an opt-in, policy denials not counting as being stuck, a command whose pipe a child holds open no longer hanging, a slow command handed to the background while a quick one returns its output, a resumed task keeping its tool results, and interrupted (`running`) records marked failed at start.
 - Extension: `npm test` passes 74 tests (2026-12-26), including end-to-end runs through the built runtime with mock providers, a checkpoint reload across a runtime restart, and the review-findings parser.
 - Chrome: `npm --prefix chrome test` passes 11 tests (2026-12-26).
@@ -18,7 +20,6 @@ This file records the state of the work between sessions. Mark an item done only
 - Prompt caching against the real Anthropic API: the breakpoints and the cache-token accounting are covered by unit tests, but no request was made with a key, so the cache actually being read is unproven. OpenAI's automatic caching likewise.
 - Claude Code with `sandbox.allowUnsandboxedCommands: false` in a real run
 - Real Anthropic and OpenAI streaming (no keys used)
-- The extension inside a VS Code Extension Development Host
 - CI on GitHub (the workflow is written; this session ran the same test commands locally)
 - The timeline UI, the Anthropic sign-in flow, and the Logs panel inside VS Code
 - Inside VS Code: the project graph panel, the index status, the @ file menu and context chips, syntax highlighting, notifications, subagent lanes, the Team mode tab, the Compare panel (best of N), background tasks and the status bar count, and review findings in the Problems panel
@@ -118,6 +119,16 @@ Run `npm --prefix extension run benchmark` after bundling a release runtime. Pas
 
 Across three local comparisons on 213 tracked files, median reopen time went from 744 ms to 28 ms. The median of the three repeated retrieval medians went from 46.5 ms to 16.4 ms. Each retrieval series had 21 samples. Cold opens and multi-pattern searches varied between trials. These measurements exclude model calls and the Extension Host.
 
+## Phase 70 – Parallel work and indexed context
+
+| Area | Verification | Scope |
+|---|---|---|
+| Parallel tasks | Passed runtime tests for blocked subagents, concurrent reads, cancellation, request ordering and dependency priority. | Each parent shares slots across plan, background and foreground subagents. Longer dependency chains start first. Merges keep their dependency order. |
+| Index | Passed tests for file diversity, line ranges, budget limits, dependency depth and duplicate paths. | BM25 ranking, excerpt limits, `search_context`, `change_impact` and repeat detection. Built-in chat defaults to 3,000 excerpt tokens and subagents use at most 1,600. |
+| VS Code | Checked activation, Chat, New Chat and Reindex in an isolated VS Code 1.151.1 Extension Development Host. Verified the release binary and webview script in the packaged VSIX. | Headless Chrome checked the webview between 260 and 800 px, keyboard mode selection, draft preservation, index retry and source links. External CLI engines and Loop Mode keep their existing controls. |
+
+The benchmark compared the previous local VSIX with the rebuilt runtime on 217 tracked files. For one query over 21 samples per binary, median repeated retrieval time fell from 12.95 ms to 3.35 ms. The same 2,500-token budget covered 12 files instead of one. Source text fell from 9,212 to 8,903 bytes. The estimates including metadata were 2,493 and 2,500 tokens respectively. This benchmark measures local retrieval. It does not measure model quality, billed tokens or total task duration.
+
 ## What each phase delivers
 
 - **Team**:
@@ -168,14 +179,14 @@ Across three local comparisons on 213 tracked files, median reopen time went fro
 ## Known gaps (next work)
 
 0. Fixed after a review (verified by the tests above): the fallback model now gets a request rebuilt for its own window; `web_fetch` refuses local, private, and metadata targets (including through redirects); a blocking hook runs before the approval prompt; runs that share a task id wait for each other instead of overwriting the record; records left `running` by a killed runtime are marked failed at start; the sandbox is probed and skipped where it cannot be applied, so commands no longer fail with exit 71 in containers and nested sandboxes.
-1. Run the extension in a real Extension Development Host. Add an `@vscode/test-electron` smoke test.
+1. Automate the manual Extension Development Host smoke check with `@vscode/test-electron`.
 2. Platform-specific VSIX builds (`vsce package --target …`) with a runtime binary for each target. Today `make build` bundles only the host's binary.
 3. Inline diff decorations in the editor. Diffs now open in VS Code's diff editor from the changed-files panel.
 4. A Windows sandbox (commands run without one there).
 5. Prices for providers other than Anthropic: they need `task-x.pricing` rules; until then their tokens show as unpriced.
 6. Binary files in a worktree merge are applied by git but are not in the edit log, so undo does not restore them.
 7. Requested agent features not yet built, in build order (each needs its own design and tests). Already in place: the token and call budgets with a forced final summary (`max_total_tokens`, `synthesize`), error classes (`errors.rs`, `tools::ErrorClass`), edit-log checkpoints, bounded parallel reads in `run_calls`, and the token savers of phase 26 (prompt caching, `read_log`, repeated reads, the lazy tool list, `summarize_file`, and project memory).
-   - Add a check for the impact of edits across dependent modules.
+   - Use the on-demand dependency impact analysis to suggest validation checks for completed edits.
    - Second: query classification; graph tools as agent tools; graph-driven context loading; ranked repo map.
    - Third: cross-session memory as a searchable store (SQLite or JSONL is a decision still open) — `remember` and `.task-x/memory.md` now carry short facts into every task, but there is no recall, search, or pruning of old notes; BM25 fallback; retrieval provenance log; typed tool results.
    - Fourth: self-evolving skills; scheduled jobs; self-evaluation loop; edge-weighted impact scoring; schema validation and prompt versioning.
@@ -184,6 +195,6 @@ Across three local comparisons on 213 tracked files, median reopen time went fro
    - Token-budgeted PageRank repository map at session start; graph-driven context loading; a blast-radius gate on edits.
    - Cross-session memory recall beyond the 6,000-character `.task-x/memory.md` block (`remember`); self-evolving skill patches; agent self-evaluation.
    - Typed tool results (`Text`, `Json`, `Image`, `FileRef`, `Error`) and schema validation of tool inputs and outputs.
-   - BM25 fallback when embeddings are unavailable; edge-weighted impact scoring; retrieval provenance view.
+   - Evaluate relevance across representative queries and tune impact scoring.
    - Scheduled jobs, a watch-mode daemon, and multi-channel output (webhook, file).
    - Checkpoint-resumable runs and tool-level cost breakdowns; prompt and tool versioning.

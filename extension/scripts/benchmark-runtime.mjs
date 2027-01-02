@@ -45,7 +45,13 @@ async function benchmark(binary, label) {
       }
       times.sort((a, b) => a - b);
       const percentile = p => +times[Math.ceil(samples * p) - 1].toFixed(2);
-      rows.push({ operation, medianMs: percentile(0.5), p95Ms: percentile(0.95) });
+      const coverage = first.retrieval ? {
+        files: new Set(first.retrieval.snippets.map((s) => s.path)).size,
+        excerpts: first.retrieval.snippets.length,
+        sourceBytes: first.retrieval.snippets.reduce((sum, s) => sum + Buffer.byteLength(s.text), 0),
+        estimatedTokens: first.retrieval.usedTokens,
+      } : {};
+      rows.push({ operation, medianMs: percentile(0.5), p95Ms: percentile(0.95), ...coverage });
     }
     console.log(label);
     console.table(rows);

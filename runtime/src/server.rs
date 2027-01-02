@@ -842,7 +842,7 @@ impl Server {
         }));
         if let Some(d) = p.data_dir.filter(|d| d.is_absolute()) {
             let store = match p.task_scope {
-                Some(scope) => Store::scoped(&d,&scope).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS,"invalid task scope"))?,
+                Some(scope) => Store::scoped(&d, &scope).ok_or_else(|| RpcError::new(rpc::INVALID_PARAMS, "invalid task scope"))?,
                 None => Store::new(Some(&d)),
             };
             *self.store.write().expect("store lock") = store;
