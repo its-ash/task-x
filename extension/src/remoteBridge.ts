@@ -86,8 +86,8 @@ export class RemoteBridge implements vscode.Disposable {
       if (e.affectsConfiguration('cortex.runtime.showProjects')) this.scheduleSummary();
       if(e.affectsConfiguration('cortex.remote.readOnly') || e.affectsConfiguration('cortex.remote.enabled')){
         const cfg=vscode.workspace.getConfiguration(SECTION);
-        this.enabled=cfg.get('remote.enabled',true);
-        this.readOnly=cfg.get('remote.readOnly',false);
+        this.enabled=cfg.inspect<boolean>('remote.enabled')?.globalValue ?? true;
+        this.readOnly=cfg.inspect<boolean>('remote.readOnly')?.globalValue ?? false;
         if(!this.enabled){this.leave();this.ws?.close();this.connected=false;}
         else if(!this.connected)this.connect();
         else this.pushSummary();
@@ -118,7 +118,7 @@ export class RemoteBridge implements vscode.Disposable {
   }
 
   private serverUrl(): string {
-    const cfg = vscode.workspace.getConfiguration(SECTION).get<string>('remote.serverUrl', DEFAULT_RELAY_URL).trim();
+    const cfg = (vscode.workspace.getConfiguration(SECTION).inspect<string>('remote.serverUrl')?.globalValue ?? DEFAULT_RELAY_URL).trim();
     return (cfg || DEFAULT_RELAY_URL).replace(/\/+$/, '');
   }
 
@@ -146,8 +146,8 @@ export class RemoteBridge implements vscode.Disposable {
 
   private async init(): Promise<void> {
     const cfg = vscode.workspace.getConfiguration(SECTION);
-    this.enabled = cfg.get<boolean>('remote.enabled', true);
-    this.readOnly = cfg.get<boolean>('remote.readOnly', false);
+    this.enabled = cfg.inspect<boolean>('remote.enabled')?.globalValue ?? true;
+    this.readOnly = cfg.inspect<boolean>('remote.readOnly')?.globalValue ?? false;
     this.auth = await this.loadAuth();
     if (this.enabled && this.auth) this.connect();
     this.updateStatusBar();

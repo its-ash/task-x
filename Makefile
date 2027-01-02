@@ -62,7 +62,7 @@ link-vscode:
 ext: build
 	mkdir -p $(EXT)/bin
 	@# Replace, not overwrite: macOS kills a signed binary that is rewritten in place.
-	rm -f $(EXT)/bin/$(BIN)
+	rm -f $(EXT)/bin/*
 	cp $(RUNTIME)/target/release/$(BIN) $(EXT)/bin/$(BIN)
 	npm --prefix $(EXT) ci --no-audit --no-fund
 	npm --prefix $(EXT) run build

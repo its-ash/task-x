@@ -19,12 +19,12 @@ export async function configs(secrets: vscode.SecretStorage, refs: unknown[]): P
  * in auto. Commands run in the OS sandbox; tools in `agent.allowTools` never ask, tools in `agent.denyTools` never run.
  */
 export function policy(): PolicyConfig {
-  const strings = (k: string) => cfg().get<string[]>(k, []).filter((x) => typeof x === 'string');
+  const globalStrings = (k: string) => (cfg().inspect<string[]>(k)?.globalValue ?? []).filter((x) => typeof x === 'string');
   const em = editMode();
   // allowAll keeps MCP tools offered in read-only chat modes when nothing asks.
   // Tools turned off in the chat's Tools chip are refused like `agent.denyTools`.
   const off = (windowChoice().offTools ?? []).filter((t) => /^[\w.-]{1,64}$/.test(t));
-  return { mode: 'autonomous', allow: strings('agent.allowTools'), deny: [...new Set([...strings('agent.denyTools'), ...off])], allowAll: em === 'auto', editMode: em, allowOutsideEdit: allowOutsideEdit() };
+  return { mode: 'autonomous', allow: globalStrings('agent.allowTools'), deny: [...new Set([...globalStrings('agent.denyTools'), ...off])], allowAll: em === 'auto', editMode: em, allowOutsideEdit: allowOutsideEdit() };
 }
 
 export function limits() {

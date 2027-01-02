@@ -872,7 +872,8 @@ const SUMMARIZE: &str = "summarize_file";
 const SEMANTIC: &str = "semantic_search";
 const DOCS_SEARCH: &str = "docs_search";
 /// One embedding update of a workspace at a time; the store is shared by every task.
-static SEMANTIC_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> = std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+static SEMANTIC_CACHE: std::sync::LazyLock<tokio::sync::Mutex<Option<(std::path::PathBuf, crate::context::semantic::Store)>>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
 /// Characters of one search hit given to the model.
 const MAX_HIT_CHARS: usize = 1_500;
 
@@ -1775,11 +1776,14 @@ impl Run {
                 "This exact call already failed twice. Change the approach (re-read the file, adjust the input, or choose another tool).",
             ));
         }
+        let (outside_read, sensitive_read) = self.outside_read_check(call);
         let permission = if matches!(call.name.as_str(), "copy_file" | "move_file")
             && call.input["from"].as_str().is_some_and(|from| tools::outside_source(&self.cwd, from))
         {
             // Reading a file from outside the workspace is not covered by the workspace rules, so it
             // asks the user (and a read-only mode refuses it). Inside, both are ordinary edits.
+            Permission::External
+        } else if outside_read {
             Permission::External
         } else {
             target.permission()
@@ -1795,6 +1799,9 @@ impl Run {
             call.input = new;
         }
         self.hook_notes.lock().expect("hook notes lock").extend(before.context);
+        // Re-check outside-workspace reads after any BeforeTool hook input rewrite.
+        let (outside_read, sensitive_read) = if outside_read { (true, sensitive_read) } else { self.outside_read_check(call) };
+        let permission = if outside_read { Permission::External } else { permission };
         let payload = json!({ "taskId": self.rec.id, "tool": call.name, "input": call.input });
         if matches!(permission, Permission::Write | Permission::Delete | Permission::External) {
             self.hook(hooks::Event::BeforeEdit, &call.name, payload.clone(), None).await.map_err(|e| blocked(&e))?;
@@ -1810,10 +1817,67 @@ impl Run {
             None if self.chrome && call.name == "browser" => {
                 (call.name.clone(), permission, self.policy.decide_supervised(&call.name, permission))
             }
+            // Sensitive paths outside the workspace (~/.ssh, ~/.aws, etc.) always prompt per call.
+            None if sensitive_read => {
+                let denied = self.policy.config.deny.iter().any(|d| policy::tool_matches(d, &call.name) || policy::tool_matches(d, "read_outside"));
+                let d = if denied { policy::Decision::Deny } else { policy::Decision::Ask };
+                (format!("{}:outside", call.name), Permission::External, d)
+            }
+            // Any read outside the workspace prompts the user in every mode (including Auto and ReadOnly)
+            // unless the user granted `read_outside` for this session.
+            None if outside_read => {
+                let key = "read_outside".to_owned();
+                let denied = self.policy.config.deny.iter().any(|d| policy::tool_matches(d, &call.name) || policy::tool_matches(d, &key));
+                let d = if denied {
+                    policy::Decision::Deny
+                } else if self.policy.has_session_grant(&key) {
+                    policy::Decision::Allow
+                } else {
+                    policy::Decision::Ask
+                };
+                (key, Permission::External, d)
+            }
             None => (call.name.clone(), permission, self.policy.decide(&call.name, permission)),
         };
         self.decide(call, &name, permission, decision, before.approve).await?;
         Ok(target)
+    }
+
+    /// Returns `(is_outside_workspace, is_sensitive_credential_path)` when a read/list/inspect tool
+    /// targets any path outside the workspace root.
+    fn outside_read_check(&self, call: &ToolCall) -> (bool, bool) {
+        const PATH_TOOLS: &[&str] = &[
+            "read_file",
+            "read_range",
+            "list_files",
+            "get_file_metadata",
+            "detect_language",
+            "get_file_outline",
+            "read_symbol",
+            "ast_search",
+            "render_svg",
+            "export_png",
+        ];
+        if PATH_TOOLS.contains(&call.name.as_str()) {
+            if let Some(p) = call.input["path"].as_str() {
+                return (tools::outside_source(&self.cwd, p), tools::sensitive_outside_path(&self.cwd, p));
+            }
+        } else if call.name == "read_multiple_files" {
+            if let Some(paths) = call.input["paths"].as_array() {
+                let mut outside = false;
+                let mut sensitive = false;
+                for p in paths.iter().filter_map(Value::as_str) {
+                    if tools::outside_source(&self.cwd, p) {
+                        outside = true;
+                        if tools::sensitive_outside_path(&self.cwd, p) {
+                            sensitive = true;
+                        }
+                    }
+                }
+                return (outside, sensitive);
+            }
+        }
+        (false, false)
     }
 
     /// The hook context for this task: the event, the tool and its file, and the token budget.
@@ -2422,7 +2486,7 @@ impl Run {
                 let wt = call.input["name"].as_str().unwrap_or_default().to_owned();
                 if res.1 {
                     // The merge is in the edit log (reviewable and undoable) and reindexed.
-                    self.worktrees.lock().expect("worktrees lock").insert(wt.clone(), true);
+                    self.worktrees.lock().expect("worktrees lock").insert(wt, true);
                 } else {
                     self.worktrees.lock().expect("worktrees lock").remove(&wt);
                 }
@@ -2493,6 +2557,36 @@ impl Run {
             Some(g) => Some(globset::Glob::new(g).map_err(|e| tools::ToolError::invalid(format!("bad glob: {e}")))?.compile_matcher()),
             None => None,
         };
+        // Zero-API-cost BM25 fallback when no embedding model is configured: only chunk files matching `glob`.
+        if self.embeddings.is_none() {
+            let pieces = {
+                let ws = self.host.workspace.read().expect("workspace lock");
+                let w = ws.as_ref().ok_or_else(|| fail("no workspace is open".into()))?;
+                let mut pieces = Vec::new();
+                for f in w
+                    .index
+                    .files()
+                    .filter(|f| !crate::context::index::is_secret(&f.rel) && glob.as_ref().is_none_or(|g| g.is_match(&f.rel)))
+                {
+                    let Some(c) = f.content.as_deref() else { continue };
+                    pieces.extend(semantic::code_pieces(&f.rel, c));
+                }
+                pieces
+            };
+            let hits: Vec<Value> = semantic::bm25_search(&pieces, query, limit, |_| true)
+                .into_iter()
+                .map(|(score, p)| {
+                    json!({
+                        "path": p.source,
+                        "startLine": p.start,
+                        "endLine": p.end,
+                        "score": (score * 100.0).round() / 100.0,
+                        "text": truncate(&p.text, MAX_HIT_CHARS),
+                    })
+                })
+                .collect();
+            return Ok(json!({ "mode": "bm25", "hits": hits }));
+        }
         // The files, read once: (root, every chunk to embed/rank, and each file's text for the hits).
         let (root, pieces, texts) = {
             let ws = self.host.workspace.read().expect("workspace lock");
@@ -2507,27 +2601,18 @@ impl Run {
             }
             (w.index.root().to_path_buf(), pieces, texts)
         };
-        // Zero-API-cost BM25 fallback when no embedding model is configured.
-        let Some(cfg) = self.embeddings.clone() else {
-            let hits: Vec<Value> = semantic::bm25_search(&pieces, query, limit, |src| glob.as_ref().is_none_or(|g| g.is_match(src)))
-                .into_iter()
-                .map(|(score, p)| {
-                    json!({
-                        "path": p.source,
-                        "startLine": p.start,
-                        "endLine": p.end,
-                        "score": (score * 100.0).round() / 100.0,
-                        "text": truncate(&p.text, MAX_HIT_CHARS),
-                    })
-                })
-                .collect();
-            return Ok(json!({ "mode": "bm25", "hits": hits }));
-        };
+        let cfg = self.embeddings.clone().expect("embeddings checked above");
         let data = self.host.store.data_dir().ok_or_else(|| fail("no data folder for the index".into()))?;
         let path = semantic::code_store_path(&data, &root);
         let model = format!("{:?}:{}", cfg.kind, cfg.model);
-        let _guard = SEMANTIC_LOCK.lock().await;
-        let mut store = semantic::Store::load(&path);
+        let mut cache = SEMANTIC_CACHE.lock().await;
+        let store = match cache.as_mut() {
+            Some((cached_path, s)) if *cached_path == path => s,
+            _ => {
+                *cache = Some((path.clone(), semantic::Store::load(&path)));
+                &mut cache.as_mut().unwrap().1
+            }
+        };
         let todo = store.plan(&model, pieces, false);
         if todo.len() > semantic::BATCH {
             self.emit(json!({ "type": "warning", "message": format!("Semantic search: embedding {} code chunks with {} (later searches only embed changed files).", todo.len(), cfg.model) }));
@@ -4301,7 +4386,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_deleting_command_asks_in_safe_mode_and_runs_in_auto_mode() {
+    async fn a_deleting_command_asks_in_safe_and_auto_modes() {
         let root = temp_repo(&[("build/out.txt", "x\n"), ("a.txt", "a\n")]);
         let (base, seen) = mock(vec![
             sse_tool("c1", "run_command", json!({ "command": "rm -rf build" })),
@@ -4331,8 +4416,8 @@ mod tests {
         auto_p.policy.allow_all = true;
         let r2 = run(host(&root, ApprovalDecision::Deny, events2.clone()), auto_p, CancellationToken::new()).await.unwrap();
         assert_eq!(r2.status, Status::Completed);
-        assert!(!root.join("build/out.txt").exists(), "auto mode runs without asking");
-        assert!(events2.lock().unwrap().iter().all(|e| e["type"] != "approvalRequested"));
+        assert!(root.join("build/out.txt").exists(), "auto mode still asks before deleting commands");
+        assert!(events2.lock().unwrap().iter().any(|e| e["type"] == "approvalRequested" && e["tool"] == "run_command:delete"));
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -4483,7 +4568,8 @@ mod tests {
             r.rec.messages[2].content.iter().any(|c| matches!(c, ContentPart::Text { text } if text.contains("Change the greeting"))),
             "the new request joins the same turn"
         );
-        assert_eq!(repair_history(&mut r.rec.messages.clone()), 0, "the history is valid as saved");
+        let mut msgs = r.rec.messages;
+        assert_eq!(repair_history(&mut msgs), 0, "the history is valid as saved");
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -4582,9 +4668,10 @@ mod tests {
         std::fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
         let (base, seen) = mock(vec![sse_tool("c1", "read_file", json!({ "path": png.to_string_lossy() })), sse_text("I see the panel.")]);
         let events = Arc::new(Mutex::new(Vec::new()));
-        // A read-only mode: reading outside the workspace asks nothing and is not refused.
+        // Reading outside the workspace prompts the user even in read-only mode; once approved,
+        // the image reaches the model as an image.
         let r = run(
-            host(&root, ApprovalDecision::Deny, events.clone()),
+            host(&root, ApprovalDecision::Allow, events.clone()),
             params(&base, ChatMode::Ask, Mode::ReadOnly),
             CancellationToken::new(),
         )
@@ -4594,9 +4681,23 @@ mod tests {
         let sent = seen.lock().unwrap()[1]["messages"].to_string();
         assert!(sent.contains("data:image/png;base64,iVBORw0KGgpyZXN0"), "{sent}");
         assert!(!sent.contains(r#"\"base64\""#), "the data is not also in the text result: {sent}");
-        let ev = events.lock().unwrap();
-        assert!(!ev.iter().any(|e| e["type"] == "approvalRequested"), "a read does not ask");
-        assert!(!serde_json::to_string(&*ev).unwrap().contains("iVBORw0KGgpyZXN0"), "the chat events stay small");
+        {
+            let ev = events.lock().unwrap();
+            assert!(ev.iter().any(|e| e["type"] == "approvalRequested" && e["tool"] == "read_outside"), "outside read must prompt");
+            assert!(!serde_json::to_string(&*ev).unwrap().contains("iVBORw0KGgpyZXN0"), "the chat events stay small");
+        }
+        // If the user denies an outside read, it is blocked.
+        let (base_deny, seen_deny) =
+            mock(vec![sse_tool("c1", "read_file", json!({ "path": png.to_string_lossy() })), sse_text("Blocked.")]);
+        let r_deny = run(
+            host(&root, ApprovalDecision::Deny, Arc::default()),
+            params(&base_deny, ChatMode::Agent, Mode::Autonomous),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r_deny.status, Status::Completed);
+        assert!(seen_deny.lock().unwrap()[1]["messages"].to_string().contains("The user denied this action"));
         std::fs::remove_dir_all(dir).ok();
         std::fs::remove_dir_all(root).ok();
     }

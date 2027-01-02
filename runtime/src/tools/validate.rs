@@ -328,41 +328,101 @@ fn segment_deletes(words: &[String]) -> bool {
     false
 }
 
-/// The command `run_command` would run, when it deletes files or folders: `rm`, `rmdir`, `unlink`,
-/// `find … -delete`, `git clean`, `git rm`, and the same behind `sudo`, `xargs`, `env`, or inside
-/// `sh -c` / `bash -c` scripts and `&&`, `;`, `|` chains. Such a delete bypasses the edit log, so it
-/// cannot be undone, and the agent asks before it in every mode.
-pub fn command_deletes(input: &Value) -> Option<String> {
-    let i: RunIn = serde_json::from_value(input.clone()).ok()?;
-    let argv = i.command.into_vec().ok()?;
-    let line = argv.join(" ");
-    let mut words: Vec<String> = Vec::new();
-    for (n, a) in argv.iter().enumerate() {
-        // A shell script: its own words, split the same way.
-        let shell = n > 0
-            && argv[n - 1] == "-c"
-            && argv.first().is_some_and(|s| ["sh", "bash", "zsh", "dash", "fish"].contains(&s.rsplit('/').next().unwrap_or(s)));
-        if shell {
-            words.push(";".into());
-            words.extend(split_args(&a.replace(['\n', ';', '|', '&', '(', ')'], " ; ")));
-        } else {
-            words.extend(split_args(&a.replace(['\n'], " ; ")).into_iter().flat_map(|w| {
-                // `a&&b`, `a;b` with no spaces.
-                let mut parts = Vec::new();
-                let mut cur = String::new();
-                for c in w.chars() {
-                    if matches!(c, ';' | '|' | '&') {
-                        parts.extend((!cur.is_empty()).then(|| std::mem::take(&mut cur)));
-                        parts.push(";".into());
-                    } else {
-                        cur.push(c);
-                    }
+const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "ash", "fish"];
+
+fn is_shell_bin(arg: &str) -> bool {
+    let base = arg.rsplit(['/', '\\']).next().unwrap_or(arg).to_ascii_lowercase();
+    SHELLS.contains(&base.as_str())
+}
+
+/// Whether a shell option flag invokes `-c` (including combined short flags like `-lc`, `-ec`, `-xc`,
+/// or `--command`).
+fn is_shell_c_flag(arg: &str) -> bool {
+    arg == "--command"
+        || (arg.starts_with('-')
+            && !arg.starts_with("--")
+            && arg.len() >= 2
+            && arg[1..].chars().all(|c| c.is_ascii_alphabetic())
+            && arg[1..].contains('c'))
+}
+
+fn split_shell_tokens(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for w in split_args(&s.replace(['\n', ';', '|', '&', '(', ')', '`'], " ; ")) {
+        let mut cur = String::new();
+        for c in w.chars() {
+            if matches!(c, ';' | '|' | '&') {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
                 }
-                parts.extend((!cur.is_empty()).then_some(cur));
-                parts
-            }));
+                out.push(";".into());
+            } else {
+                cur.push(c);
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
         }
     }
+    out
+}
+
+/// Extracts all simple-command words from `argv`, expanding shell `-c`/`-lc`/`-ec` scripts
+/// (including behind wrappers like `env bash -lc` or nested `sh -c 'bash -lc "rm ..."'`).
+fn collect_command_words(argv: &[String], depth: usize, out: &mut Vec<String>) {
+    if depth > 4 || argv.is_empty() {
+        return;
+    }
+    // Find the first non-wrapper command in argv to detect `bash -lc ...`, `env bash -lc ...`, etc.
+    let mut idx = 0;
+    while let Some(w) = argv.get(idx) {
+        let base = w.rsplit(['/', '\\']).next().unwrap_or(w).to_ascii_lowercase();
+        if (w.contains('=') && !w.starts_with('-')) || WRAPPERS.contains(&base.as_str()) || (idx > 0 && w.starts_with('-')) {
+            idx += 1;
+            continue;
+        }
+        break;
+    }
+    if argv.get(idx).is_some_and(|w| is_shell_bin(w)) {
+        // Scan shell flags after the shell binary for `-c`, `-lc`, `-l -c`, etc.
+        let mut j = idx + 1;
+        while let Some(flag) = argv.get(j) {
+            if is_shell_c_flag(flag) {
+                if let Some(script) = argv.get(j + 1) {
+                    out.push(";".into());
+                    let toks = split_shell_tokens(script);
+                    for seg in toks.split(|t| t == ";") {
+                        if !seg.is_empty() {
+                            collect_command_words(seg, depth + 1, out);
+                            out.push(";".into());
+                        }
+                    }
+                    return;
+                }
+                break;
+            }
+            if !flag.starts_with('-') || flag == "--" {
+                break;
+            }
+            j += 1;
+        }
+    }
+    for a in argv {
+        out.extend(split_shell_tokens(a));
+    }
+}
+
+/// The command `run_command` would run, when it deletes files or folders: `rm`, `rmdir`, `unlink`,
+/// `find … -delete`, `git clean`, `git rm`, and the same behind `sudo`, `xargs`, `env`, or inside
+/// `sh -c` / `bash -lc` scripts and `&&`, `;`, `|` chains. Such a delete bypasses the edit log, so it
+/// cannot be undone, and the agent asks before it in every mode.
+pub fn command_deletes(input: &Value) -> Option<String> {
+    // Extract only `command` so extra fields (e.g. `timeout`, `description`) never bypass detection.
+    let cmd_val = input.get("command")?;
+    let argv = serde_json::from_value::<Argv>(cmd_val.clone()).ok()?.into_vec().ok()?;
+    let line = argv.join(" ");
+    let mut words: Vec<String> = Vec::new();
+    collect_command_words(&argv, 0, &mut words);
     words.split(|w| w == ";").any(segment_deletes).then_some(line)
 }
 
@@ -377,6 +437,26 @@ struct RunIn {
     timeout_secs: Option<u64>,
     #[serde(default)]
     background: bool,
+}
+
+/// Commands that only inspect state and never modify workspace files, so we can skip a full
+/// workspace `rescan` after running them.
+fn is_read_only_command(argv: &[String]) -> bool {
+    let Some(first) = argv.first() else { return false };
+    let base = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
+    const READ_ONLY_BINS: &[&str] = &[
+        "ls", "cat", "head", "tail", "echo", "printf", "pwd", "which", "whereis", "env", "printenv", "uname", "whoami", "id", "wc",
+        "file", "stat", "readlink", "ps", "lsof", "date", "true", "false", "diff",
+    ];
+    if READ_ONLY_BINS.contains(&base.as_str()) {
+        return true;
+    }
+    if base == "git" {
+        return git_subcommand(&argv[1..]).is_some_and(|sub| {
+            matches!(sub, "status" | "diff" | "log" | "show" | "rev-parse" | "ls-files" | "blame" | "describe" | "shortlog" | "rev-list")
+        });
+    }
+    argv.len() == 2 && matches!(argv[1].as_str(), "--version" | "-V" | "-v")
 }
 
 pub(crate) fn reconcile(c: &ToolCtx) {
@@ -432,7 +512,7 @@ fn run(c: &ToolCtx, input: Value, check: bool) -> ToolResult {
     let timeout = Duration::from_secs(i.timeout_secs.unwrap_or(DEFAULT_COMMAND_SECS).clamp(1, MAX_COMMAND_SECS));
     let sb = exec::Sandbox { writable_root: &c.root, terminal: !check, task_id: c.task_id.as_deref() };
     let out = exec::run_sandboxed(&command, &abs, &label, timeout, &c.cancel, &sb)?;
-    if check {
+    if check || is_read_only_command(&command) {
         return Ok(json!({ "result": out }));
     }
     // Commands can change files: refresh the index and require re-reads before edits.
@@ -550,6 +630,12 @@ mod tests {
             json!("echo hi;rm x"),
             json!(["sh", "-c", "cd out && rm -r *"]),
             json!(["bash", "-c", "ls | xargs rm"]),
+            json!(["bash", "-lc", "rm -rf build"]),
+            json!(["/bin/bash", "-ec", "echo hi && rm -f x"]),
+            json!(["bash", "-l", "-c", "rm -rf dist"]),
+            json!(["env", "bash", "-lc", "rm -rf tmp"]),
+            json!("bash -lc 'rm -rf build'"),
+            json!(["sh", "-c", "bash -lc 'rm -f secret'"]),
             json!("find . -name '*.tmp' -delete"),
             json!("find . -exec rm {} ;"),
             json!("git clean -fdx"),
@@ -573,6 +659,9 @@ mod tests {
         ] {
             assert!(!d(no.clone()), "{no} does not delete");
         }
+        // Extra fields like `timeout` must never bypass delete detection.
+        assert!(command_deletes(&json!({ "command": "rm -rf build", "timeout": 30, "extra": true })).is_some());
+        assert!(command_deletes(&json!({ "command": ["bash", "-lc", "rm -rf build"], "timeout": 10 })).is_some());
     }
 
     /// The three shapes a model sends for `command`. A string used to fail with

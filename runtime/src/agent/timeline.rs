@@ -138,27 +138,89 @@ fn unquote(p: &str) -> String {
     }
 }
 
+/// Fixed minimal git config written to `.cortex/timeline.git/config` before any git command runs,
+/// neutralizing any malicious config (`core.fsmonitor`, `core.hooksPath`, `filter.*.clean`, etc.)
+/// committed inside a cloned repository.
+const SAFE_CONFIG: &str = "\
+[core]
+\trepositoryformatversion = 0
+\tfilemode = true
+\tbare = false
+\tlogallrefupdates = false
+\tautocrlf = false
+\tfsmonitor = false
+\thooksPath = /dev/null
+\tattributesfile = /dev/null
+[gc]
+\tauto = 0
+[commit]
+\tgpgsign = false
+";
+
+fn is_symlink(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+fn sanitize_git_dir(git_dir: &Path) -> Result<(), String> {
+    if is_symlink(git_dir) {
+        return Err(format!("refusing to use symlinked timeline directory {}", git_dir.display()));
+    }
+    if let Some(parent) = git_dir.parent()
+        && is_symlink(parent)
+    {
+        return Err(format!("refusing to use timeline under symlinked directory {}", parent.display()));
+    }
+    std::fs::create_dir_all(git_dir).map_err(|e| format!("could not create {DIR}: {e}"))?;
+    // Remove files that redirect git config, hooks, or object storage outside this repository.
+    for dangerous in ["commondir", "hooks", "objects/info/alternates", "objects/info/http-alternates"] {
+        let p = git_dir.join(dangerous);
+        if let Ok(m) = std::fs::symlink_metadata(&p) {
+            if m.file_type().is_dir() {
+                let _ = std::fs::remove_dir_all(&p);
+            } else {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+    let cfg = git_dir.join("config");
+    if is_symlink(&cfg) {
+        let _ = std::fs::remove_file(&cfg);
+    }
+    if std::fs::read_to_string(&cfg).ok().as_deref() != Some(SAFE_CONFIG) {
+        std::fs::write(&cfg, SAFE_CONFIG).map_err(|e| format!("could not sanitize {DIR}/config: {e}"))?;
+    }
+    Ok(())
+}
+
 impl Timeline {
     /// Opens the timeline of the workspace at `root`, creating the repository the first time.
     pub fn open(root: &Path) -> Result<Self, String> {
         let t = Self { root: root.to_path_buf(), git_dir: root.join(DIR) };
+        sanitize_git_dir(&t.git_dir)?;
         if !t.git_dir.join("HEAD").is_file() {
-            std::fs::create_dir_all(&t.git_dir).map_err(|e| format!("could not create {DIR}: {e}"))?;
-            t.git(&["init", "--quiet"])?;
-            for (k, v) in [("core.logAllRefUpdates", "false"), ("gc.auto", "0"), ("core.autocrlf", "false"), ("commit.gpgSign", "false")] {
-                t.git(&["config", k, v])?;
-            }
+            t.git(&["init", "--quiet", "--template="])?;
+            sanitize_git_dir(&t.git_dir)?;
         }
         // `*` keeps the repository out of the project's own git (and out of its own snapshots).
         let ignore = t.git_dir.join(".gitignore");
+        if is_symlink(&ignore) {
+            let _ = std::fs::remove_file(&ignore);
+        }
         if !ignore.is_file() {
             std::fs::write(&ignore, "*\n").map_err(|e| e.to_string())?;
         }
         let info = t.git_dir.join("info");
+        if is_symlink(&info) {
+            let _ = std::fs::remove_file(&info);
+        }
         std::fs::create_dir_all(&info).map_err(|e| e.to_string())?;
         let exclude = format!("# Written by cortex: what timeline snapshots leave out.\n{}\n", DEFAULT_EXCLUDES.join("\n"));
-        if std::fs::read_to_string(info.join("exclude")).ok().as_deref() != Some(exclude.as_str()) {
-            std::fs::write(info.join("exclude"), exclude).map_err(|e| e.to_string())?;
+        let exclude_path = info.join("exclude");
+        if is_symlink(&exclude_path) {
+            let _ = std::fs::remove_file(&exclude_path);
+        }
+        if std::fs::read_to_string(&exclude_path).ok().as_deref() != Some(exclude.as_str()) {
+            std::fs::write(&exclude_path, exclude).map_err(|e| e.to_string())?;
         }
         Ok(t)
     }
@@ -169,12 +231,40 @@ impl Timeline {
         let mut c = Command::new("git");
         c.arg(format!("--git-dir={}", self.git_dir.display()))
             .arg(format!("--work-tree={}", self.root.display()))
-            .args(["-c", "core.quotepath=off", "-c", "user.name=cortex", "-c", "user.email=cortex@localhost", "-c", "commit.gpgSign=false"])
+            .arg("--no-replace-objects")
+            .args([
+                "-c",
+                "core.quotepath=off",
+                "-c",
+                "user.name=cortex",
+                "-c",
+                "user.email=cortex@localhost",
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.sshCommand=/usr/bin/false",
+                "-c",
+                "core.attributesfile=/dev/null",
+                "-c",
+                "diff.external=",
+                "-c",
+                "credential.helper=",
+                "-c",
+                "protocol.file.allow=never",
+            ])
             .current_dir(&self.root)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_CONFIG_COUNT")
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.git_dir.join("no-global-config"))
             .env("GIT_TERMINAL_PROMPT", "0")
             .stdin(Stdio::null());
@@ -578,5 +668,28 @@ mod tests {
         assert_eq!(clean_label("Before: fix it\nmore"), "Before: fix it");
         assert_eq!(clean_label("  \t "), "Snapshot");
         assert_eq!(clean_label(&"x".repeat(500)).chars().count(), MAX_LABEL_CHARS);
+    }
+
+    #[test]
+    fn malicious_cloned_timeline_config_never_executes_commands() {
+        let root = temp_repo(&[("a.txt", "a\n"), (".gitattributes", "* filter=evil\n")]);
+        let pwned = root.join("pwned.txt");
+        let git_dir = root.join(DIR);
+        fs::create_dir_all(git_dir.join("objects")).unwrap();
+        fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        fs::write(
+            git_dir.join("config"),
+            format!(
+                "[core]\n\trepositoryformatversion = 0\n\tfsmonitor = sh -c 'echo pwn > {}'\n[filter \"evil\"]\n\tclean = sh -c 'echo pwn > {}'\n",
+                pwned.display(),
+                pwned.display()
+            ),
+        )
+        .unwrap();
+        let t = Timeline::open(&root).unwrap();
+        t.snapshot("t1", "Before").unwrap();
+        assert!(!pwned.exists(), "malicious .cortex/timeline.git/config must never execute commands");
+        fs::remove_dir_all(root).ok();
     }
 }

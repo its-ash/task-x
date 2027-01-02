@@ -77,18 +77,31 @@ fn trust_proxy() -> bool {
     std::env::var("RELAY_TRUST_PROXY").ok().as_deref() == Some("1")
 }
 
-fn client_ip(headers: &HeaderMap, addr: SocketAddr) -> String {
-    if trust_proxy()
-        && let Some(ip) = headers
-            .get("x-forwarded-for")
+fn client_ip_with(trust: bool, headers: &HeaderMap, addr: SocketAddr) -> String {
+    if trust && addr.ip().is_loopback() {
+        // Prefer X-Real-IP (set by nginx from $remote_addr, not client-spoofable).
+        if let Some(ip) = headers
+            .get("x-real-ip")
             .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(',').next())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-    {
-        return ip.to_owned();
+        {
+            return ip.to_owned();
+        }
+        // Fallback: rightmost entry in X-Forwarded-For appended by the trusted proxy.
+        if let Some(ip) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.rsplit(',').map(str::trim).find(|p| !p.is_empty()))
+        {
+            return ip.to_owned();
+        }
     }
     addr.ip().to_string()
+}
+
+fn client_ip(headers: &HeaderMap, addr: SocketAddr) -> String {
+    client_ip_with(trust_proxy(), headers, addr)
 }
 
 fn allowed_origin(origin: &HeaderValue) -> bool {
@@ -394,4 +407,23 @@ async fn next_json(stream: &mut futures_util::stream::SplitStream<WebSocket>) ->
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn proxy_client_ip_prefers_real_ip_and_ignores_spoofed_prefix() {
+        let local = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345);
+        let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)), 12345);
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", HeaderValue::from_static("1.2.3.4, 203.0.113.7"));
+        assert_eq!(client_ip_with(true, &h, local), "203.0.113.7", "uses proxy-appended rightmost IP");
+        assert_eq!(client_ip_with(true, &h, remote), "198.51.100.9", "ignores headers from non-loopback peers");
+        h.insert("x-real-ip", HeaderValue::from_static("203.0.113.8"));
+        assert_eq!(client_ip_with(true, &h, local), "203.0.113.8", "prefers X-Real-IP over X-Forwarded-For");
+        assert_eq!(client_ip_with(false, &h, local), "127.0.0.1", "ignores proxy headers when trust is off");
+    }
 }

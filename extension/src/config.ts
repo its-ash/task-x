@@ -30,7 +30,7 @@ const secretKey = (ref: ProviderRef) => `${SECTION}.apiKey.${ref}`;
 export const isProviderKind = (v: unknown): v is ProviderKind => PROVIDER_KINDS.includes(v as ProviderKind);
 
 export function customProviders(): CustomProvider[] {
-  const raw = cfg().get<unknown[]>('customProviders', []);
+  const raw = cfg().inspect<unknown[]>('customProviders')?.globalValue ?? [];
   const seen = new Set<string>();
   const out: CustomProvider[] = [];
   for (const r of Array.isArray(raw) ? raw : []) {
@@ -61,7 +61,7 @@ export const refLabel = (ref: ProviderRef): string => (isProviderKind(ref) ? PRO
 export const refNeedsKey = (ref: ProviderRef) => requiresApiKey(refKind(ref));
 
 export function baseUrlFor(ref: ProviderRef): string {
-  return isProviderKind(ref) ? cfg().get<string>(`${ref}.baseUrl`, '').trim() : (customOf(ref)?.baseUrl ?? '');
+  return isProviderKind(ref) ? (cfg().inspect<string>(`${ref}.baseUrl`)?.globalValue ?? '').trim() : (customOf(ref)?.baseUrl ?? '');
 }
 
 export function contextWindowFor(ref: ProviderRef): number | undefined {
@@ -127,8 +127,8 @@ export const chosenCodexModel = (): string | undefined => choice.codexModel;
 export const chosenGrokModel = (): string | undefined => choice.grokModel;
 export const nightModels = (): { planner?: NightModel; worker?: NightModel } => ({ planner: choice.nightPlanner, worker: choice.nightWorker });
 export const toolModels = (): { refine?: NightModel; helper?: NightModel } => ({ refine: choice.refineModel, helper: choice.helperModel });
-/** `cortex.sandbox.enabled`: commands run in the OS sandbox (default on). */
-export const sandboxOn = (): boolean => cfg().get<boolean>('sandbox.enabled', true) !== false;
+/** `cortex.sandbox.enabled`: commands run in the OS sandbox (default on; user-global only). */
+export const sandboxOn = (): boolean => cfg().inspect<boolean>('sandbox.enabled')?.globalValue !== false;
 /** `cortex.useCortexTools`: give every CLI engine (Claude, Antigravity/Gemini, etc.) cortex's Rust MCP tools (default on). */
 export const useCortexTools = (): boolean => {
   const c = cfg();
@@ -139,12 +139,7 @@ export const useCortexTools = (): boolean => {
   return c.get<boolean>('claudeCode.useCortexTools', true) !== false;
 };
 export async function setSandbox(on: boolean): Promise<void> {
-  const c = cfg();
-  const cur = c.inspect<boolean>('sandbox.enabled');
-  // Update the narrowest scope that currently overrides the setting so workspace settings don't mask the toggle.
-  if (cur?.workspaceFolderValue !== undefined) await c.update('sandbox.enabled', on, vscode.ConfigurationTarget.WorkspaceFolder);
-  if (cur?.workspaceValue !== undefined) await c.update('sandbox.enabled', on, vscode.ConfigurationTarget.Workspace);
-  await c.update('sandbox.enabled', on, vscode.ConfigurationTarget.Global);
+  await cfg().update('sandbox.enabled', on, vscode.ConfigurationTarget.Global);
 }
 export const effort = (): Effort | undefined => (EFFORTS.includes(choice.effort as Effort) ? choice.effort : undefined);
 
@@ -184,12 +179,11 @@ function cfg() {
 export type { EditMode } from './protocol.js';
 export const EDIT_MODES: readonly EditMode[] = ['auto', 'safe', 'ask'];
 
-/** `cortex.agent.editMode`; before it was set, `agent.approveAll: false` meant reviewing calls (safe). */
+/** `cortex.agent.editMode`; before it was set, `agent.approveAll: false` meant reviewing calls (safe). User-global only. */
 export function editMode(): EditMode {
-  const set = cfg().inspect<string>('agent.editMode');
-  const v = set?.workspaceFolderValue ?? set?.workspaceValue ?? set?.globalValue;
+  const v = cfg().inspect<string>('agent.editMode')?.globalValue;
   if (EDIT_MODES.includes(v as EditMode)) return v as EditMode;
-  return cfg().get<boolean>('agent.approveAll', true) ? 'auto' : 'safe';
+  return (cfg().inspect<boolean>('agent.approveAll')?.globalValue ?? true) ? 'auto' : 'safe';
 }
 
 export async function setEditMode(m: EditMode): Promise<void> {
@@ -208,9 +202,9 @@ export function ownsWorkspace(): boolean {
   }
 }
 
-/** The saved switch, before the Auto and ownership checks. */
+/** The saved switch, before the Auto and ownership checks (user-global only). */
 export function outsideEditWanted(): boolean {
-  return cfg().get<boolean>('agent.allowOutsideEdit', false) === true;
+  return cfg().inspect<boolean>('agent.allowOutsideEdit')?.globalValue === true;
 }
 
 /** `cortex.agent.allowOutsideEdit`, and only in Auto when the user owns the workspace. */

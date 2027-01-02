@@ -123,13 +123,25 @@ fn home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(Into::into)
 }
 
-const CACHE_DIRS: &[&str] = &[".cargo", ".rustup", ".npm", ".cache", ".pnpm-store", ".yarn", ".gradle", ".m2", "go", "Library/Caches"];
+const CACHE_DIRS: &[&str] = &[".cargo", ".npm", ".cache", ".pnpm-store", ".yarn", ".gradle", ".m2", "go", "Library/Caches"];
 
 /// Inside the writable places, what runs later outside the sandbox stays read-only: git's hooks
-/// and config (`core.fsmonitor`, aliases), and the folders of installed programs and their config.
-/// `(path relative to the workspace or home, is a folder)`.
-const WORKSPACE_READ_ONLY: &[(&str, bool)] = &[(".git/hooks", true), (".git/config", false)];
-const HOME_READ_ONLY: &[(&str, bool)] = &[(".cargo/bin", true), (".cargo/config.toml", false), (".cargo/config", false), ("go/bin", true)];
+/// and config (`core.fsmonitor`, aliases), the timeline repository, and the folders of installed
+/// programs and their config. `(path relative to the workspace or home, is a folder)`.
+const WORKSPACE_READ_ONLY: &[(&str, bool)] = &[(".git/hooks", true), (".git/config", false), (".cortex/timeline.git", true)];
+const HOME_READ_ONLY: &[(&str, bool)] = &[
+    (".cargo/bin", true),
+    (".cargo/config.toml", false),
+    (".cargo/config", false),
+    (".cargo/credentials.toml", false),
+    (".cargo/credentials", false),
+    (".cargo/env", false),
+    ("go/bin", true),
+    ("go/env", false),
+    (".gradle/init.d", true),
+    (".gradle/gradle.properties", false),
+    (".m2/settings.xml", false),
+];
 
 /// The read-only paths that exist, as absolute paths.
 fn read_only_paths(root: &Path) -> Vec<(String, bool)> {
@@ -735,6 +747,31 @@ mod tests {
         assert!(!cfg.success && std::fs::read_to_string(ws.join(".git/config")).unwrap() == "[core]\n");
         let other = run_sandboxed(&argv(&["sh", "-c", "echo ok > .git/description"]), &ws, ".", Duration::from_secs(10), &c, &sb).unwrap();
         assert!(other.success, "the rest of .git stays writable: {}", other.stderr);
+        // ~/.rustup and .cortex/timeline.git stay read-only so sandboxed commands cannot poison toolchains or timeline config.
+        let rustup_probe = home().unwrap().join(format!(".rustup/.cortex-sb-probe-{}", std::process::id()));
+        if home().unwrap().join(".rustup").is_dir() {
+            let r = run_sandboxed(
+                &argv(&["sh", "-c", &format!("echo bad > '{}'", rustup_probe.display())]),
+                &ws,
+                ".",
+                Duration::from_secs(10),
+                &c,
+                &sb,
+            )
+            .unwrap();
+            assert!(!r.success && !rustup_probe.exists(), "~/.rustup must not be writable from the sandbox");
+        }
+        std::fs::create_dir_all(ws.join(".cortex/timeline.git")).unwrap();
+        let tl = run_sandboxed(
+            &argv(&["sh", "-c", "echo bad > .cortex/timeline.git/config"]),
+            &ws,
+            ".",
+            Duration::from_secs(10),
+            &c,
+            &sb,
+        )
+        .unwrap();
+        assert!(!tl.success && !ws.join(".cortex/timeline.git/config").exists(), ".cortex/timeline.git must stay read-only");
         std::fs::remove_dir_all(&ws).ok();
     }
 }

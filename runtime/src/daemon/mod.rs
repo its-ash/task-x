@@ -87,18 +87,28 @@ fn load_disk_cache(path: &PathBuf) -> HashMap<String, Cache> {
         .collect()
 }
 
-fn save_disk_cache(path: &PathBuf, cache: &HashMap<String, Cache>) {
+fn snapshot_disk_cache(path: &std::path::Path, cache: &HashMap<String, Cache>) -> Option<(PathBuf, HashMap<String, DiskCacheEntry>)> {
     if path.as_os_str().is_empty() {
-        return;
+        return None;
     }
-    let map: HashMap<&String, DiskCacheEntry> =
-        cache.iter().filter_map(|(k, c)| c.data.as_ref().map(|d| (k, DiskCacheEntry { at_ms: c.at_ms, data: d.clone() }))).collect();
-    let Ok(bytes) = serde_json::to_vec(&map) else { return };
-    let tmp = path.with_extension("cache.tmp");
+    let map: HashMap<String, DiskCacheEntry> = cache
+        .iter()
+        .filter_map(|(k, c)| c.data.as_ref().map(|d| (k.clone(), DiskCacheEntry { at_ms: c.at_ms, data: d.clone() })))
+        .collect();
+    Some((path.to_path_buf(), map))
+}
+
+fn write_disk_cache(path: &std::path::Path, map: &HashMap<String, DiskCacheEntry>) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let Ok(bytes) = serde_json::to_vec(map) else { return };
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("cache.{}.{seq}.tmp", std::process::id()));
     if let Ok(mut f) = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)
         && io::Write::write_all(&mut f, &bytes).is_ok()
     {
         let _ = fs::rename(&tmp, path);
+    } else {
+        let _ = fs::remove_file(&tmp);
     }
 }
 
@@ -309,7 +319,9 @@ impl State {
                     c.at_ms = limits::now_ms();
                     c.owner.clear();
                     c.data = Some(p["value"].clone());
-                    save_disk_cache(&self.cache_path, &self.cache);
+                    if let Some((path, snap)) = snapshot_disk_cache(&self.cache_path, &self.cache) {
+                        tokio::task::spawn_blocking(move || write_disk_cache(&path, &snap));
+                    }
                     if changed {
                         for (other, client) in &self.clients {
                             if was_revalidation || other != id {

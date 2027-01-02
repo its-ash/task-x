@@ -134,8 +134,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
       setExtensionServers(lmToolsServer(lmHost));
       // Refreshes the MCP servers of installed Claude Code plugins (empty without the CLI).
       await plugins();
-      // Inject user-added cortex.mcpServers into Gemini (Antigravity/Gemini CLI), Claude, and Copilot.
-      const ownMcp = c.get<Record<string, McpServer>>('mcpServers', {});
+      // Inject only user-global cortex.mcpServers into Gemini (Antigravity/Gemini CLI), Claude, and Copilot;
+      // workspace settings must never be persisted into global CLI configs.
+      const ownMcp = c.inspect<Record<string, McpServer>>('mcpServers')?.globalValue ?? {};
       const cliSync = syncMcpToClis(ownMcp);
       for (const [cli, list] of Object.entries(cliSync.synced)) {
         if (list.length) out.info(`MCP sync → ${cli}: ${list.join(', ')}`);

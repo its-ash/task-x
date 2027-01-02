@@ -310,9 +310,14 @@ pub fn record(c: &ToolCtx, op: &str, changes: &[Change]) -> Value {
     }
     c.reindex(changes.iter().map(|ch| ch.abs.clone()).collect());
     let summary: Vec<Value> = records.iter().map(|r| json!({ "path": r.path, "diff": r.diff })).collect();
-    let mut log = c.edits.lock().expect("edit log lock");
-    let id = log.push(op, c.task_id.clone(), records);
-    log.save();
+    let (id, snap) = {
+        let mut log = c.edits.lock().expect("edit log lock");
+        let id = log.push(op, c.task_id.clone(), records);
+        (id, log.prepare_save())
+    };
+    if let Some((file, ops)) = snap {
+        super::EditLog::write_snapshot(&file, ops);
+    }
     json!({ "changed": summary, "operation": id })
 }
 
@@ -1070,10 +1075,10 @@ fn transfer(c: &ToolCtx, input: Value, moving: bool) -> ToolResult {
             } else {
                 None
             };
-            let mut changes = vec![Change { abs: to_abs.clone(), rel: to_rel.clone(), before, after: Some(text.clone()) }];
+            let mut changes = vec![Change { abs: to_abs, rel: to_rel.clone(), before, after: Some(text.clone()) }];
             if moving && !outside {
                 // One operation, so undo puts the source back as well.
-                changes.push(Change { abs: from_abs.clone(), rel: from_label.clone(), before: Some(text), after: None });
+                changes.push(Change { abs: from_abs, rel: from_label.clone(), before: Some(text), after: None });
             }
             commit(c, op, changes)?
         }
@@ -1083,7 +1088,7 @@ fn transfer(c: &ToolCtx, input: Value, moving: bool) -> ToolResult {
                 std::fs::remove_file(&from_abs).map_err(|e| ToolError::io(e, &format!("removing {from_label}")))?;
             }
             // Binary content has no diff to show; the operation still records the file.
-            record(c, op, &[Change { abs: to_abs.clone(), rel: to_rel.clone(), before: None, after: None }])
+            record(c, op, &[Change { abs: to_abs, rel: to_rel.clone(), before: None, after: None }])
         }
     };
     let mut out = result;

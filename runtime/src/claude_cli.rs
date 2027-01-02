@@ -352,9 +352,46 @@ const PACKAGE_HOSTS: &[&str] = &[
     "gitlab.com",
 ];
 
-/// `exe` and `root` start the runtime itself as the cortex MCP server for this run. With `approval`
-/// (the `APPROVAL_ENV` value), tool calls that need permission are sent to the user through it.
-pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, approval: Option<&str>) -> Vec<String> {
+/// Temporary `0600` JSON file holding `--mcp-config` so secrets (`CORTEX_APPROVAL`, browser bridge
+/// tokens, MCP headers) never appear in `ps` output. Removed automatically on drop.
+struct TempMcpConfig(PathBuf);
+
+impl TempMcpConfig {
+    fn write(cfg: &Value) -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!("cortex-mcp-{}-{}.json", std::process::id(), approval_token()));
+        let bytes = serde_json::to_vec(cfg).map_err(|e| format!("could not serialize mcp config: {e}"))?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&path).map_err(|e| format!("could not create mcp config file: {e}"))?;
+        std::io::Write::write_all(&mut f, &bytes).map_err(|e| format!("could not write mcp config file: {e}"))?;
+        Ok(Self(path))
+    }
+
+    fn path_str(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for TempMcpConfig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Builds the CLI arguments for Claude Code. When `mcp_config_path` is `Some`, `--mcp-config` gets
+/// that file path (so tokens never appear in `ps`); otherwise the JSON is embedded (tests).
+fn build_args(
+    p: &Params,
+    task_tools: Option<(&Path, &Path)>,
+    instructions: &str,
+    approval: Option<&str>,
+    write_mcp_file: bool,
+) -> Result<(Vec<String>, Option<TempMcpConfig>), String> {
     let mut a: Vec<String> = [
         "-p",
         "--input-format",
@@ -464,8 +501,16 @@ pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, 
             }
         }
     }
+    let mut mcp_file = None;
     if !servers.is_empty() {
-        a.extend(["--mcp-config".into(), json!({ "mcpServers": servers }).to_string()]);
+        let cfg = json!({ "mcpServers": servers });
+        if write_mcp_file {
+            let tmp = TempMcpConfig::write(&cfg)?;
+            a.extend(["--mcp-config".into(), tmp.path_str()]);
+            mcp_file = Some(tmp);
+        } else {
+            a.extend(["--mcp-config".into(), cfg.to_string()]);
+        }
     }
     // The Bash hook starts long commands in the background, and with cortex tools it blocks shell edits.
     if let Some((exe, _)) = task_tools {
@@ -499,7 +544,12 @@ pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, 
         a.push("--allowedTools".into());
         a.extend(allowed);
     }
-    a
+    Ok((a, mcp_file))
+}
+
+#[cfg(test)]
+pub fn args(p: &Params, task_tools: Option<(&Path, &Path)>, instructions: &str, approval: Option<&str>) -> Vec<String> {
+    build_args(p, task_tools, instructions, approval, false).map(|(a, _)| a).unwrap_or_default()
 }
 
 /// Tools every built-in agent gets in Claude Code besides its own list, so it can look around.
@@ -1043,8 +1093,9 @@ async fn decide(line: &str, token: &str, call_id: String, task_id: &str, host: &
     if host.read_only && permission_of(raw) != crate::tools::Permission::Read {
         return deny("This tool is refused in read-only mode.");
     }
-    // Auto mode (`approve_all`) runs without asking; Safe/Ask ask before deleting commands and Chrome browser calls.
-    if host.approve_all {
+    // Auto mode (`approve_all`) runs ordinary tools without asking, but Chrome-mode browser
+    // calls and deleting commands still ask unless explicitly granted.
+    if host.approve_all && !supervised && !deletes {
         return json!({ "behavior": "allow", "updatedInput": input });
     }
     if deletes {
@@ -1546,10 +1597,11 @@ pub async fn run(host: Host, p: Params, cancel: CancellationToken) -> Result<Val
     }
     let agents = crate::agent::agents::load(Some(&root), &crate::agent::agents::user_dirs(), &[]);
     let instructions = crate::cli_common::instruction_note(&host, &["CLAUDE.md"]);
+    let (cli_args, _mcp_config_file) = build_args(&p, exe.as_deref().map(|e| (e, root.as_path())), &instructions, approval.as_deref(), true)?;
     #[cfg(unix)]
     cmd.process_group(0);
     let mut child = cmd
-        .args(args(&p, exe.as_deref().map(|e| (e, root.as_path())), &instructions, approval.as_deref()))
+        .args(cli_args)
         .args(agent_args(&p, &agents))
         .current_dir(&root)
         .stdin(Stdio::piped())
@@ -2163,9 +2215,24 @@ mod tests {
                 && !tools.iter().any(|t| t.contains("run_command"))
         );
         assert!(agent_args(&Params { use_task_tools: false, ..p.clone() }, &builtins).is_empty(), "no cortex tools, no built-in agents");
-        let mut replaced = builtins.clone();
+        let mut replaced = builtins;
         replaced[0].source = ".claude/agents/helper.md".into();
         assert!(agent_args(&p, &replaced).is_empty(), "Claude Code reads the user's file itself");
+        // With write_mcp_file = true, the approval token is written to a 0600 temp file, never argv.
+        let (file_args, guard) =
+            build_args(&p, Some((Path::new("/x"), Path::new("/r"))), "", Some("127.0.0.1:9 secret-tok"), true).unwrap();
+        assert!(!file_args.iter().any(|x| x.contains("secret-tok")), "approval token must not appear in argv");
+        let cfg_path = &file_args[file_args.iter().position(|x| x == "--mcp-config").unwrap() + 1];
+        let cfg_text = std::fs::read_to_string(cfg_path).unwrap();
+        assert!(cfg_text.contains("secret-tok"), "token lives inside the 0600 temp config file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(cfg_path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let path_copy = cfg_path.clone();
+        drop(guard);
+        assert!(!Path::new(&path_copy).exists(), "temp mcp config file is removed on drop");
         let plain = args(&p, None, "", None);
         let only = &plain[plain.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
         assert!(
@@ -2486,8 +2553,8 @@ mod tests {
         let chrome = ApprovalHost { chrome: true, ..auto.clone() };
         assert_eq!(
             decide(&browser, "tok", "c8".into(), "t", &chrome, &Mutex::default()).await["behavior"],
-            "allow",
-            "Auto mode (approveAll) covers Chrome mode too"
+            "deny",
+            "Chrome mode still asks even with approveAll"
         );
         assert_eq!(
             decide(&figma, "tok", "c9".into(), "t", &chrome, &Mutex::default()).await["behavior"],
@@ -2521,8 +2588,8 @@ mod tests {
         let rm = json!({ "token": "tok", "tool_name": "Bash", "input": { "command": "rm -rf build", "description": "clean" } }).to_string();
         assert_eq!(
             decide(&rm, "tok", "c14".into(), "t", &auto, &Mutex::default()).await["behavior"],
-            "allow",
-            "Auto mode (approveAll) allows delete commands without prompting"
+            "deny",
+            "deleting commands still ask even with approveAll"
         );
         let allow_run = ApprovalHost { allow: vec!["run_command".into(), "run_*".into()], ..dismissed.clone() };
         assert_eq!(

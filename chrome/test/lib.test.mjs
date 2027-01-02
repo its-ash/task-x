@@ -79,13 +79,20 @@ test('the manifest icons exist', () => {
   }
 });
 
-test('the manifest has the key, the native host, and the debugger', () => {
+test('the manifest has the key, the native host, and only the minimal required permissions', () => {
   const m = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.equal(m.manifest_version, 3);
   assert.ok(m.key.length > 300, 'the key fixes the extension id the host manifest allows');
-  for (const p of ['debugger', 'nativeMessaging', 'tabs', 'tabGroups', 'sidePanel', 'storage', 'scripting']) {
-    assert.ok(m.permissions.includes(p), p);
-  }
+  assert.deepEqual([...m.permissions].sort(), [
+    'alarms',
+    'contextMenus',
+    'debugger',
+    'nativeMessaging',
+    'sidePanel',
+    'storage',
+    'tabGroups',
+    'tabs',
+  ]);
   assert.deepEqual(m.host_permissions, ['<all_urls>']);
 });
 

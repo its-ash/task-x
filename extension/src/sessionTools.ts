@@ -135,13 +135,11 @@ const CHOICES: { label: string; description: string; choice: ApprovalChoice }[] 
 const DECISION_ICON: Record<ApprovalChoice, string> = { allow: '$(check)', ask: '$(question)', deny: '$(circle-slash)' };
 const WHY: Record<ApprovalsResult['tools'][number]['why'], string> = { allowed: 'allow list', denied: 'deny list', session: 'allowed for this session', mode: 'edit mode' };
 
-/** Saves `cortex.agent.allowTools` / `denyTools` where they are set now (the workspace or the user settings). */
+/** Saves `cortex.agent.allowTools` / `denyTools` in user-global settings. */
 async function saveLists(allow: string[], deny: string[]): Promise<void> {
   const cfg = vscode.workspace.getConfiguration(SECTION);
   for (const [key, value] of [['agent.allowTools', allow], ['agent.denyTools', deny]] as const) {
-    const i = cfg.inspect<string[]>(key);
-    const target = i?.workspaceFolderValue !== undefined ? vscode.ConfigurationTarget.WorkspaceFolder : i?.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
-    await cfg.update(key, value, target);
+    await cfg.update(key, value, vscode.ConfigurationTarget.Global);
   }
 }
 

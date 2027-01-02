@@ -1032,6 +1032,7 @@
         },
         "cortex.customProviders": {
           "type": "array",
+          "scope": "application",
           "default": [],
           "markdownDescription": "Named endpoints added with \"cortex: Add LLM Provider…\", for example more than one OpenAI-compatible server. API keys are in SecretStorage, not here.",
           "items": {
@@ -1074,6 +1075,7 @@
         },
         "cortex.anthropic.baseUrl": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "Override the Anthropic API base URL. Empty uses https://api.anthropic.com."
         },
@@ -1084,6 +1086,7 @@
         },
         "cortex.openai.baseUrl": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "Override the OpenAI API base URL. Empty uses https://api.openai.com/v1."
         },
@@ -1094,6 +1097,7 @@
         },
         "cortex.ollama.baseUrl": {
           "type": "string",
+          "scope": "application",
           "default": "",
           "description": "Override the Ollama base URL. Empty uses http://127.0.0.1:11434."
         },
@@ -1143,11 +1147,13 @@
         },
         "cortex.sandbox.enabled": {
           "type": "boolean",
+          "scope": "application",
           "default": true,
           "markdownDescription": "Run the agent's commands (builds, tests, `curl` and other HTTP fetches, scripts) in the OS sandbox: they can write only inside the workspace, temp folders, and build caches. Network stays allowed. Off: commands can write anywhere your user can, and in the Safe edit mode each command asks first. Applies to the cortex engine and to Claude Code."
         },
         "cortex.agent.editMode": {
           "type": "string",
+          "scope": "application",
           "enum": [
             "auto",
             "safe",
@@ -1163,6 +1169,7 @@
         },
         "cortex.agent.allowOutsideEdit": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "markdownDescription": "In Auto edit mode, let edit tools change files outside the workspace when you own the workspace and the file. `.git` folders and system paths stay closed. Commands still run in the sandbox. The chat settings dialog shows this switch under Auto."
         },
@@ -1194,12 +1201,14 @@
         },
         "cortex.agent.approveAll": {
           "type": "boolean",
+          "scope": "application",
           "default": true,
           "markdownDeprecationMessage": "Use `cortex.agent.editMode` instead. It is read only while `cortex.agent.editMode` is not set: `false` means `safe`.",
           "description": "Let the model use every tool with no approval prompt: edits, commands, deletes, installs, network, git writes, and all MCP tools (Figma, Chrome DevTools, and others; offered in every chat mode). Only cortex.agent.denyTools refuses a tool. Commands still run in the sandbox. Turn off to review deletes, installs, network, git writes, and MCP calls one by one."
         },
         "cortex.agent.allowTools": {
           "type": "array",
+          "scope": "application",
           "items": {
             "type": "string"
           },
@@ -1208,6 +1217,7 @@
         },
         "cortex.agent.denyTools": {
           "type": "array",
+          "scope": "application",
           "items": {
             "type": "string"
           },
@@ -1593,16 +1603,19 @@
         },
         "cortex.remote.enabled": {
           "type": "boolean",
+          "scope": "application",
           "default": true,
           "description": "Connect this VS Code window to the cortex mobile relay server when paired."
         },
         "cortex.remote.readOnly": {
           "type": "boolean",
+          "scope": "application",
           "default": false,
           "description": "Allow the mobile app to view sessions and output without sending commands or approvals."
         },
         "cortex.remote.serverUrl": {
           "type": "string",
+          "scope": "application",
           "default": "https://cortex.itsash.in",
           "description": "Base URL of the cortex relay server used by the mobile companion app."
         },

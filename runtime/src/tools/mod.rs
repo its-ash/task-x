@@ -220,13 +220,13 @@ impl EditLog {
         }
     }
 
-    /// Writes the log atomically. Failures are not fatal: the log still works in memory.
-    /// A log opened from an unreadable file is not written back, so the file stays as it is.
-    pub fn save(&mut self) {
+    /// Expires old settled operations and returns a snapshot to serialize and write after releasing
+    /// the `EditLog` lock, avoiding blocking disk I/O while holding the mutex.
+    pub fn prepare_save(&mut self) -> Option<(PathBuf, Vec<Operation>)> {
         if self.corrupt {
-            return;
+            return None;
         }
-        let Some(file) = self.file.clone() else { return };
+        let file = self.file.clone()?;
         let cut = self.operations.len().saturating_sub(MAX_KEPT_OPERATIONS);
         for op in self.operations[..cut].iter_mut().filter(|o| !o.expired && (o.undone || o.changes.iter().all(|c| c.settled))) {
             op.expired = true;
@@ -234,22 +234,24 @@ impl EditLog {
                 (c.before, c.after) = (None, None);
             }
         }
-        let body = serde_json::to_vec(&Checkpoints { version: CHECKPOINT_VERSION, operations: self.operations.clone() });
-        let write = |b: Vec<u8>| -> std::io::Result<()> {
-            static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let dir = file.parent().unwrap_or(Path::new("."));
-            std::fs::create_dir_all(dir)?;
-            let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("edits");
-            let tmp = dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
-            let res = std::fs::write(&tmp, b).and_then(|()| std::fs::rename(&tmp, &file));
-            if res.is_err() {
-                let _ = std::fs::remove_file(&tmp);
-            }
-            res
+        Some((file, self.operations.clone()))
+    }
+
+    /// Writes a previously prepared checkpoint snapshot atomically. Failures are non-fatal.
+    pub fn write_snapshot(file: &Path, operations: Vec<Operation>) {
+        let Ok(b) = serde_json::to_vec(&Checkpoints { version: CHECKPOINT_VERSION, operations }) else {
+            return;
         };
-        if let Ok(b) = body {
-            let _ = write(b);
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = file.parent().unwrap_or(Path::new("."));
+        if std::fs::create_dir_all(dir).is_err() {
+            return;
+        }
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("edits");
+        let tmp = dir.join(format!(".{name}.{}.{seq}.tmp", std::process::id()));
+        if std::fs::write(&tmp, b).and_then(|()| std::fs::rename(&tmp, file)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
     }
 }
@@ -323,15 +325,20 @@ fn settle(log: &mut EditLog, path: &str, ops: &[usize]) {
 /// Keeps the agent's changes to `paths` (all pending files when `None`): they leave the review list.
 /// With `task`, only that task's changes (see `pending_for`).
 pub fn keep(ctx: &ToolCtx, paths: Option<&[String]>, task: Option<&str>) -> Vec<String> {
-    let mut log = ctx.edits.lock().expect("edit log lock");
     let mut kept = Vec::new();
-    for p in pending_for(&log, task) {
-        if paths.is_none_or(|ps| ps.contains(&p.path)) {
-            settle(&mut log, &p.path, &p.operations);
-            kept.push(p.path);
+    let snap = {
+        let mut log = ctx.edits.lock().expect("edit log lock");
+        for p in pending_for(&log, task) {
+            if paths.is_none_or(|ps| ps.contains(&p.path)) {
+                settle(&mut log, &p.path, &p.operations);
+                kept.push(p.path);
+            }
         }
+        log.prepare_save()
+    };
+    if let Some((file, ops)) = snap {
+        EditLog::write_snapshot(&file, ops);
     }
-    log.save();
     kept
 }
 
@@ -359,14 +366,19 @@ pub fn revert(ctx: &ToolCtx, paths: Option<&[String]>, task: Option<&str>) -> To
     ctx.seen.lock().expect("seen lock").retain(|k, _| !reverted.iter().any(|p| &p.path == k));
     if !changes.is_empty() {
         let r = edit::commit(ctx, "revert", changes)?;
-        let mut log = ctx.edits.lock().expect("edit log lock");
-        let rev_op = r["operation"].as_u64().map(|o| o as usize);
-        for p in &reverted {
-            let mut ops = p.operations.clone();
-            ops.extend(rev_op);
-            settle(&mut log, &p.path, &ops);
+        let snap = {
+            let mut log = ctx.edits.lock().expect("edit log lock");
+            let rev_op = r["operation"].as_u64().map(|o| o as usize);
+            for p in &reverted {
+                let mut ops = p.operations.clone();
+                ops.extend(rev_op);
+                settle(&mut log, &p.path, &ops);
+            }
+            log.prepare_save()
+        };
+        if let Some((file, ops)) = snap {
+            EditLog::write_snapshot(&file, ops);
         }
-        log.save();
     }
     Ok(json!({ "reverted": reverted.iter().map(|p| &p.path).collect::<Vec<_>>(), "conflicts": conflicts }))
 }
@@ -401,19 +413,24 @@ pub fn undo(ctx: &ToolCtx, id: usize) -> ToolResult {
     // The undo itself is not stale-checked: we just compared against the exact content written.
     ctx.seen.lock().expect("seen lock").retain(|k, _| !restored.contains(k));
     let res = if changes.is_empty() { json!({ "changed": [] }) } else { edit::commit(ctx, &format!("undo {id}"), changes)? };
-    let mut log = ctx.edits.lock().expect("edit log lock");
-    // Neither the undone change nor the undo itself is left for review.
-    let undo_op = res["operation"].as_u64().map(|o| o as usize);
-    for path in &restored {
-        settle(&mut log, path, &[id]);
-        if let Some(u) = undo_op {
-            settle(&mut log, path, &[u]);
+    let snap = {
+        let mut log = ctx.edits.lock().expect("edit log lock");
+        // Neither the undone change nor the undo itself is left for review.
+        let undo_op = res["operation"].as_u64().map(|o| o as usize);
+        for path in &restored {
+            settle(&mut log, path, &[id]);
+            if let Some(u) = undo_op {
+                settle(&mut log, path, &[u]);
+            }
         }
+        if conflicts.is_empty() {
+            log.operations[id].undone = true;
+        }
+        log.prepare_save()
+    };
+    if let Some((file, ops)) = snap {
+        EditLog::write_snapshot(&file, ops);
     }
-    if conflicts.is_empty() {
-        log.operations[id].undone = true;
-    }
-    log.save();
     Ok(json!({ "operation": id, "restored": restored, "conflicts": conflicts, "changed": res["changed"] }))
 }
 
@@ -483,12 +500,74 @@ fn system_path(path: &Path) -> bool {
     path == Path::new("/") || ROOTS.iter().any(|root| path.starts_with(root))
 }
 
-/// Whether `raw` names a file outside the workspace: an absolute path elsewhere, or one that climbs
-/// out with `..`. Copying such a file in reads something the workspace rules do not cover.
+/// Whether `raw` names a path outside the workspace: `~/...`, an absolute path elsewhere, a path
+/// climbing out with `..`, or a symlink resolving outside the workspace.
 pub fn outside_source(root: &Path, raw: &str) -> bool {
-    let p = Path::new(raw.trim());
-    let joined = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
-    !lexical(&joined).starts_with(root)
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return false;
+    }
+    let home = raw
+        .strip_prefix("~/")
+        .or_else(|| (raw == "~").then_some(""))
+        .and_then(|rest| std::env::var_os("HOME").map(|h| if rest.is_empty() { PathBuf::from(h) } else { PathBuf::from(h).join(rest) }));
+    let joined = home.unwrap_or_else(|| {
+        let p = Path::new(raw);
+        if p.is_absolute() { p.to_path_buf() } else { root.join(p) }
+    });
+    let norm = lexical(&joined);
+    if !norm.starts_with(root) {
+        return true;
+    }
+    if let Ok(canon) = norm.canonicalize()
+        && !canon.starts_with(root)
+    {
+        return true;
+    }
+    false
+}
+
+/// Sensitive user credential paths outside the workspace (SSH keys, cloud credentials, netrc, etc.)
+/// that should always require explicit per-call user approval even if outside reads were allowed
+/// for the session.
+pub fn sensitive_outside_path(root: &Path, raw: &str) -> bool {
+    if !outside_source(root, raw) {
+        return false;
+    }
+    let raw = raw.trim();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let expanded = raw
+        .strip_prefix("~/")
+        .and_then(|rest| home.as_ref().map(|h| h.join(rest)))
+        .unwrap_or_else(|| {
+            let p = Path::new(raw);
+            if p.is_absolute() { p.to_path_buf() } else { root.join(p) }
+        });
+    let norm = expanded.canonicalize().unwrap_or_else(|_| lexical(&expanded));
+    if let Some(h) = home {
+        let h_norm = h.canonicalize().unwrap_or(h);
+        const SENSITIVE_HOME: &[&str] = &[
+            ".ssh",
+            ".aws",
+            ".gnupg",
+            ".kube",
+            ".docker/config.json",
+            ".netrc",
+            ".git-credentials",
+            ".npmrc",
+            ".pypirc",
+            ".config/gh",
+            ".config/gcloud",
+            ".azure",
+            ".cargo/credentials",
+            ".cargo/credentials.toml",
+            ".claude/.credentials.json",
+        ];
+        if SENSITIVE_HOME.iter().any(|s| norm.starts_with(h_norm.join(s))) {
+            return true;
+        }
+    }
+    matches!(norm.to_str(), Some("/etc/shadow" | "/etc/master.passwd" | "/private/etc/master.passwd"))
 }
 
 pub struct ToolCtx {
