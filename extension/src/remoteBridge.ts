@@ -8,7 +8,7 @@ import { SECTION } from './config.js';
 import { qrSvg } from './qrSvg.js';
 
 const SECRET_KEY = 'cortex.remote.auth';
-const DEFAULT_RELAY_URL = 'https://cortex.itsash.in';
+const DEFAULT_RELAY_URL = 'https://agent.itsash.in';
 
 interface StoredAuth {
   serverUrl: string;

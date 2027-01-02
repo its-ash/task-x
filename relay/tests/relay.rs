@@ -167,13 +167,10 @@ async fn serve() -> (String, tokio::task::JoinHandle<()>) {
 async fn cors_allows_known_origins_only() {
     let (base, server) = serve().await;
     let http = reqwest::Client::new();
-    let allowed = http
-        .get(format!("{base}/health"))
-        .header("Origin", "https://cortex.itsash.in")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(allowed.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some("https://cortex.itsash.in"));
+    for origin in ["https://agent.itsash.in", "https://cortex.itsash.in"] {
+        let allowed = http.get(format!("{base}/health")).header("Origin", origin).send().await.unwrap();
+        assert_eq!(allowed.headers().get("access-control-allow-origin").and_then(|v| v.to_str().ok()), Some(origin));
+    }
     let denied = http
         .get(format!("{base}/health"))
         .header("Origin", "https://evil.example")

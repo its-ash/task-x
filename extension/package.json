@@ -1616,7 +1616,7 @@
         "cortex.remote.serverUrl": {
           "type": "string",
           "scope": "application",
-          "default": "https://cortex.itsash.in",
+          "default": "https://agent.itsash.in",
           "description": "Base URL of the cortex relay server used by the mobile companion app."
         },
         "cortex.remote.notifyWhen": {

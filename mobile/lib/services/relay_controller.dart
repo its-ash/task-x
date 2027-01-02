@@ -13,7 +13,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 import '../models/relay_models.dart';
 import 'notification_service.dart';
 
-const String kDefaultRelayUrl = 'https://cortex.itsash.in';
+const String kDefaultRelayUrl = 'https://agent.itsash.in';
 const _kAuthStorageKey = 'cortex_relay_auth_v1';
 const _kBioLockKey = 'cortex_biometric_lock_v1';
 const _kCachePrefix = 'cortex_cache_v1_';
