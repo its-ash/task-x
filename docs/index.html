@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Cortex - Model-agnostic coding agent for VS Code and mobile</title>
-<meta name="description" content="A coding agent for VS Code with a Rust runtime, 44 tools, multi-engine support, atomic undo, and a Flutter mobile companion connected through cortex.itsash.in." />
+<title>Cortex — The universal control plane for AI coding agents</title>
+<meta name="description" content="Cortex unifies 5 coding agent engines (native Rust loop, Claude Code, Gemini/Antigravity, Codex, Grok) with Tree-sitter graph intelligence, OS sandboxing, parallel git worktrees, atomic undo, and live mobile control." />
 <meta name="color-scheme" content="light dark" />
-<meta property="og:title" content="Cortex - Coding agent for VS Code and mobile" />
-<meta property="og:description" content="Your repository, your models, your rules. Rust runtime, 44 tools, sandboxed commands, worktree subagents, and mobile control." />
+<meta property="og:title" content="Cortex — The universal control plane for AI coding agents" />
+<meta property="og:description" content="One native Rust runtime above every CLI and model: 5 engines, Tree-sitter dependency graph, code-enforced OS sandbox, Best-of-N worktrees, and multi-window mobile control." />
 <meta property="og:type" content="website" />
 <link rel="icon" href="logo.svg" type="image/svg+xml" />
 <link rel="preload" href="fonts/FiraCode.woff2" as="font" type="font/woff2" crossorigin />
@@ -46,24 +46,25 @@
     --border: light-dark(oklch(88% 0.008 250), oklch(27% 0.012 255));
     --border-strong: light-dark(oklch(78% 0.012 250), oklch(36% 0.015 255));
 
-    /* Single restrained accent (<80% chroma) */
+    /* Single restrained accent (<80% chroma) + semantic status */
     --accent: light-dark(oklch(50% 0.14 252), oklch(74% 0.12 252));
     --on-accent: light-dark(oklch(99% 0.002 250), oklch(16% 0.015 255));
     --accent-soft: color-mix(in oklch, var(--accent) 11%, var(--bg));
     --ok: light-dark(oklch(46% 0.12 155), oklch(75% 0.12 155));
+    --warn: light-dark(oklch(55% 0.13 75), oklch(78% 0.12 75));
 
     /* 4/8px spacing & concentric radius scale */
     --r-sm: 8px;
     --r-md: 12px;
     --r-lg: 16px;
-    --maxw: 1120px;
+    --maxw: 1160px;
 
-    /* Human editorial sans + mono strictly for code */
+    /* Editorial sans + mono strictly for code/data */
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif;
     --font-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
     --shadow-sm: 0 1px 2px color-mix(in oklch, var(--fg) 6%, transparent);
-    --shadow-md: 0 8px 24px -8px color-mix(in oklch, var(--fg) 10%, transparent);
+    --shadow-md: 0 10px 28px -10px color-mix(in oklch, var(--fg) 12%, transparent);
   }
 
   * { box-sizing: border-box; }
@@ -100,9 +101,7 @@
   .wrap { max-width: var(--maxw); margin-inline: auto; padding-inline: 24px; }
   @media (max-width: 600px) { .wrap { padding-inline: 16px; } }
 
-  .skip {
-    position: absolute; inset-inline-start: -9999px;
-  }
+  .skip { position: absolute; inset-inline-start: -9999px; }
   .skip:focus {
     inset-inline-start: 16px; inset-block-start: 16px; z-index: 100;
     background: var(--surface-elev); color: var(--fg);
@@ -113,7 +112,7 @@
   .site-header {
     position: sticky; top: 0; z-index: 40;
     width: 100%; border-radius: 0;
-    background: color-mix(in oklch, var(--bg) 84%, transparent);
+    background: color-mix(in oklch, var(--bg) 86%, transparent);
     -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     border-bottom: 1px solid var(--border);
@@ -125,22 +124,25 @@
   }
   .brand:hover { text-decoration: none; }
   .brand img { display: block; border-radius: 7px; }
+  .brand-tag {
+    font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+    padding: 2px 7px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid color-mix(in oklch, var(--accent) 22%, transparent);
+  }
 
-  .nav { margin-inline-start: auto; display: flex; align-items: center; gap: 4px; }
+  .nav { margin-inline-start: auto; display: flex; align-items: center; gap: 2px; }
   .nav-link {
     color: var(--fg-muted); font-size: 14px; font-weight: 500;
-    padding: 8px 12px; border-radius: var(--r-sm);
+    padding: 8px 11px; border-radius: var(--r-sm);
     transition: color 160ms ease, background 160ms ease;
   }
   .nav-link:hover { color: var(--fg); background: var(--surface); text-decoration: none; }
-  @media (max-width: 760px) {
-    .nav-link[data-hide="sm"] { display: none; }
-  }
-  @media (max-width: 520px) {
-    .nav-link { display: none; }
-  }
+  @media (max-width: 920px) { .nav-link[data-hide="md"] { display: none; } }
+  @media (max-width: 720px) { .nav-link[data-hide="sm"] { display: none; } }
+  @media (max-width: 520px) { .nav-link { display: none; } }
 
-  /* ---------- Buttons (consistent heights & 7-state clarity) ---------- */
+  /* ---------- Buttons ---------- */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px;
     min-height: 44px; padding: 0 18px; border-radius: var(--r-sm);
@@ -153,68 +155,80 @@
   }
   .btn:hover { text-decoration: none; border-color: var(--border-strong); background: var(--surface); }
   .btn:active { transform: translateY(1px); }
-  .btn.primary {
-    background: var(--accent); color: var(--on-accent); border-color: transparent;
-  }
-  .btn.primary:hover {
-    background: color-mix(in oklch, var(--accent) 88%, var(--fg));
-    border-color: transparent;
-  }
+  .btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  .btn.primary:hover { background: color-mix(in oklch, var(--accent) 88%, var(--fg)); border-color: transparent; }
   .btn.ghost {
     min-height: 36px; padding: 0 10px;
     background: transparent; border-color: transparent; box-shadow: none; color: var(--fg-muted);
   }
   .btn.ghost:hover { background: var(--surface); color: var(--fg); border-color: transparent; }
 
-  /* ---------- Hero: calm, spacious, asymmetric ---------- */
-  .hero {
-    padding-block: clamp(56px, 9vh, 104px) 72px;
-  }
+  /* ---------- Hero: Investor pitch hook + quickstart ---------- */
+  .hero { padding-block: clamp(52px, 8.5vh, 96px) 68px; }
   .hero-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
     gap: 48px;
     align-items: center;
   }
-  @media (max-width: 920px) {
-    .hero-grid { grid-template-columns: 1fr; gap: 36px; }
-  }
+  @media (max-width: 960px) { .hero-grid { grid-template-columns: 1fr; gap: 36px; } }
 
   .hero-kicker {
-    font-size: 13.5px; font-weight: 550; color: var(--fg-muted);
-    margin-bottom: 16px;
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 600; color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in oklch, var(--accent) 22%, transparent);
+    padding: 4px 12px; border-radius: 999px;
+    margin-bottom: 18px;
   }
   .hero h1 {
-    font-size: clamp(2.25rem, 4.8vw, 3.5rem);
-    line-height: 1.08;
-    letter-spacing: -0.035em;
-    max-width: 15ch;
+    font-size: clamp(2.25rem, 4.6vw, 3.45rem);
+    line-height: 1.06;
+    letter-spacing: -0.036em;
+    max-width: 16ch;
     margin-bottom: 20px;
   }
   .hero-lede {
-    font-size: clamp(1.02rem, 1.5vw, 1.15rem);
+    font-size: clamp(1.02rem, 1.45vw, 1.14rem);
     line-height: 1.65;
     color: var(--fg-muted);
-    max-width: 48ch;
-    margin-bottom: 32px;
+    max-width: 52ch;
+    margin-bottom: 28px;
   }
   .hero-lede strong { color: var(--fg); font-weight: 600; }
 
   .cta-row {
     display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-    margin-bottom: 32px;
+    margin-bottom: 28px;
   }
 
   .facts {
-    display: flex; flex-wrap: wrap; gap: 24px;
-    padding-top: 24px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    padding-top: 22px;
     border-top: 1px solid var(--border);
   }
+  @media (max-width: 560px) { .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .fact b {
-    display: block; font-size: 20px; font-weight: 650;
-    font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+    display: block; font-size: 21px; font-weight: 680;
+    font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--fg);
   }
-  .fact span { font-size: 13px; color: var(--fg-muted); }
+  .fact span { font-size: 12.5px; color: var(--fg-muted); line-height: 1.35; display: block; margin-top: 2px; }
+
+  /* ---------- Engine strip ---------- */
+  .engine-strip {
+    margin-top: 24px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    font-size: 12.5px; color: var(--fg-muted);
+  }
+  .eng-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--fg); font-weight: 550; font-size: 12.5px;
+  }
+  .eng-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 
   /* ---------- Terminal / Install block ---------- */
   .term {
@@ -271,12 +285,95 @@
 
   /* ---------- Sections ---------- */
   section { padding-block: 80px; border-top: 1px solid var(--border); }
+  section.deferred {
+    content-visibility: auto;
+    contain-intrinsic-size: auto none auto 620px;
+  }
   @media (max-width: 600px) { section { padding-block: 56px; } }
-  .sec-head { max-width: 58ch; margin-bottom: 40px; }
-  .sec-head h2 { font-size: clamp(1.65rem, 3vw, 2.15rem); margin-bottom: 12px; }
-  .sec-head p { color: var(--fg-muted); font-size: 16px; }
+  .sec-eyebrow {
+    font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--accent); margin-bottom: 10px;
+  }
+  .sec-head { max-width: 64ch; margin-bottom: 40px; }
+  .sec-head h2 { font-size: clamp(1.65rem, 3vw, 2.25rem); margin-bottom: 12px; line-height: 1.15; }
+  .sec-head p { color: var(--fg-muted); font-size: 16px; line-height: 1.65; }
 
-  /* ---------- Feature Grid (2x2 clean tonal cards, uniform 24px pad) ---------- */
+  /* ---------- Investor Thesis (3-column strip) ---------- */
+  .thesis-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px;
+  }
+  @media (max-width: 860px) { .thesis-grid { grid-template-columns: 1fr; } }
+  .thesis-card {
+    padding: 24px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-elev);
+    box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .thesis-num {
+    font-family: var(--font-mono); font-size: 12px; font-weight: 600;
+    color: var(--accent); letter-spacing: 0.04em;
+  }
+  .thesis-card h3 { font-size: 17.5px; line-height: 1.3; }
+  .thesis-card p { font-size: 14.5px; color: var(--fg-muted); line-height: 1.6; }
+  .thesis-card strong { color: var(--fg); font-weight: 600; }
+
+  /* ---------- Comparison Matrix (Modern responsive table) ---------- */
+  .table-shell {
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface-elev);
+    box-shadow: var(--shadow-sm);
+    overflow: auto;
+    max-inline-size: 100%;
+    container-type: inline-size;
+  }
+  .cmp-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 14px;
+    min-width: 780px;
+  }
+  .cmp-table th, .cmp-table td {
+    padding: 13px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .cmp-table tbody tr:last-child th,
+  .cmp-table tbody tr:last-child td { border-bottom: 0; }
+  .cmp-table thead th {
+    position: sticky; inset-block-start: 0; z-index: 2;
+    font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--fg-muted); background: var(--surface); white-space: nowrap;
+  }
+  .cmp-table thead th.col-cortex {
+    color: var(--accent);
+    background: color-mix(in oklch, var(--accent) 9%, var(--surface));
+  }
+  .cmp-table tbody th {
+    position: sticky; inset-inline-start: 0; z-index: 1;
+    background: var(--surface-elev);
+    font-weight: 600; color: var(--fg);
+    min-width: 230px;
+    border-right: 1px solid var(--border);
+  }
+  .cmp-table tbody th small {
+    display: block; font-weight: 400; font-size: 12.5px; color: var(--fg-muted); margin-top: 2px;
+  }
+  .cmp-table td.col-cortex {
+    background: color-mix(in oklch, var(--accent) 4.5%, var(--surface-elev));
+    color: var(--fg); font-weight: 550;
+  }
+  .cmp-table td { color: var(--fg-muted); }
+  .mark-yes { color: var(--ok); font-weight: 650; margin-inline-end: 6px; }
+  .mark-part { color: var(--warn); font-weight: 650; margin-inline-end: 6px; }
+  .mark-no { color: var(--fg-muted); opacity: 0.7; margin-inline-end: 6px; }
+
+  /* ---------- Feature Grid (2x3 clean tonal cards) ---------- */
   .feat-grid {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px;
   }
@@ -301,7 +398,7 @@
   .card p { color: var(--fg-muted); font-size: 14.5px; line-height: 1.6; }
   .card ul {
     margin: 4px 0 0; padding: 0; list-style: none;
-    display: flex; flex-direction: column; gap: 6px;
+    display: flex; flex-direction: column; gap: 7px;
   }
   .card li {
     font-size: 14px; color: var(--fg-muted);
@@ -309,7 +406,7 @@
   }
   .card li::before {
     content: ""; width: 5px; height: 5px; border-radius: 50%;
-    background: var(--border-strong); flex: none; transform: translateY(-2px);
+    background: var(--accent); opacity: 0.7; flex: none; transform: translateY(-2px);
   }
   .card li strong { color: var(--fg); font-weight: 550; }
 
@@ -320,10 +417,7 @@
   }
   @media (max-width: 860px) { .mobile-band { grid-template-columns: 1fr; } }
 
-  .steps {
-    margin: 0; padding: 0; list-style: none;
-    border-top: 1px solid var(--border);
-  }
+  .steps { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
   .steps li {
     display: grid; grid-template-columns: 32px 1fr; gap: 12px;
     padding-block: 16px; border-bottom: 1px solid var(--border);
@@ -362,28 +456,28 @@
   .relay-card li .codicon { color: var(--ok); margin-top: 3px; flex: none; }
   .relay-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 
-  /* ---------- Architecture 4-part layout ---------- */
+  /* ---------- Architecture 5-part layout ---------- */
   .arch-grid {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px;
     margin-bottom: 24px;
   }
-  @media (max-width: 900px) { .arch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @media (max-width: 520px) { .arch-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 1020px) { .arch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .arch-grid { grid-template-columns: 1fr; } }
   .arch-cell {
-    padding: 20px; border: 1px solid var(--border); border-radius: var(--r-md);
+    padding: 18px; border: 1px solid var(--border); border-radius: var(--r-md);
     background: var(--surface-elev);
   }
   .arch-cell code { font-size: 14px; font-weight: 600; color: var(--fg); }
   .arch-cell .lang {
-    display: block; font-size: 12.5px; color: var(--accent);
-    margin: 4px 0 10px; font-weight: 550;
+    display: block; font-size: 12px; color: var(--accent);
+    margin: 4px 0 8px; font-weight: 600;
   }
   .arch-cell p { font-size: 13.5px; color: var(--fg-muted); line-height: 1.55; }
 
   /* ---------- Safety ruled list ---------- */
   .rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
   .rows li {
-    display: grid; grid-template-columns: 28px 220px 1fr; gap: 8px 20px;
+    display: grid; grid-template-columns: 28px 240px 1fr; gap: 8px 20px;
     padding-block: 18px; border-bottom: 1px solid var(--border); align-items: baseline;
   }
   .rows .codicon { color: var(--ok); font-size: 16px; transform: translateY(2px); }
@@ -423,7 +517,7 @@
     background: color-mix(in oklch, var(--ok) 10%, transparent);
   }
   .pill.bad { color: var(--fg-muted); border-color: var(--border-strong); background: var(--track); }
-  .bench-note { font-size: 13px; color: var(--fg-muted); margin-top: 14px; max-width: 72ch; }
+  .bench-note { font-size: 13.5px; color: var(--fg-muted); margin-top: 14px; max-width: 78ch; }
 
   /* ---------- Docs compact grid ---------- */
   .docs-grid {
@@ -441,6 +535,19 @@
   .doc-link strong { font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
   .doc-link strong .codicon { color: var(--accent); font-size: 15px; }
   .doc-link span { font-size: 13.5px; color: var(--fg-muted); }
+
+  /* ---------- Closing CTA band ---------- */
+  .cta-band {
+    padding: 36px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px;
+    margin-top: 48px;
+  }
+  .cta-band h3 { font-size: clamp(1.3rem, 2.4vw, 1.65rem); margin-bottom: 6px; }
+  .cta-band p { font-size: 15px; color: var(--fg-muted); max-width: 56ch; }
+  .cta-band-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 
   /* ---------- Footer ---------- */
   footer.site {
@@ -466,14 +573,17 @@
     <a class="brand" href="#main">
       <img src="logo.svg" width="26" height="26" alt="" />
       <span>Cortex</span>
+      <span class="brand-tag">MIT</span>
     </a>
     <nav class="nav" aria-label="Main">
-      <a class="nav-link" href="#features">Features</a>
+      <a class="nav-link" href="#thesis">Why Cortex</a>
+      <a class="nav-link" href="#compare">Compare</a>
+      <a class="nav-link" href="#features">Capabilities</a>
+      <a class="nav-link" href="#mobile" data-hide="sm">Mobile</a>
       <a class="nav-link" href="#benchmark">Benchmark</a>
-      <a class="nav-link" href="#mobile">Mobile</a>
-      <a class="nav-link" href="#architecture" data-hide="sm">Architecture</a>
-      <a class="nav-link" href="#safety" data-hide="sm">Safety</a>
-      <a class="nav-link" href="#docs">Docs</a>
+      <a class="nav-link" href="#architecture" data-hide="md">Architecture</a>
+      <a class="nav-link" href="#safety" data-hide="md">Security</a>
+      <a class="nav-link" href="#docs" data-hide="sm">Docs</a>
       <button class="btn ghost" id="themeBtn" type="button" aria-label="Toggle light and dark theme">
         <span class="codicon codicon-color-mode" aria-hidden="true"></span>
       </button>
@@ -488,10 +598,11 @@
   <div class="hero">
     <div class="wrap hero-grid fade-in">
       <div>
-        <p class="hero-kicker">Open source, MIT licensed, bring your own keys</p>
-        <h1>A coding agent that stays on your terms.</h1>
+        <p class="hero-kicker">Open-source Rust agent runtime · Zero vendor lock-in</p>
+        <h1>The universal control plane for AI coding agents.</h1>
         <p class="hero-lede">
-          <strong>Cortex</strong> pairs a fast Rust runtime with VS Code and a mobile companion. Run Claude, OpenAI, Antigravity, or local Ollama models with <strong>44 built-in tools</strong>, sandboxed commands, and undo that keeps your own edits.
+          Claude Code locks you to Anthropic. Gemini CLI locks you to Google. Codex locks you to OpenAI.
+          <strong>Cortex sits above all of them</strong> — a single native Rust runtime that gives <strong>5 agent engines</strong> shared Tree-sitter graph intelligence, OS-enforced sandboxing, parallel git worktrees, atomic undo, and live mobile control.
         </p>
         <div class="cta-row">
           <a class="btn primary" href="https://github.com/its-ash/cortex/releases/latest">
@@ -500,18 +611,31 @@
           <a class="btn" href="downloads/cortex-mobile.apk" download>
             <span class="codicon codicon-device-mobile" aria-hidden="true"></span>Download Android App
           </a>
+          <a class="btn" href="#compare">
+            <span class="codicon codicon-diff" aria-hidden="true"></span>Compare vs CLIs
+          </a>
         </div>
         <div class="facts">
-          <div class="fact"><b>44</b><span>Built-in tools</span></div>
-          <div class="fact"><b>3</b><span>Agent engines</span></div>
-          <div class="fact"><b>100%</b><span>Local keys &amp; undo</span></div>
+          <div class="fact"><b>5</b><span>Agent engines in one UI</span></div>
+          <div class="fact"><b>50+</b><span>Native Rust tools &amp; MCP</span></div>
+          <div class="fact"><b>0%</b><span>Token proxy markup</span></div>
+          <div class="fact"><b>497</b><span>Automated tests passing</span></div>
+        </div>
+        <div class="engine-strip" aria-label="Supported agent engines">
+          <span>Runs:</span>
+          <span class="eng-chip"><span class="eng-dot" aria-hidden="true"></span>Cortex Rust Loop</span>
+          <span class="eng-chip"><span class="eng-dot" aria-hidden="true"></span>Claude Code</span>
+          <span class="eng-chip"><span class="eng-dot" aria-hidden="true"></span>Gemini / Antigravity</span>
+          <span class="eng-chip"><span class="eng-dot" aria-hidden="true"></span>OpenAI Codex</span>
+          <span class="eng-chip"><span class="eng-dot" aria-hidden="true"></span>Grok CLI</span>
+          <span class="eng-chip"><span class="eng-dot" aria-hidden="true"></span>Local Ollama</span>
         </div>
       </div>
 
       <div class="term">
         <div class="term-head">
           <div class="tabs" role="tablist" aria-label="Install method">
-            <button class="tab" role="tab" type="button" id="tabMac" aria-controls="panelMac" aria-selected="true">macOS</button>
+            <button class="tab" role="tab" type="button" id="tabMac" aria-controls="panelMac" aria-selected="true">macOS / Linux</button>
             <button class="tab" role="tab" type="button" id="tabWin" aria-controls="panelWin" aria-selected="false" tabindex="-1">Windows</button>
             <button class="tab" role="tab" type="button" id="tabMob" aria-controls="panelMob" aria-selected="false" tabindex="-1">Mobile</button>
           </div>
@@ -521,101 +645,266 @@
         </div>
 
         <div id="panelMac" role="tabpanel" aria-labelledby="tabMac">
-<pre><code><span class="cmt"># install from the latest release</span>
-<span class="pr">$</span> code --install-extension Cortex.vsix
-
-<span class="cmt"># or build runtime + extension from source</span>
+<pre><code><span class="cmt"># install latest runtime + VS Code extension in one command</span>
 <span class="pr">$</span> git clone https://github.com/its-ash/cortex.git
-<span class="pr">$</span> cd Cortex &amp;&amp; make install</code></pre>
+<span class="pr">$</span> cd cortex &amp;&amp; make add
+
+<span class="cmt"># or install the .vsix directly from GitHub Releases</span>
+<span class="pr">$</span> code --install-extension cortex.vsix</code></pre>
+          <p class="foot-note">Includes the native <code class="inline-code">cortex-runtime</code> binary, MCP server, and Chrome native host.</p>
         </div>
 
         <div id="panelWin" role="tabpanel" aria-labelledby="tabWin" hidden>
 <pre><code><span class="cmt"># build the Rust runtime and install into VS Code</span>
 <span class="pr">&gt;</span> git clone https://github.com/its-ash/cortex.git
-<span class="pr">&gt;</span> cd Cortex
+<span class="pr">&gt;</span> cd cortex
 <span class="pr">&gt;</span> .\scripts\install-windows.ps1</code></pre>
           <p class="foot-note">Requires git, Rust (MSVC), and Node 22+.</p>
         </div>
 
         <div id="panelMob" role="tabpanel" aria-labelledby="tabMob" hidden>
-<pre><code><span class="cmt"># 1. download the Android APK from this page</span>
+<pre><code><span class="cmt"># 1. download the Android APK (arm64, v1.3.0)</span>
 https://cortex.itsash.in/downloads/cortex-mobile.apk
 
 <span class="cmt"># 2. in VS Code, click "Pair Mobile" in the status bar</span>
-<span class="cmt"># 3. scan the QR code once; all windows connect</span></code></pre>
+<span class="cmt"># 3. scan the QR once — every open window connects live</span></code></pre>
+          <p class="foot-note">Permanent Android Keystore device token, revocable anytime from VS Code.</p>
         </div>
       </div>
     </div>
   </div>
 
-  <section id="features">
+  <section id="thesis">
     <div class="wrap">
       <div class="sec-head">
-        <h2>Everything you need in one editor</h2>
-        <p>Built as a native Rust runtime and VS Code extension so indexing, tool execution, and review stay fast and predictable.</p>
+        <p class="sec-eyebrow">Why Cortex Exists</p>
+        <h2>Models commoditize every quarter. The execution harness is the moat.</h2>
+        <p>First-generation coding agents are thin loops tied to one model vendor. Cortex separates the orchestration, code intelligence, security boundary, and multi-device UX into a portable Rust runtime that makes every model and CLI stronger.</p>
+      </div>
+
+      <div class="thesis-grid">
+        <article class="thesis-card">
+          <span class="thesis-num">01 · ZERO LOCK-IN</span>
+          <h3>Model-agnostic orchestration over siloed CLIs</h3>
+          <p>Switch per chat tab between <strong>Claude Code, Gemini/Antigravity, OpenAI Codex, Grok, and local Ollama</strong> — or run them in parallel with <strong>Best-of-N</strong> worktrees and merge the winner. When a better or cheaper model lands tomorrow, your workflow doesn't move.</p>
+        </article>
+        <article class="thesis-card">
+          <span class="thesis-num">02 · STRUCTURAL INTELLIGENCE</span>
+          <h3>Graph-ranked context instead of blind grep loops</h3>
+          <p>Standalone CLIs burn tens of thousands of tokens shelling out to <code class="inline-code">grep</code> and reading entire files. Cortex builds a persistent <strong>Tree-sitter symbol &amp; PageRank dependency graph</strong> in Rust and exposes it via local MCP to every CLI you run.</p>
+        </article>
+        <article class="thesis-card">
+          <span class="thesis-num">03 · CODE-ENFORCED GOVERNANCE</span>
+          <h3>Enterprise security and multi-device control built in</h3>
+          <p>Instead of hoping a model obeys system prompts, Cortex enforces <strong>OS sandboxing, credential read prompts, delete guards, and atomic conflict-safe undo</strong> in Rust — while streaming every open workspace live to your phone for instant approvals.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare" class="deferred">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="sec-eyebrow">Head-to-Head Capabilities</p>
+        <h2>What Cortex does that Claude Code, Gemini CLI, Codex &amp; Copilot cannot</h2>
+        <p>Single-vendor tools optimize for their own model endpoint. Cortex owns the local developer infrastructure layer — working with your existing CLI logins and API keys with zero subscription markup.</p>
+      </div>
+
+      <div tabindex="0" role="region" aria-label="Capability comparison between Cortex and other coding agents" class="table-shell">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th scope="col">Capability</th>
+              <th scope="col" class="col-cortex">Cortex</th>
+              <th scope="col">Claude Code CLI</th>
+              <th scope="col">Gemini / Agy CLI</th>
+              <th scope="col">OpenAI Codex CLI</th>
+              <th scope="col">Cursor / Copilot</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Multi-engine control plane<small>Run and switch CLIs &amp; APIs per tab</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>5 engines + local Ollama &amp; custom endpoints</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Anthropic only</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Google only</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>OpenAI only</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Cloud proxy only; cannot drive external CLIs</td>
+            </tr>
+            <tr>
+              <th scope="row">Rust graph intelligence over CLIs<small>Tree-sitter AST, PageRank map, blast radius</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>Injected via local MCP into every engine</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Shell grep / file reads</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Shell grep / file reads</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Shell grep / file reads</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Proprietary cloud index</td>
+            </tr>
+            <tr>
+              <th scope="row">Best-of-N model bake-offs<small>Pit 2–4 models on the same task in git worktrees</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>Parallel worktrees with diff review &amp; pick winner</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Single model run</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Single model run</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Single model run</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Not supported</td>
+            </tr>
+            <tr>
+              <th scope="row">Parallel Team Mode (DAG worktrees)<small>Role-routed subagents merged into edit log</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>Dependency-planned worktrees, per-role models</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Subagents, single vendor</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Subagents, single vendor</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Single thread</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Cloud background agents</td>
+            </tr>
+            <tr>
+              <th scope="row">Conflict-safe undo + hidden timeline<small>Reverts agent edits without losing yours</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>Atomic edit log + isolated <code class="inline-code">.cortex/timeline.git</code></td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Session checkpoint only</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Manual git revert</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Manual git revert</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>IDE checkpoint, no timeline repo</td>
+            </tr>
+            <tr>
+              <th scope="row">Live multi-workspace mobile app<small>Monitor, steer &amp; approve all VS Code windows</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>Native Flutter app + Rust relay, QR pair once</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Terminal only</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Terminal only</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Terminal / web only</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Desktop IDE only</td>
+            </tr>
+            <tr>
+              <th scope="row">Signed-in Chrome automation<small>Drive real browser tabs, no debug port</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>8-permission Chrome bridge, per-call approval</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>External MCP required</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>External MCP required</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Not built in</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Embedded preview only</td>
+            </tr>
+            <tr>
+              <th scope="row">Code-enforced sandbox &amp; secret fence<small>Protects ~/.ssh, ~/.aws, ~/.rustup, .git/hooks</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>OS sandbox + outside-read &amp; delete prompts + global-only security settings</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Bash sandbox, single CLI</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Prompt/flag approvals</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>OS sandbox, single CLI</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>IDE approvals, no OS sandbox</td>
+            </tr>
+            <tr>
+              <th scope="row">Unified CLI quota &amp; cost telemetry<small>5-hour &amp; 7-day limits side by side</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>Live bars across Claude, Gemini, Codex &amp; Grok + USD cost</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Claude only</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Gemini only</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Codex only</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Vendor credit counter</td>
+            </tr>
+            <tr>
+              <th scope="row">Detached reviews &amp; Loop Mode<small>Keep working after closing VS Code or overnight</small></th>
+              <td class="col-cortex"><span class="mark-yes" aria-hidden="true">✓</span>Shared daemon reviews + self-healing Loop Mode</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Ends with terminal</td>
+              <td><span class="mark-no" aria-hidden="true">✕</span>Ends with terminal</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Cloud tasks only</td>
+              <td><span class="mark-part" aria-hidden="true">◐</span>Cloud subscription required</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="deferred">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="sec-eyebrow">Platform Capabilities</p>
+        <h2>Built as a systems product, not a chat sidebar</h2>
+        <p>Every subsystem — indexing, graph ranking, tool sandboxing, diff review, quota polling, and mobile relay — is engineered in Rust and TypeScript for speed and determinism.</p>
       </div>
 
       <div class="feat-grid">
         <article class="card">
           <div class="card-head">
             <span class="card-icon"><span class="codicon codicon-plug" aria-hidden="true"></span></span>
-            <h3>Three engines, any model</h3>
+            <h3>Five engines, zero lock-in</h3>
           </div>
-          <p>Switch per chat tab between the native Cortex Rust loop, Claude Code CLI, and Antigravity CLI. Connect OpenAI, Ollama, or any OpenAI-compatible endpoint.</p>
+          <p>Switch per chat tab between the native Cortex Rust loop, Claude Code CLI, Antigravity/Gemini CLI, OpenAI Codex CLI, and Grok CLI — plus direct Anthropic, OpenAI, Ollama, and OpenAI-compatible APIs.</p>
           <ul>
-            <li><strong>Per-task routing</strong> and opt-in fallback models</li>
-            <li><strong>API keys</strong> stored in VS Code SecretStorage only</li>
-            <li><strong>Auto-reset agents</strong> after a custom agent finishes</li>
+            <li><strong>Per-task &amp; per-role routing</strong> with opt-in fallback providers</li>
+            <li><strong>Unified Limits panel</strong> polling 5-hour &amp; 7-day quotas across every CLI</li>
+            <li><strong>Bring your own keys</strong> in VS Code SecretStorage — zero proxy markup</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <span class="card-icon"><span class="codicon codicon-type-hierarchy" aria-hidden="true"></span></span>
+            <h3>Rust code intelligence injected everywhere</h3>
+          </div>
+          <p>A gitignore-aware Tree-sitter engine indexes files, symbols, imports, and references in milliseconds — then exposes that graph over local MCP to external CLIs too.</p>
+          <ul>
+            <li><strong>PageRank repo map</strong> &amp; <code class="inline-code">change_impact</code> blast-radius analysis</li>
+            <li><strong>Hybrid retrieval</strong>: BM25, regex, AST search, and cached semantic vectors</li>
+            <li><strong>Lazy tool loading</strong> &amp; prompt-cache optimization cut token spend dramatically</li>
           </ul>
         </article>
 
         <article class="card">
           <div class="card-head">
             <span class="card-icon"><span class="codicon codicon-hubot" aria-hidden="true"></span></span>
-            <h3>Parallel worktree agents</h3>
+            <h3>Parallel worktrees, Best-of-N &amp; Loop Mode</h3>
           </div>
-          <p>Delegate complex tasks to subagents or compare multiple models side by side without touching your active branch until you approve.</p>
+          <p>Move beyond single-threaded chat. Orchestrate parallel agents on isolated git worktrees without ever polluting your working branch until you inspect and approve.</p>
           <ul>
-            <li><strong>Team mode</strong> plans a dependency graph across git worktrees</li>
-            <li><strong>Best of N</strong> runs 2 to 4 models and lets you keep the winner</li>
-            <li><strong>Loop mode</strong> retries unfinished runs item by item</li>
+            <li><strong>Team mode</strong> executes dependency-planned subagents in parallel worktrees</li>
+            <li><strong>Best-of-N</strong> runs 2 to 4 models head-to-head so you merge the best diff</li>
+            <li><strong>Loop mode</strong> splits large tasks via a Think model and retries stalled runs automatically</li>
           </ul>
         </article>
 
         <article class="card">
           <div class="card-head">
             <span class="card-icon"><span class="codicon codicon-diff" aria-hidden="true"></span></span>
-            <h3>Reviewable edits &amp; live terminals</h3>
+            <h3>Atomic undo, timeline &amp; live terminals</h3>
           </div>
-          <p>Every file change lands on a persistent timeline with inline diffs, while agent commands stream into dedicated terminals you can inspect or stop anytime.</p>
+          <p>Every change lands in a persistent, conflict-checked edit log and a hidden workspace timeline, while agent commands stream into dedicated Terminals and Ports views.</p>
           <ul>
-            <li><strong>Per-tab review</strong> with Keep or Undo per file or turn</li>
-            <li><strong>Terminals &amp; Ports views</strong> with Stop and Stop All controls</li>
-            <li><strong>Chrome bridge</strong> to drive your real browser tabs over CDP</li>
+            <li><strong>Per-tab inline review</strong> with Keep / Undo per file or operation (preserves manual edits)</li>
+            <li><strong>Hidden timeline</strong> (<code class="inline-code">.cortex/timeline.git</code>) snapshots every step without touching <code class="inline-code">.git</code></li>
+            <li><strong>HTML &amp; Markdown export</strong> of full agent runs with diffs, costs, and timelines</li>
+          </ul>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <span class="card-icon"><span class="codicon codicon-browser" aria-hidden="true"></span></span>
+            <h3>Supervised signed-in Chrome automation</h3>
+          </div>
+          <p>Drive your real signed-in Chrome profile over native messaging and CDP — no remote debugging port, no fragile headless login scripts.</p>
+          <ul>
+            <li><strong>8 minimal permissions</strong> (audited manifest, isolated <code class="inline-code">cortex · automated</code> tab group)</li>
+            <li><strong>Always supervised</strong>: Chrome browser calls prompt even in Auto mode</li>
+            <li><strong>One-click Pause</strong> and live activity log directly in Chrome's side panel</li>
           </ul>
         </article>
 
         <article class="card">
           <div class="card-head">
             <span class="card-icon"><span class="codicon codicon-mcp" aria-hidden="true"></span></span>
-            <h3>Context engine &amp; MCP ecosystem</h3>
+            <h3>Shared daemon &amp; drop-in extensibility</h3>
           </div>
-          <p>A gitignore-aware Tree-sitter index builds a symbol and dependency graph inside your token budget, extended with skills, hooks, and MCP servers.</p>
+          <p>One local Rust daemon coordinates caches, usage ledgers, CLI limits, and detached background reviews across every VS Code window on your machine.</p>
           <ul>
-            <li><strong>Imports MCP servers</strong> from Claude, Copilot, Cursor, and VS Code</li>
-            <li><strong>Reads CLAUDE.md</strong> and Copilot instructions automatically</li>
-            <li><strong>Custom slash skills</strong> and lifecycle hooks without rebuilding</li>
+            <li><strong>Auto-imports MCP servers</strong> from Claude, Copilot, Cursor, Gemini, and VS Code</li>
+            <li><strong>Reads <code class="inline-code">CLAUDE.md</code></strong>, skills, custom agents, plugins, and lifecycle hooks</li>
+            <li><strong>Detached reviews</strong> keep running for up to an hour even after closing VS Code</li>
           </ul>
         </article>
       </div>
     </div>
   </section>
 
-  <section id="mobile">
+  <section id="mobile" class="deferred">
     <div class="wrap">
       <div class="sec-head">
-        <h2>Control every VS Code window from your phone</h2>
-        <p>Open five projects on your laptop and monitor or steer all of them live from the Flutter mobile app through <code class="inline-code">cortex.itsash.in</code>.</p>
+        <p class="sec-eyebrow">Multi-Workspace Mobile Command Center</p>
+        <h2>Steer every open VS Code window from your phone</h2>
+        <p>Long builds, overnight Loop Mode runs, and multi-repo migrations don't need you chained to your desk. Pair once via QR and control all workspaces live through the Rust relay.</p>
       </div>
 
       <div class="mobile-band">
@@ -624,39 +913,42 @@ https://cortex.itsash.in/downloads/cortex-mobile.apk
             <span class="step-num">01</span>
             <div>
               <h3>Pair once per machine</h3>
-              <p>Click <strong>Pair Mobile</strong> in VS Code and scan the QR code. Credentials live in SecretStorage, so every VS Code window you open connects automatically with no repeat logins.</p>
+              <p>Click <strong>Pair Mobile</strong> in VS Code and scan the QR code. The shared daemon multiplexes every VS Code window over one authenticated WebSocket with zero repeat logins.</p>
             </div>
           </li>
           <li>
             <span class="step-num">02</span>
             <div>
-              <h3>Watch live across all sessions</h3>
-              <p>See every open workspace with live status (Running, Needs Approval, Idle), switch chat tabs, and follow streaming markdown replies and tool calls in real time.</p>
+              <h3>Inspect diffs, terminals, ports &amp; quotas live</h3>
+              <p>View every workspace's status (Running, Waiting, Idle), inspect file diffs and streaming terminal output, switch engines or models, and browse cached chats offline.</p>
             </div>
           </li>
           <li>
             <span class="step-num">03</span>
             <div>
-              <h3>Approve, steer, or stop anywhere</h3>
-              <p>Get instant alerts when an agent asks a question, needs tool approval, or finishes a run. Send follow-ups or stop runaway tasks across all windows in one tap.</p>
+              <h3>Approve, steer, or stop in one tap</h3>
+              <p>Receive instant alerts when an agent hits a delete guard, asks a question, or completes a task. Approve tool calls, send follow-ups, attach images, or halt runaway work anywhere.</p>
             </div>
           </li>
         </ol>
 
         <div class="relay-card">
           <div class="relay-meta">
-            <strong>Cortex Mobile (Android)</strong>
-            <span class="badge">Flutter + Rust Relay</span>
+            <strong>Cortex Mobile (Android v1.3.0)</strong>
+            <span class="badge">Flutter + Rust Axum Relay</span>
           </div>
           <ul>
-            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Permanent device token stored in Android Keystore, revocable anytime from VS Code</span></li>
-            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Works across all 3 engines (Cortex, Claude Code, Antigravity)</span></li>
-            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Optional Read-Only mode toggle in the VS Code status bar</span></li>
-            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Direct APK download hosted on this server</span></li>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Device token stored in Android Keystore with optional biometric lock, revocable anytime</span></li>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Works seamlessly across all 5 engines (Cortex, Claude Code, Gemini, Codex, Grok)</span></li>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>One-click Read-Only toggle in the VS Code status bar for monitor-only sessions</span></li>
+            <li><span class="codicon codicon-check" aria-hidden="true"></span><span>Direct signed arm64 APK hosted alongside GitHub Releases</span></li>
           </ul>
           <div class="relay-actions">
             <a class="btn primary" href="downloads/cortex-mobile.apk" download>
-              <span class="codicon codicon-cloud-download" aria-hidden="true"></span>Download APK (arm64)
+              <span class="codicon codicon-cloud-download" aria-hidden="true"></span>Download APK (arm64 · 37 MB)
+            </a>
+            <a class="btn" href="https://github.com/its-ash/cortex/releases/latest">
+              <span class="codicon codicon-github" aria-hidden="true"></span>Release Assets
             </a>
           </div>
         </div>
@@ -664,94 +956,12 @@ https://cortex.itsash.in/downloads/cortex-mobile.apk
     </div>
   </section>
 
-  <section id="architecture">
+  <section id="benchmark" class="deferred">
     <div class="wrap">
       <div class="sec-head">
-        <h2>Clean split, versioned protocol</h2>
-        <p>The agent loop is a native Rust binary speaking JSON-RPC over stdio, separated cleanly from the VS Code UI, the Rust relay, and the Flutter app.</p>
-      </div>
-
-      <div class="arch-grid">
-        <div class="arch-cell">
-          <code>runtime/</code>
-          <span class="lang">Rust + Tokio</span>
-          <p>Tree-sitter index, 44 tools, OS sandbox, edit log, provider adapters, and agent loop.</p>
-        </div>
-        <div class="arch-cell">
-          <code>extension/</code>
-          <span class="lang">TypeScript</span>
-          <p>VS Code chat tabs, inline review, terminals, ports, diagrams, and the mobile remote bridge.</p>
-        </div>
-        <div class="arch-cell">
-          <code>relay/</code>
-          <span class="lang">Rust + Axum</span>
-          <p>WebSocket relay hub, SQLite device pairing, and static hosting for this page and APK.</p>
-        </div>
-        <div class="arch-cell">
-          <code>mobile/</code>
-          <span class="lang">Flutter</span>
-          <p>Mobile companion app with QR pairing, multi-window sessions, approvals, and alerts.</p>
-        </div>
-      </div>
-
-      <div class="term">
-        <div class="term-head">
-          <span style="font-size:13px;color:var(--fg-muted);font-family:var(--font-mono)">docs/protocol.md</span>
-          <button class="copy-btn" id="copyProto" type="button">
-            <span class="codicon codicon-copy" aria-hidden="true"></span><span id="copyProtoLbl">Copy</span>
-          </button>
-        </div>
-<pre><code><span class="cmt">// client starts a task; runtime streams typed JSON-RPC events back</span>
-{ "method": "agent/run",   "params": { "prompt": "Add rate limiting", "chatMode": "agent" } }
-{ "method": "agent/event", "params": { "event": { "type": "toolStarted", "tool": "read_file" } } }
-{ "method": "agent/event", "params": { "event": { "type": "fileChanged", "path": "src/server.rs" } } }
-{ "method": "agent/event", "params": { "event": { "type": "done", "stopReason": "endTurn" } } }</code></pre>
-      </div>
-    </div>
-  </section>
-
-  <section id="safety">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Boundaries enforced in code</h2>
-        <p>Safety rules run inside the Rust runtime rather than prompt instructions, so repository text cannot override them.</p>
-      </div>
-
-      <ul class="rows">
-        <li>
-          <span class="codicon codicon-lock" aria-hidden="true"></span>
-          <h3>Workspace only</h3>
-          <p>File operations stay inside the open workspace. Path traversal, symlink escapes, and <code class="inline-code">.git</code> internals are blocked.</p>
-        </li>
-        <li>
-          <span class="codicon codicon-shield" aria-hidden="true"></span>
-          <h3>Sandboxed commands</h3>
-          <p>Runs under <code class="inline-code">sandbox-exec</code> on macOS and <code class="inline-code">bwrap</code> on Linux so writes stay confined to the workspace and build caches.</p>
-        </li>
-        <li>
-          <span class="codicon codicon-discard" aria-hidden="true"></span>
-          <h3>Atomic, undoable edits</h3>
-          <p>Every edit writes atomically with rollback and logs to disk, keeping undo reliable across restarts without overwriting your own edits.</p>
-        </li>
-        <li>
-          <span class="codicon codicon-key" aria-hidden="true"></span>
-          <h3>Explicit edit modes</h3>
-          <p>Choose <strong>Auto</strong>, <strong>Safe</strong>, or <strong>Ask</strong>. Deny rules in <code class="inline-code">Cortex.agent.denyTools</code> always win.</p>
-        </li>
-        <li>
-          <span class="codicon codicon-globe" aria-hidden="true"></span>
-          <h3>SSRF-safe web fetch</h3>
-          <p><code class="inline-code">web_fetch</code> allows public hosts only, refusing loopback, private networks, and cloud metadata endpoints across redirects.</p>
-        </li>
-      </ul>
-    </div>
-  </section>
-
-  <section id="benchmark">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Same prompt, same CLIs — different agent</h2>
-        <p>One identical brief — a five-page website for a fictional agency — given to three coding CLIs alone and to Cortex driving the exact same CLIs. Same prompt, same permission posture, same fresh folder per run, so the differences below are the harness.</p>
+        <p class="sec-eyebrow">Transparent Verification</p>
+        <h2>Same prompt, same CLIs — inspectable results</h2>
+        <p>One identical brief — a five-page website for a fictional agency — run through three coding CLIs standalone and with Cortex orchestrating the exact same CLIs. Same prompt, same permission posture, fresh folder per run, with every generated site published live for inspection.</p>
       </div>
 
       <div class="bench-meta">
@@ -817,41 +1027,147 @@ https://cortex.itsash.in/downloads/cortex-mobile.apk
         </table>
       </div>
 
-      <p class="bench-note">Each row opens the generated site exactly as the engine left it. Checks are mechanical (five pages, shared nav/footer, contact form validation, portfolio filters, responsive CSS); the design itself you judge with your own eyes. Method and rerun scripts live in the <a href="https://github.com/its-ash/cortex/tree/main/agent-test">agent-test folder</a>.</p>
+      <p class="bench-note">Every row opens the exact generated site unmodified. Notice Cortex over Codex delivered 8/8 checks faster than Codex alone while adding full edit-log undo, timeline snapshots, terminal tracking, and mobile observability. Run <code class="inline-code">05-taskx-over-claude</code> hit Claude's 5-hour account quota mid-run and is left unedited for full transparency; method and rerun scripts live in <a href="https://github.com/its-ash/cortex/tree/main/agent-test">agent-test</a>.</p>
     </div>
   </section>
 
-  <section id="docs">
+  <section id="architecture" class="deferred">
     <div class="wrap">
       <div class="sec-head">
+        <p class="sec-eyebrow">Systems Architecture</p>
+        <h2>Five decoupled components, one versioned protocol</h2>
+        <p>Core intelligence and security live in a single compiled Rust binary speaking typed JSON-RPC 2.0 over stdio — cleanly separated from the VS Code client, Chrome bridge, Rust relay, and Flutter app so new editors or clients plug right in.</p>
+      </div>
+
+      <div class="arch-grid">
+        <div class="arch-cell">
+          <code>runtime/</code>
+          <span class="lang">Rust + Tokio</span>
+          <p>Tree-sitter index, PageRank graph, 50+ tools, OS sandbox, edit log, shared daemon, and MCP server.</p>
+        </div>
+        <div class="arch-cell">
+          <code>extension/</code>
+          <span class="lang">TypeScript</span>
+          <p>VS Code chat tabs, inline diffs, terminals, ports, project graph, limits dashboard, and remote bridge.</p>
+        </div>
+        <div class="arch-cell">
+          <code>chrome/</code>
+          <span class="lang">Manifest V3</span>
+          <p>8-permission native messaging extension relaying supervised CDP actions to signed-in tabs.</p>
+        </div>
+        <div class="arch-cell">
+          <code>relay/</code>
+          <span class="lang">Rust + Axum</span>
+          <p>Multiplexed WebSocket relay, SQLite pairing, proxy-aware rate limiting, and static APK hosting.</p>
+        </div>
+        <div class="arch-cell">
+          <code>mobile/</code>
+          <span class="lang">Flutter</span>
+          <p>Android companion with QR pairing, multi-window sessions, diff review, approvals, and alerts.</p>
+        </div>
+      </div>
+
+      <div class="term">
+        <div class="term-head">
+          <span style="font-size:13px;color:var(--fg-muted);font-family:var(--font-mono)">docs/protocol.md · JSON-RPC 2.0 over stdio (v2)</span>
+          <button class="copy-btn" id="copyProto" type="button">
+            <span class="codicon codicon-copy" aria-hidden="true"></span><span id="copyProtoLbl">Copy</span>
+          </button>
+        </div>
+<pre><code><span class="cmt">// any client (VS Code, terminal CLI, future IDE) drives the same Rust runtime</span>
+{ "method": "agent/run",   "params": { "prompt": "Add rate limiting", "chatMode": "agent" } }
+{ "method": "agent/event", "params": { "event": { "type": "toolStarted", "tool": "change_impact" } } }
+{ "method": "agent/event", "params": { "event": { "type": "fileChanged", "path": "src/server.rs" } } }
+{ "method": "agent/event", "params": { "event": { "type": "done", "stopReason": "endTurn" } } }</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="safety" class="deferred">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="sec-eyebrow">Security Model</p>
+        <h2>Boundaries enforced in Rust — never left to prompt instructions</h2>
+        <p>Untrusted repositories cannot disable the sandbox, steal API keys, or execute hidden git hooks. Every boundary is audited and enforced in code before a tool or process ever starts.</p>
+      </div>
+
+      <ul class="rows">
+        <li>
+          <span class="codicon codicon-shield" aria-hidden="true"></span>
+          <h3>Hardened OS sandbox</h3>
+          <p>Commands run under <code class="inline-code">sandbox-exec</code> (macOS) and <code class="inline-code">bwrap</code> (Linux). Writes stay confined to the workspace and build caches while <code class="inline-code">.git/hooks</code>, <code class="inline-code">.git/config</code>, <code class="inline-code">.cortex/timeline.git</code>, <code class="inline-code">~/.rustup</code>, and <code class="inline-code">~/.cargo/bin</code> remain strictly read-only.</p>
+        </li>
+        <li>
+          <span class="codicon codicon-lock" aria-hidden="true"></span>
+          <h3>Credential &amp; boundary fence</h3>
+          <p>Reads outside the workspace prompt in every mode — sensitive credential directories (<code class="inline-code">~/.ssh</code>, <code class="inline-code">~/.aws</code>, <code class="inline-code">~/.gnupg</code>, <code class="inline-code">~/.kube</code>) require explicit per-call approval. Deleting commands (<code class="inline-code">rm</code>, <code class="inline-code">bash -lc</code>, <code class="inline-code">git clean</code>) and Chrome-mode browser actions always prompt.</p>
+        </li>
+        <li>
+          <span class="codicon codicon-verified" aria-hidden="true"></span>
+          <h3>Repo-poisoning immunity</h3>
+          <p>Security settings (sandbox toggle, provider base URLs, policy lists, relay URL) are user-global only so a cloned <code class="inline-code">.vscode/settings.json</code> cannot disable protections or redirect keys. <code class="inline-code">.cortex/timeline.git</code> config is sanitized before git runs, and approval tokens live in <code class="inline-code">0600</code> temp files — never in <code class="inline-code">ps</code> output.</p>
+        </li>
+        <li>
+          <span class="codicon codicon-discard" aria-hidden="true"></span>
+          <h3>Atomic, conflict-safe undo</h3>
+          <p>Every file edit writes atomically with rollback and persists to an edit log. Undo verifies current file hashes first so your own manual changes are never overwritten.</p>
+        </li>
+        <li>
+          <span class="codicon codicon-globe" aria-hidden="true"></span>
+          <h3>SSRF-safe web fetch &amp; relay</h3>
+          <p><code class="inline-code">web_fetch</code> allows public hosts only — blocking loopback, private networks, and cloud metadata IPs across redirects — while the Rust relay enforces proxy-aware per-IP rate limiting.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="docs" class="deferred">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="sec-eyebrow">Technical Specifications</p>
         <h2>Documentation</h2>
-        <p>Technical specifications for the runtime, providers, context engine, and security model.</p>
+        <p>Open specifications for the JSON-RPC protocol, providers, context graph, security model, and Chrome bridge.</p>
       </div>
       <div class="docs-grid">
         <a class="doc-link" href="protocol.md">
           <strong><span class="codicon codicon-bracket" aria-hidden="true"></span>Runtime protocol</strong>
-          <span>JSON-RPC methods, events, and versioning</span>
+          <span>JSON-RPC v2 methods, events, and versioning</span>
         </a>
         <a class="doc-link" href="providers.md">
           <strong><span class="codicon codicon-plug" aria-hidden="true"></span>Providers</strong>
-          <span>Adapters, model routing, and fallbacks</span>
+          <span>Adapters, per-task routing, and fallbacks</span>
         </a>
         <a class="doc-link" href="context.md">
           <strong><span class="codicon codicon-map" aria-hidden="true"></span>Workspace context</strong>
-          <span>Indexing, Tree-sitter symbols, and retrieval</span>
+          <span>Tree-sitter index, dependency graph, and retrieval</span>
         </a>
         <a class="doc-link" href="security.md">
           <strong><span class="codicon codicon-shield" aria-hidden="true"></span>Security</strong>
-          <span>Policy engine, sandboxing, and secrets</span>
+          <span>Policy engine, OS sandbox, and secret isolation</span>
         </a>
         <a class="doc-link" href="extensibility.md">
           <strong><span class="codicon codicon-mcp" aria-hidden="true"></span>Skills, hooks &amp; MCP</strong>
-          <span>Extend Cortex without rebuilding</span>
+          <span>Extend Cortex across all engines without rebuilding</span>
         </a>
         <a class="doc-link" href="chrome-bridge.md">
           <strong><span class="codicon codicon-browser" aria-hidden="true"></span>Chrome bridge</strong>
-          <span>Native messaging hub and CDP relay</span>
+          <span>Native messaging hub and supervised CDP relay</span>
         </a>
+      </div>
+
+      <div class="cta-band">
+        <div>
+          <h3>Own your coding agent stack.</h3>
+          <p>Install Cortex in VS Code in under a minute, keep your existing Claude, Gemini, Codex, Grok, or local Ollama setup, and pair your phone whenever you step away.</p>
+        </div>
+        <div class="cta-band-actions">
+          <a class="btn primary" href="https://github.com/its-ash/cortex/releases/latest">
+            <span class="codicon codicon-cloud-download" aria-hidden="true"></span>Download Latest Release
+          </a>
+          <a class="btn" href="https://github.com/its-ash/cortex">
+            <span class="codicon codicon-github" aria-hidden="true"></span>View Source on GitHub
+          </a>
+        </div>
       </div>
     </div>
   </section>
@@ -863,6 +1179,7 @@ https://cortex.itsash.in/downloads/cortex-mobile.apk
     <a href="https://github.com/its-ash/cortex">GitHub</a>
     <a href="https://github.com/its-ash/cortex/releases/latest">Releases</a>
     <a href="downloads/cortex-mobile.apk" download>Android APK</a>
+    <a href="/bench/compare/">Benchmark</a>
     <div class="foot-right">
       <span>cortex.itsash.in</span>
     </div>
@@ -896,8 +1213,8 @@ https://cortex.itsash.in/downloads/cortex-mobile.apk
     }
 
     var cmds = {
-      tabMac: 'code --install-extension Cortex.vsix',
-      tabWin: 'git clone https://github.com/its-ash/cortex.git\ncd Cortex\n.\\scripts\\install-windows.ps1',
+      tabMac: 'git clone https://github.com/its-ash/cortex.git\ncd cortex && make add',
+      tabWin: 'git clone https://github.com/its-ash/cortex.git\ncd cortex\n.\\scripts\\install-windows.ps1',
       tabMob: 'https://cortex.itsash.in/downloads/cortex-mobile.apk',
     };
     var activeTab = /windows/i.test(navigator.userAgent) ? 'tabWin' : 'tabMac';
