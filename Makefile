@@ -110,16 +110,18 @@ bump:
 		echo "Version $(VERSION) is released; now $$v"; \
 	fi
 
-# Fills docs/index.html's benchmark table and the local report from results.json.
-# Run after a finished benchmark: node agent-test/run.mjs && make bench-publish
+# Fills docs/index.html's benchmark table and builds the report + side-by-side compare page
+# from results.json. Run after a finished benchmark: node agent-test/run.mjs && make bench-publish
 bench-publish:
 	node agent-test/report.mjs
+	node agent-test/compare.mjs
 	node agent-test/publish.mjs
 
 # SITE_HOST and SITE_DIR mirror the relay server: the landing page (docs/) is served at the
-# domain root and each generated run site under /bench/. Needs ssh access to the host.
+# domain root and each generated run site under /bench/. docs/ goes first (it carries the
+# pages' copies under docs/bench), then runs/ fills the relay's bench tree.
 SITE_HOST ?= ash
-SITE_DIR ?= /home/cortex-relay/public
+SITE_DIR ?= /home/task-x-relay/public
 bench-rsync:
 	rsync -az --delete --exclude '.DS_Store' docs/ $(SITE_HOST):$(SITE_DIR)/
 	rsync -az --delete agent-test/runs/ $(SITE_HOST):$(SITE_DIR)/bench/

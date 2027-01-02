@@ -1,12 +1,12 @@
-// Builds report/index.html from results.json + each run folder's checks.
-// Run after run.mjs finishes: node agent-test/report.mjs
+// Builds runs/report/index.html from results.json: the numbers behind the comparison.
+// Run after run.mjs finishes: node agent-test/report.mjs (then compare.mjs for the previews).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const RESULTS = JSON.parse(readFileSync(join(ROOT, 'results.json'), 'utf8'));
-mkdirSync(join(ROOT, 'report'), { recursive: true });
+mkdirSync(join(ROOT, 'runs', 'report'), { recursive: true });
 
 const engineLabel = { agy: 'Antigravity CLI (agy)', claude: 'Claude Code CLI (claude)', codex: 'Codex CLI (codex)' };
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -33,8 +33,8 @@ const rows = RESULTS
   <td>${esc(status)}</td>
   <td>${badges}</td>
   <td>
-    <a href="../runs/${esc(r.run)}/${esc((c.pages ?? [])[0] ?? 'index.html')}">open site</a> ·
-    <a href="../runs/${esc(r.run)}/">folder</a>
+    <a href="../${esc(r.run)}/${esc((c.pages ?? [])[0] ?? 'index.html')}">open site</a> ·
+    <a href="../${esc(r.run)}/">folder</a>
   </td>
 </tr>`;
   })
@@ -46,7 +46,7 @@ const cards = RESULTS
   .map((r) => {
     const c = r.checks ?? {};
     const metaText = JSON.stringify({ engine: r.engine, over: r.over, durationMs: r.durationMs, exitCode: r.exitCode, error: r.error ?? null }, null, 2);
-    const files = (c.pages ?? []).map((p) => `<li><a href="../runs/${esc(r.run)}/${esc(p)}">${esc(p)}</a></li>`).join('');
+    const files = (c.pages ?? []).map((p) => `<li><a href="../${esc(r.run)}/${esc(p)}">${esc(p)}</a></li>`).join('');
     return `<section class="card">
   <h2><code>${esc(r.run)}</code> — ${esc(engineLabel[r.engine] ?? r.engine)}${r.over ? ' + Cortex' : ''}</h2>
   <p>Score ${c.score10 ?? 0}/8 · ${c.files ?? 0} files · ${c.images ?? 0} images · ${c.css ?? 0} css · ${c.js ?? 0} js ·
@@ -86,6 +86,7 @@ const page = `<!doctype html>
 <p class="sub">One identical prompt (<code>agent-test/prompt.txt</code>) · 6 isolated runs · total ${totalMin.toFixed(1)} min of engine time.<br>
 Baselines run each CLI's own headless mode with the same permission posture Cortex uses in Auto mode (from <code>runtime/src/*_cli.rs</code>; no bypass flags on either side).
 "Cortex over X" runs the same CLI binary through the Cortex runtime daemon RPC. Nothing else differs: same prompt, same fresh folder, same shell.</p>
+<p><a href="../compare/index.html"><strong>Side-by-side previews with synced scrolling →</strong></a></p>
 <table>
 <thead><tr><th>Run</th><th>Engine</th><th>Score</th><th>Time</th><th>Status</th><th>Checks</th><th>Look</th></tr></thead>
 <tbody>
@@ -97,12 +98,12 @@ ${cards}
   <h2>Reproduce</h2>
   <pre><code>node agent-test/run.mjs          # all six runs (uses prompt.txt)
 node agent-test/run.mjs 02-claude-only   # rerun one folder
-node agent-test/report.mjs       # rebuild this page</code></pre>
+node agent-test/report.mjs &amp;&amp; node agent-test/compare.mjs   # rebuild these pages</code></pre>
   <p>Checks are shallow by design (files exist, nav/footer/forms/filters/media present); open each site and judge visually.
   Cost numbers are not compared here — different CLIs meter usage differently; engine transcripts live in each folder's <code>raw.jsonl</code>.</p>
 </section>
 </body>
 </html>`;
-writeFileSync(join(ROOT, 'report', 'index.html'), page);
-console.log(`report/index.html written (${RESULTS.length} runs, ${totalMin.toFixed(1)} min total).`);
+writeFileSync(join(ROOT, 'runs', 'report', 'index.html'), page);
+console.log(`runs/report/index.html written (${RESULTS.length} runs, ${totalMin.toFixed(1)} min total).`);
 for (const r of RESULTS) console.log(`  ${r.run}: score ${(r.checks?.score10 ?? 0)}/8, ${(r.durationMs / 60000).toFixed(1)} min${r.error ? ', error: ' + r.error : ''}`);
