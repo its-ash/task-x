@@ -10,6 +10,9 @@
 <meta property="og:description" content="One native Rust runtime above every CLI and model: 5 engines, Tree-sitter dependency graph, OS sandbox, Best-of-N worktrees, and live mobile widget control." />
 <meta property="og:type" content="website" />
 <link rel="icon" href="logo.svg" type="image/svg+xml" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
 <link rel="preload" href="fonts/FiraCode.woff2" as="font" type="font/woff2" crossorigin />
 <link rel="preload" href="codicons/codicon.ttf" as="font" type="font/ttf" crossorigin />
 <link rel="stylesheet" href="codicons/codicon.css" />
@@ -35,26 +38,25 @@
   :root {
     color-scheme: light;
 
-    /* Bauhaus warm drafting-paper light default + balanced charcoal dark option */
-    --bg: light-dark(oklch(97.8% 0.008 85), oklch(15.5% 0.01 255));
-    --surface: light-dark(oklch(99.3% 0.003 85), oklch(19.5% 0.011 255));
-    --surface-muted: light-dark(oklch(94.6% 0.01 85), oklch(23.5% 0.012 255));
-    --surface-dark: light-dark(oklch(17.5% 0.014 255), oklch(12.5% 0.01 255));
-    --widget-card: oklch(21% 0.012 255);
+    /* Bauhaus gallery-paper light default + balanced charcoal dark option */
+    --bg: light-dark(oklch(96.8% 0.006 85), oklch(14.5% 0.01 255));
+    --surface: light-dark(oklch(100% 0 0), oklch(19.5% 0.012 255));
+    --surface-muted: light-dark(oklch(94.4% 0.008 85), oklch(23.8% 0.012 255));
+    --surface-dark: light-dark(oklch(17.5% 0.014 255), oklch(12.2% 0.01 255));
+    --widget-card: oklch(22% 0.012 255);
     --widget-border: oklch(30% 0.014 255);
-    --widget-track: oklch(28% 0.012 255);
+    --widget-track: oklch(29% 0.012 255);
 
     /* Ink tiers (all WCAG AA+) */
-    --ink: light-dark(oklch(17% 0.014 255), oklch(95% 0.006 85));
-    --ink-muted: light-dark(oklch(40% 0.014 255), oklch(73% 0.009 85));
+    --ink: light-dark(oklch(16.5% 0.015 255), oklch(95% 0.006 85));
+    --ink-muted: light-dark(oklch(41% 0.014 255), oklch(73% 0.009 85));
     --ink-on-dark: oklch(96% 0.006 85);
     --ink-muted-on-dark: oklch(75% 0.01 255);
     --ink-on-color: light-dark(oklch(98.8% 0.004 85), oklch(15% 0.014 255));
-    --ink-on-yellow: oklch(17% 0.014 255);
+    --ink-on-yellow: oklch(16.5% 0.015 255);
 
-    /* Crisp Bauhaus structural borders */
-    --line: light-dark(oklch(82% 0.012 85), oklch(31% 0.014 255));
-    --line-strong: light-dark(oklch(22% 0.014 255), oklch(82% 0.008 85));
+    /* Whisper-subtle internal table dividers only (zero outer card borders) */
+    --line: light-dark(oklch(91.5% 0.008 85), oklch(27% 0.012 255));
 
     /* Bauhaus Primary Palette */
     --bau-red: light-dark(oklch(53% 0.21 25), oklch(66% 0.19 25));
@@ -62,21 +64,41 @@
     --bau-yellow: light-dark(oklch(82% 0.16 88), oklch(84% 0.15 88));
     --bau-green: light-dark(oklch(47% 0.14 156), oklch(70% 0.14 156));
 
-    /* Soft architectural tints */
-    --red-soft: color-mix(in oklch, var(--bau-red) 11%, var(--bg));
-    --blue-soft: color-mix(in oklch, var(--bau-blue) 11%, var(--bg));
-    --yellow-soft: color-mix(in oklch, var(--bau-yellow) 24%, var(--bg));
-    --green-soft: color-mix(in oklch, var(--bau-green) 12%, var(--bg));
+    /* Soft architectural card tints */
+    --red-soft: color-mix(in oklch, var(--bau-red) 9%, var(--surface));
+    --blue-soft: color-mix(in oklch, var(--bau-blue) 9%, var(--surface));
+    --yellow-soft: color-mix(in oklch, var(--bau-yellow) 22%, var(--surface));
+    --green-soft: color-mix(in oklch, var(--bau-green) 10%, var(--surface));
 
-    /* Spacing & strict geometric shape scale */
-    --r-sm: 4px;
-    --r-md: 8px;
-    --r-lg: 12px;
+    /* Soft multi-layer elevation shadows */
+    --shadow-xs: light-dark(
+      0 1px 2px oklch(18% 0.02 255 / 0.04),
+      0 1px 3px oklch(0% 0 0 / 0.26)
+    );
+    --shadow-sm: light-dark(
+      0 1px 2px oklch(18% 0.02 255 / 0.04), 0 6px 18px oklch(18% 0.02 255 / 0.05),
+      0 2px 6px oklch(0% 0 0 / 0.28), 0 10px 24px oklch(0% 0 0 / 0.26)
+    );
+    --shadow-md: light-dark(
+      0 2px 6px oklch(18% 0.02 255 / 0.04), 0 14px 32px oklch(18% 0.02 255 / 0.07),
+      0 4px 12px oklch(0% 0 0 / 0.34), 0 18px 40px oklch(0% 0 0 / 0.32)
+    );
+    --shadow-hover: light-dark(
+      0 4px 12px oklch(18% 0.02 255 / 0.06), 0 20px 44px oklch(18% 0.02 255 / 0.10),
+      0 8px 20px oklch(0% 0 0 / 0.42), 0 24px 48px oklch(0% 0 0 / 0.38)
+    );
+
+    /* Generous modern card radii */
+    --r-sm: 10px;
+    --r-md: 16px;
+    --r-lg: 22px;
+    --r-xl: 28px;
     --maxw: 1184px;
     --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
-    /* Swiss / Bauhaus geometric sans + mono */
-    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Arial, sans-serif;
+    /* Premium Editorial Geometric Display + Humanist Sans + Mono */
+    --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", sans-serif;
     --font-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
 
@@ -84,6 +106,19 @@
   :root[data-theme="light"] { color-scheme: light; }
 
   * { box-sizing: border-box; }
+
+  /* Override codicon.css 16px shorthand so icons scale cleanly and stay dead-center */
+  .codicon[class*="codicon-"] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: inherit;
+    line-height: 1;
+    width: 1em;
+    height: 1em;
+    vertical-align: middle;
+    flex: none;
+  }
 
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
@@ -102,7 +137,7 @@
     color: var(--ink);
     font-family: var(--font-sans);
     font-size: 16px;
-    line-height: 1.55;
+    line-height: 1.6;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -113,8 +148,9 @@
 
   h1, h2, h3 {
     margin: 0;
+    font-family: var(--font-display);
     font-weight: 700;
-    letter-spacing: -0.03em;
+    letter-spacing: -0.028em;
     color: var(--ink);
     text-wrap: balance;
   }
@@ -128,7 +164,7 @@
   .skip:focus {
     inset-inline-start: 16px; inset-block-start: 16px; z-index: 100;
     background: var(--surface); color: var(--ink);
-    padding: 8px 16px; border: 2px solid var(--line-strong); border-radius: var(--r-sm);
+    padding: 10px 18px; border-radius: var(--r-sm); box-shadow: var(--shadow-md);
   }
 
   /* ---------- Bauhaus Top Color Ribbon (4px architectural accent) ---------- */
@@ -143,29 +179,31 @@
   .bau-bar span:nth-child(3) { background: var(--bau-yellow); }
   .bau-bar span:nth-child(4) { background: var(--bau-green); }
 
-  /* ---------- Header (64px crisp Bauhaus grid bar) ---------- */
+  /* ---------- Header (68px floating surface bar) ---------- */
   .site-header {
     position: sticky; top: 0; z-index: 40;
     width: 100%;
-    background: var(--bg);
-    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: var(--shadow-xs);
   }
-  .bar { display: flex; align-items: center; gap: 16px; height: 64px; }
+  .bar { display: flex; align-items: center; gap: 16px; height: 68px; }
   .brand {
     display: inline-flex; align-items: center; gap: 10px;
-    font-weight: 700; font-size: 18px; letter-spacing: -0.03em; color: var(--ink);
+    font-family: var(--font-display); font-weight: 800; font-size: 20px;
+    letter-spacing: -0.03em; color: var(--ink);
   }
   .brand:hover { text-decoration: none; }
   .brand-mark {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 30px; height: 30px; border-radius: var(--r-sm);
-    background: var(--surface-dark); padding: 4px;
+    width: 34px; height: 34px; border-radius: var(--r-sm);
+    background: var(--surface-dark); padding: 5px;
+    box-shadow: var(--shadow-xs);
   }
   .brand-mark img { display: block; width: 100%; height: 100%; }
 
   .nav { margin-inline-start: auto; display: flex; align-items: center; gap: 4px; }
   .nav-link {
-    color: var(--ink-muted); font-size: 14px; font-weight: 500;
+    color: var(--ink-muted); font-size: 14px; font-weight: 600;
     padding: 8px 12px; border-radius: var(--r-sm);
     transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out);
   }
@@ -174,59 +212,61 @@
   @media (max-width: 720px) { .nav-link[data-hide="sm"] { display: none; } }
   @media (max-width: 540px) { .nav-link { display: none; } }
 
-  /* ---------- Buttons (crisp Bauhaus geometry) ---------- */
+  /* ---------- Buttons (borderless elevated pills/cards) ---------- */
   .btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-    min-height: 44px; padding: 0 20px; border-radius: var(--r-sm);
-    font: inherit; font-size: 14px; font-weight: 600; line-height: 1;
-    white-space: nowrap; cursor: pointer;
-    border: 1.5px solid var(--line-strong);
+    display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+    min-height: 46px; padding: 0 22px; border-radius: var(--r-sm);
+    font: inherit; font-size: 14.5px; font-weight: 600; line-height: 1;
+    white-space: nowrap; cursor: pointer; border: 0;
     background: var(--surface); color: var(--ink);
-    transition: background-color 150ms var(--ease-out), transform 120ms var(--ease-out), border-color 150ms var(--ease-out);
+    box-shadow: var(--shadow-sm);
+    transition: background-color 150ms var(--ease-out), transform 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
   }
-  .btn:hover { background: var(--surface-muted); text-decoration: none; }
-  .btn:active { transform: scale(0.98); }
+  .btn .codicon[class*="codicon-"] { font-size: 19px; }
+  .btn:hover { background: var(--surface); box-shadow: var(--shadow-hover); transform: translateY(-1px); text-decoration: none; }
+  .btn:active { transform: translateY(0) scale(0.98); }
 
   .btn.primary {
-    background: var(--bau-blue); color: var(--ink-on-color); border-color: var(--bau-blue);
+    background: var(--bau-blue); color: var(--ink-on-color);
   }
   .btn.primary:hover {
-    background: color-mix(in oklch, var(--bau-blue) 88%, var(--ink));
-    border-color: color-mix(in oklch, var(--bau-blue) 88%, var(--ink));
+    background: color-mix(in oklch, var(--bau-blue) 90%, var(--ink));
   }
   .btn.yellow {
-    background: var(--bau-yellow); color: var(--ink-on-yellow); border-color: var(--line-strong);
+    background: var(--bau-yellow); color: var(--ink-on-yellow);
   }
   .btn.yellow:hover {
-    background: color-mix(in oklch, var(--bau-yellow) 88%, var(--ink));
+    background: color-mix(in oklch, var(--bau-yellow) 92%, var(--ink));
   }
   .btn.ghost {
-    min-height: 36px; min-width: 36px; padding: 0 10px;
-    background: transparent; border-color: transparent; color: var(--ink-muted);
+    min-height: 40px; min-width: 40px; padding: 0;
+    background: transparent; color: var(--ink-muted); box-shadow: none;
+    border-radius: var(--r-sm);
   }
-  .btn.ghost:hover { background: var(--surface-muted); color: var(--ink); }
+  .btn.ghost .codicon[class*="codicon-"] { font-size: 21px; }
+  .btn.ghost:hover { background: var(--surface-muted); color: var(--ink); box-shadow: none; transform: none; }
 
-  /* ---------- Bauhaus Geometric Icon Medallions (varied shapes & colors) ---------- */
+  /* ---------- Bauhaus Geometric Icon Medallions (large, bold, dead-center) ---------- */
   .ico {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 40px; height: 40px; flex: none;
-    border: 1.5px solid var(--line-strong);
-    font-size: 18px;
+    width: 54px; height: 54px; flex: none;
+    font-size: 27px;
+    box-shadow: var(--shadow-xs);
   }
   .ico-circle { border-radius: 999px; }
-  .ico-square { border-radius: var(--r-sm); }
-  .ico-arch { border-radius: 20px 20px 4px 4px; }
-  .ico-cut { border-radius: 16px 4px 16px 4px; }
+  .ico-square { border-radius: 14px; }
+  .ico-arch { border-radius: 26px 26px 8px 8px; }
+  .ico-cut { border-radius: 22px 6px 22px 6px; }
 
-  .ico-blue { background: var(--bau-blue); color: var(--ink-on-color); border-color: var(--bau-blue); }
-  .ico-red { background: var(--bau-red); color: var(--ink-on-color); border-color: var(--bau-red); }
-  .ico-yellow { background: var(--bau-yellow); color: var(--ink-on-yellow); border-color: var(--line-strong); }
-  .ico-green { background: var(--bau-green); color: var(--ink-on-color); border-color: var(--bau-green); }
-  .ico-ink { background: var(--surface-dark); color: var(--ink-on-dark); border-color: var(--surface-dark); }
+  .ico-blue { background: var(--bau-blue); color: var(--ink-on-color); }
+  .ico-red { background: var(--bau-red); color: var(--ink-on-color); }
+  .ico-yellow { background: var(--bau-yellow); color: var(--ink-on-yellow); }
+  .ico-green { background: var(--bau-green); color: var(--ink-on-color); }
+  .ico-ink { background: var(--surface-dark); color: var(--ink-on-dark); }
 
-  /* ---------- Hero: Asymmetric Bauhaus Composition ---------- */
-  .hero { padding-block: 48px 64px; }
-  @media (min-width: 960px) { .hero { padding-block: 64px 80px; } }
+  /* ---------- Hero: Asymmetric Bauhaus Card Composition ---------- */
+  .hero { padding-block: 52px 68px; }
+  @media (min-width: 960px) { .hero { padding-block: 68px 84px; } }
   .hero-grid {
     display: grid;
     grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
@@ -237,133 +277,131 @@
 
   .hero-shapes {
     display: inline-flex; align-items: center; gap: 10px;
-    margin-bottom: 20px;
+    margin-bottom: 22px;
+    padding: 7px 14px; border-radius: 999px;
+    background: var(--surface); box-shadow: var(--shadow-xs);
     font-size: 13px; font-weight: 600; color: var(--ink-muted);
   }
   .geo-trio { display: inline-flex; align-items: center; gap: 6px; }
-  .geo-dot { width: 12px; height: 12px; border-radius: 999px; background: var(--bau-red); }
-  .geo-sq { width: 12px; height: 12px; border-radius: 2px; background: var(--bau-blue); }
+  .geo-dot { width: 11px; height: 11px; border-radius: 999px; background: var(--bau-red); }
+  .geo-sq { width: 11px; height: 11px; border-radius: 3px; background: var(--bau-blue); }
   .geo-tri {
     width: 0; height: 0;
-    border-left: 7px solid transparent; border-right: 7px solid transparent;
-    border-bottom: 12px solid var(--bau-yellow);
+    border-left: 6px solid transparent; border-right: 6px solid transparent;
+    border-bottom: 11px solid var(--bau-yellow);
   }
 
   .hero h1 {
-    font-size: clamp(2.5rem, 4.8vw, 3.75rem);
-    line-height: 1.03;
-    letter-spacing: -0.04em;
+    font-size: clamp(2.6rem, 5vw, 3.9rem);
+    font-weight: 800;
+    line-height: 1.02;
+    letter-spacing: -0.036em;
     max-width: 14ch;
-    margin-bottom: 20px;
+    margin-bottom: 22px;
   }
   .hero-lede {
-    font-size: 18px;
-    line-height: 1.55;
+    font-size: 17.5px;
+    line-height: 1.6;
     color: var(--ink-muted);
-    max-width: 46ch;
-    margin-bottom: 28px;
+    max-width: 48ch;
+    margin-bottom: 30px;
   }
   .hero-lede strong { color: var(--ink); font-weight: 600; }
 
-  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 32px; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 34px; }
 
-  /* Crisp Bauhaus KPI Strip */
+  /* Floating KPI Card Grid */
   .kpi-row {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    border: 1.5px solid var(--line-strong);
-    border-radius: var(--r-md);
-    background: var(--surface);
-    overflow: hidden;
+    gap: 12px;
   }
   @media (max-width: 560px) { .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .kpi {
-    padding: 16px;
-    border-right: 1px solid var(--line);
-  }
-  .kpi:last-child { border-right: 0; }
-  @media (max-width: 560px) {
-    .kpi { border-bottom: 1px solid var(--line); }
-    .kpi:nth-child(2n) { border-right: 0; }
-    .kpi:nth-last-child(-n+2) { border-bottom: 0; }
+    padding: 18px 16px;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
   }
   .kpi b {
-    display: block; font-size: 24px; font-weight: 700; line-height: 1.1;
+    display: block; font-family: var(--font-display);
+    font-size: 26px; font-weight: 800; line-height: 1.08;
     font-variant-numeric: tabular-nums; letter-spacing: -0.03em;
   }
-  .kpi span { display: block; font-size: 12px; color: var(--ink-muted); margin-top: 4px; }
+  .kpi span { display: block; font-size: 12.5px; font-weight: 500; color: var(--ink-muted); margin-top: 4px; }
   .kpi-red b { color: var(--bau-red); }
   .kpi-blue b { color: var(--bau-blue); }
   .kpi-green b { color: var(--bau-green); }
 
-  /* Right Hero Panel: Bauhaus Composition + Install Console */
+  /* Right Hero Panel: Elevated Bauhaus Poster + Engine Strip + Console */
   .hero-art-panel {
     display: flex; flex-direction: column; gap: 16px;
   }
   .bau-poster {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 8px;
-    padding: 16px;
+    gap: 10px;
+    padding: 18px;
     background: var(--surface);
-    border: 1.5px solid var(--line-strong);
     border-radius: var(--r-lg);
+    box-shadow: var(--shadow-md);
   }
   .tile {
     aspect-ratio: 1;
-    border-radius: var(--r-sm);
+    border-radius: 14px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 22px;
-    position: relative;
-    overflow: hidden;
+    font-size: 30px;
+    box-shadow: var(--shadow-xs);
+    transition: transform 180ms var(--ease-out);
   }
+  .tile:hover { transform: translateY(-2px); }
   .tile-blue { background: var(--bau-blue); color: var(--ink-on-color); border-radius: 999px; }
-  .tile-red { background: var(--bau-red); color: var(--ink-on-color); border-radius: 4px 28px 4px 4px; }
-  .tile-yellow { background: var(--bau-yellow); color: var(--ink-on-yellow); border-radius: 4px 4px 28px 4px; }
-  .tile-green { background: var(--bau-green); color: var(--ink-on-color); border-radius: 28px 4px 28px 4px; }
+  .tile-red { background: var(--bau-red); color: var(--ink-on-color); border-radius: 8px 28px 8px 8px; }
+  .tile-yellow { background: var(--bau-yellow); color: var(--ink-on-yellow); border-radius: 8px 8px 28px 8px; }
+  .tile-green { background: var(--bau-green); color: var(--ink-on-color); border-radius: 26px 8px 26px 8px; }
   .tile-ink { background: var(--surface-dark); color: var(--ink-on-dark); }
-  .tile-paper { background: var(--surface-muted); color: var(--ink); border: 1.5px solid var(--line-strong); border-radius: 999px; }
+  .tile-paper { background: var(--surface-muted); color: var(--ink); border-radius: 999px; }
 
   .engine-strip {
     display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-    padding: 12px 16px;
-    border: 1px solid var(--line);
+    padding: 14px 16px;
     border-radius: var(--r-md);
     background: var(--surface);
+    box-shadow: var(--shadow-sm);
     font-size: 13px;
   }
   .eng-pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 4px 10px; border-radius: 999px;
-    font-size: 12px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 12px; border-radius: 999px;
+    font-size: 12.5px; font-weight: 600; line-height: 1;
     background: var(--surface-muted); color: var(--ink);
   }
-  .eng-pill .codicon { font-size: 13px; }
+  .eng-pill .codicon[class*="codicon-"] { font-size: 16px; }
   .eng-pill[data-c="blue"] .codicon { color: var(--bau-blue); }
   .eng-pill[data-c="red"] .codicon { color: var(--bau-red); }
   .eng-pill[data-c="green"] .codicon { color: var(--bau-green); }
   .eng-pill[data-c="yellow"] .codicon { color: var(--ink); }
 
-  /* ---------- Install / Code Console (Bauhaus structural frame) ---------- */
+  /* ---------- Install / Code Console (borderless elevated card) ---------- */
   .term {
-    border: 1.5px solid var(--line-strong);
     border-radius: var(--r-lg);
     background: var(--surface);
+    box-shadow: var(--shadow-md);
     overflow: hidden;
   }
   .term-head {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 12px 16px;
-    border-bottom: 1px solid var(--line);
     background: var(--surface-muted);
   }
   .tabs {
     display: inline-flex; gap: 4px; padding: 4px;
-    background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-md);
+    background: var(--surface); border-radius: var(--r-sm);
+    box-shadow: var(--shadow-xs);
   }
   .tab {
-    display: inline-flex; align-items: center; gap: 6px;
-    min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--r-sm);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px;
     font: inherit; font-size: 13px; font-weight: 600;
     background: transparent; color: var(--ink-muted); cursor: pointer;
     transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
@@ -372,58 +410,61 @@
   .tab[aria-selected="true"] { background: var(--surface-dark); color: var(--ink-on-dark); }
 
   .copy-btn {
-    display: inline-flex; align-items: center; gap: 6px;
-    min-height: 32px; padding: 0 12px; border-radius: var(--r-sm);
-    font: inherit; font-size: 12px; font-weight: 600;
-    border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 34px; padding: 0 13px; border-radius: var(--r-sm); border: 0;
+    font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1;
+    background: var(--surface); color: var(--ink);
+    box-shadow: var(--shadow-xs);
     cursor: pointer;
+    transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
   }
+  .copy-btn .codicon[class*="codicon-"] { font-size: 16px; }
   .copy-btn:hover { background: var(--bau-yellow); color: var(--ink-on-yellow); }
 
   .term pre {
     margin: 0; padding: 20px; overflow-x: auto;
-    font-size: 13px; line-height: 1.7; color: var(--ink);
+    font-size: 13px; line-height: 1.75; color: var(--ink);
     background: var(--surface);
   }
   .term .cmt { color: var(--ink-muted); }
   .term .pr { color: var(--bau-red); font-weight: 700; user-select: none; }
   .term .foot-note {
-    padding: 0 20px 16px; font-size: 13px; color: var(--ink-muted);
+    padding: 0 20px 18px; font-size: 13px; color: var(--ink-muted);
   }
   .inline-code {
-    font-size: 13px; padding: 2px 6px; border-radius: var(--r-sm);
+    font-size: 13px; padding: 2px 7px; border-radius: 6px;
     background: var(--surface-muted); color: var(--ink);
   }
 
-  /* ---------- Sections ---------- */
-  section { padding-block: 72px; border-top: 1px solid var(--line); }
+  /* ---------- Sections (pure whitespace rhythm, no divider lines) ---------- */
+  section { padding-block: 68px; }
   section.deferred {
     content-visibility: auto;
     contain-intrinsic-size: auto none auto 620px;
   }
-  @media (max-width: 600px) { section { padding-block: 52px; } }
+  @media (max-width: 600px) { section { padding-block: 48px; } }
 
   .sec-head { max-width: 62ch; margin-bottom: 36px; }
-  .sec-head h2 { font-size: clamp(1.75rem, 3.2vw, 2.5rem); line-height: 1.1; margin-bottom: 12px; }
+  .sec-head h2 { font-size: clamp(1.85rem, 3.3vw, 2.6rem); line-height: 1.08; margin-bottom: 12px; }
   .sec-head p { font-size: 16px; color: var(--ink-muted); }
 
   /* ---------- Section 1: Bauhaus Editorial Thesis (Asymmetric 5/7 split) ---------- */
   .thesis-split {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    gap: 48px;
+    gap: 44px;
     align-items: start;
   }
   @media (max-width: 860px) { .thesis-split { grid-template-columns: 1fr; gap: 28px; } }
 
-  .thesis-lead h2 { font-size: clamp(1.85rem, 3.2vw, 2.5rem); line-height: 1.08; margin-bottom: 16px; }
+  .thesis-lead h2 { font-size: clamp(1.9rem, 3.3vw, 2.6rem); line-height: 1.08; margin-bottom: 16px; }
   .thesis-lead p { color: var(--ink-muted); margin-bottom: 24px; }
 
   .color-legend { display: flex; flex-wrap: wrap; gap: 8px; }
   .legend-chip {
     display: inline-flex; align-items: center; gap: 8px;
-    padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
-    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    background: var(--surface); color: var(--ink); box-shadow: var(--shadow-xs);
   }
   .legend-swatch { width: 10px; height: 10px; border-radius: 999px; }
   .sw-blue { background: var(--bau-blue); }
@@ -431,20 +472,27 @@
   .sw-yellow { background: var(--bau-yellow); }
   .sw-green { background: var(--bau-green); }
 
-  .thesis-list { list-style: none; margin: 0; padding: 0; border-top: 1.5px solid var(--line-strong); }
-  .thesis-item {
-    display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px;
-    padding-block: 20px; border-bottom: 1px solid var(--line); align-items: start;
+  .thesis-list {
+    list-style: none; margin: 0; padding: 0;
+    display: flex; flex-direction: column; gap: 16px;
   }
-  .thesis-item h3 { font-size: 18px; margin-bottom: 6px; }
-  .thesis-item p { font-size: 15px; color: var(--ink-muted); }
+  .thesis-item {
+    display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 20px;
+    padding: 24px; border-radius: var(--r-lg);
+    background: var(--surface); box-shadow: var(--shadow-sm);
+    align-items: center;
+    transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+  }
+  .thesis-item:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover); }
+  .thesis-item h3 { font-size: 19px; margin-bottom: 6px; }
+  .thesis-item p { font-size: 14.5px; color: var(--ink-muted); }
   .thesis-item strong { color: var(--ink); font-weight: 600; }
 
-  /* ---------- Section 2: Bauhaus Asymmetric Bento Grid (12-col varied spans) ---------- */
+  /* ---------- Section 2: Bauhaus Asymmetric Bento Cards ---------- */
   .bento {
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 16px;
+    gap: 18px;
   }
   .b-7 { grid-column: span 7; }
   .b-5 { grid-column: span 5; }
@@ -457,40 +505,42 @@
   }
 
   .bcard {
-    display: flex; flex-direction: column; gap: 12px;
-    padding: 24px;
-    border: 1.5px solid var(--line-strong);
-    border-radius: var(--r-md);
+    display: flex; flex-direction: column; gap: 14px;
+    padding: 28px;
+    border-radius: var(--r-lg);
     background: var(--surface);
+    box-shadow: var(--shadow-sm);
+    transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
   }
+  .bcard:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover); }
   .bcard.tint-blue { background: var(--blue-soft); }
   .bcard.tint-red { background: var(--red-soft); }
   .bcard.tint-yellow { background: var(--yellow-soft); }
   .bcard.tint-green { background: var(--green-soft); }
 
   .bcard-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .bcard h3 { font-size: 19px; line-height: 1.2; }
-  .bcard p { font-size: 14.5px; color: var(--ink-muted); }
+  .bcard h3 { font-size: 21px; line-height: 1.2; }
+  .bcard p { font-size: 15px; color: var(--ink-muted); }
   .bcard ul {
     margin: 4px 0 0; padding: 0; list-style: none;
-    display: flex; flex-direction: column; gap: 6px;
+    display: flex; flex-direction: column; gap: 10px;
   }
   .bcard li {
-    display: flex; align-items: baseline; gap: 8px;
-    font-size: 14px; color: var(--ink);
+    display: flex; align-items: center; gap: 10px;
+    font-size: 14.5px; color: var(--ink);
   }
-  .bcard li .codicon { font-size: 14px; color: var(--ink-muted); flex: none; transform: translateY(2px); }
+  .bcard li .codicon[class*="codicon-"] { font-size: 19px; color: var(--ink-muted); }
   .bcard-tag {
     font-family: var(--font-mono); font-size: 11px; font-weight: 600;
-    padding: 3px 8px; border-radius: var(--r-sm);
-    background: var(--surface); border: 1px solid var(--line); color: var(--ink);
+    padding: 5px 10px; border-radius: 999px;
+    background: var(--surface); color: var(--ink); box-shadow: var(--shadow-xs);
   }
 
-  /* ---------- Section 3: Responsive Comparison Table ---------- */
+  /* ---------- Section 3: Responsive Comparison Card ---------- */
   .table-shell {
-    border: 1.5px solid var(--line-strong);
-    border-radius: var(--r-md);
+    border-radius: var(--r-lg);
     background: var(--surface);
+    box-shadow: var(--shadow-md);
     overflow: auto;
     max-inline-size: 100%;
     container-type: inline-size;
@@ -500,14 +550,15 @@
     font-size: 14px; min-width: 780px;
   }
   .cmp-table th, .cmp-table td {
-    padding: 14px 16px; text-align: left;
-    border-bottom: 1px solid var(--line); vertical-align: top;
+    padding: 15px 18px; text-align: left;
+    border-bottom: 1px solid var(--line); vertical-align: middle;
   }
   .cmp-table tbody tr:last-child th,
   .cmp-table tbody tr:last-child td { border-bottom: 0; }
   .cmp-table thead th {
     position: sticky; inset-block-start: 0; z-index: 2;
-    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+    font-family: var(--font-display); font-size: 12.5px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
     color: var(--ink); background: var(--surface-muted); white-space: nowrap;
   }
   .cmp-table thead th.col-cortex {
@@ -533,96 +584,105 @@
   .mobile-split {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 40px;
+    gap: 36px;
     align-items: center;
   }
   @media (max-width: 860px) { .mobile-split { grid-template-columns: 1fr; } }
 
-  .steps { margin: 0 0 24px; padding: 0; list-style: none; border-top: 1.5px solid var(--line-strong); }
+  .steps {
+    margin: 0 0 26px; padding: 0; list-style: none;
+    display: flex; flex-direction: column; gap: 14px;
+  }
   .steps li {
-    display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 14px;
-    padding-block: 16px; border-bottom: 1px solid var(--line); align-items: start;
+    display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 16px;
+    padding: 20px; border-radius: var(--r-md);
+    background: var(--surface); box-shadow: var(--shadow-sm);
+    align-items: center;
   }
   .step-badge {
     display: inline-flex; align-items: center; justify-content: center;
-    width: 32px; height: 32px; border-radius: 999px;
-    font-family: var(--font-mono); font-size: 12px; font-weight: 700;
+    width: 44px; height: 44px; border-radius: 999px;
+    font-family: var(--font-mono); font-size: 14px; font-weight: 700;
+    box-shadow: var(--shadow-xs);
   }
-  .steps h3 { font-size: 16px; margin-bottom: 4px; }
+  .steps h3 { font-size: 17px; margin-bottom: 4px; }
   .steps p { font-size: 14px; color: var(--ink-muted); }
 
   /* Interactive Android Widget Preview Frame */
   .widget-stage {
-    padding: 24px;
-    border: 1.5px solid var(--line-strong);
-    border-radius: var(--r-lg);
+    padding: 28px;
+    border-radius: var(--r-xl);
     background: var(--yellow-soft);
-    display: flex; flex-direction: column; gap: 16px;
+    box-shadow: var(--shadow-md);
+    display: flex; flex-direction: column; gap: 18px;
   }
   .widget-stage-cap {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    font-size: 13px; font-weight: 600; color: var(--ink);
+    font-family: var(--font-display); font-size: 15px; font-weight: 700; color: var(--ink);
   }
   .android-widget {
     background: var(--surface-dark);
     color: var(--ink-on-dark);
-    border-radius: 20px;
-    padding: 18px;
-    border: 1px solid var(--widget-border);
-    display: flex; flex-direction: column; gap: 12px;
+    border-radius: 22px;
+    padding: 20px;
+    box-shadow: var(--shadow-md);
+    display: flex; flex-direction: column; gap: 14px;
   }
   .aw-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .aw-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
+  .aw-brand { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-display); font-weight: 700; font-size: 15px; }
+  .aw-brand img { display: block; }
   .aw-pill {
     font-family: var(--font-mono); font-size: 11px; font-weight: 700;
-    padding: 3px 9px; border-radius: 999px;
+    padding: 4px 10px; border-radius: 999px;
     background: var(--bau-blue); color: var(--ink-on-color);
   }
   .aw-card {
     background: var(--widget-card);
-    border: 1px solid var(--widget-border);
-    border-radius: 10px;
-    padding: 10px 12px;
+    border-radius: 12px;
+    padding: 12px 14px;
   }
-  .aw-card strong { display: block; font-size: 12.5px; color: var(--ink-on-dark); }
-  .aw-card code { display: block; font-size: 11.5px; color: var(--ink-muted-on-dark); margin-top: 3px; }
-  .aw-lim { display: flex; flex-direction: column; gap: 8px; }
+  .aw-card strong { display: block; font-size: 13px; color: var(--ink-on-dark); }
+  .aw-card code { display: block; font-size: 11.5px; color: var(--ink-muted-on-dark); margin-top: 4px; }
+  .aw-lim { display: flex; flex-direction: column; gap: 10px; }
   .aw-row-top {
     display: flex; justify-content: space-between; gap: 8px;
-    font-size: 11.5px; color: var(--ink-on-dark);
+    font-size: 12px; color: var(--ink-on-dark);
   }
   .aw-row-top span:last-child { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   .aw-track {
-    height: 6px; border-radius: 999px;
-    background: var(--widget-track); overflow: hidden; margin-top: 3px;
+    height: 7px; border-radius: 999px;
+    background: var(--widget-track); overflow: hidden; margin-top: 4px;
   }
   .aw-fill-ok { height: 100%; width: 84%; background: var(--bau-green); border-radius: 999px; }
   .aw-fill-warn { height: 100%; width: 42%; background: var(--bau-yellow); border-radius: 999px; }
   .aw-fill-bad { height: 100%; width: 18%; background: var(--bau-red); border-radius: 999px; }
 
-  /* ---------- Section 5: Benchmark Table ---------- */
-  .bench-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+  /* ---------- Section 5: Benchmark Card ---------- */
+  .bench-meta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
   .chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-    border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 600; line-height: 1;
+    background: var(--surface); color: var(--ink); box-shadow: var(--shadow-xs);
+    transition: transform 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
   }
-  .chip.action { border-color: var(--bau-blue); color: var(--bau-blue); }
-  .chip.action:hover { background: var(--blue-soft); text-decoration: none; }
+  .chip .codicon[class*="codicon-"] { font-size: 17px; }
+  .chip.action { color: var(--bau-blue); }
+  .chip.action:hover { background: var(--blue-soft); box-shadow: var(--shadow-sm); transform: translateY(-1px); text-decoration: none; }
 
   .bench-card {
-    border: 1.5px solid var(--line-strong);
-    border-radius: var(--r-md);
+    border-radius: var(--r-lg);
     background: var(--surface);
+    box-shadow: var(--shadow-md);
     overflow-x: auto;
   }
   .bench-table { width: 100%; border-collapse: collapse; font-size: 14px; }
   .bench-table th, .bench-table td {
-    padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--line);
+    padding: 14px 18px; text-align: left; border-bottom: 1px solid var(--line);
   }
   .bench-table tbody tr:last-child td { border-bottom: 0; }
   .bench-table th {
-    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+    font-family: var(--font-display); font-size: 12.5px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.05em;
     color: var(--ink); background: var(--surface-muted); white-space: nowrap;
   }
   .bench-table td b { font-variant-numeric: tabular-nums; }
@@ -630,75 +690,87 @@
   .bench-table code { font-family: var(--font-mono); font-size: 12.5px; }
   .pill {
     display: inline-flex; align-items: center; gap: 6px;
-    padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid;
+    padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
   }
-  .pill.ok { color: var(--bau-green); border-color: var(--bau-green); background: var(--green-soft); }
-  .pill.bad { color: var(--ink-muted); border-color: var(--line); background: var(--surface-muted); }
-  .bench-note { font-size: 13.5px; color: var(--ink-muted); margin-top: 14px; max-width: 76ch; }
+  .pill.ok { color: var(--bau-green); background: var(--green-soft); }
+  .pill.bad { color: var(--ink-muted); background: var(--surface-muted); }
+  .bench-note { font-size: 13.5px; color: var(--ink-muted); margin-top: 16px; max-width: 76ch; }
 
-  /* ---------- Section 6: Architecture Modules + Security List ---------- */
+  /* ---------- Section 6: Architecture Cards + Security Grid ---------- */
   .arch-row {
-    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px;
     margin-bottom: 24px;
   }
   @media (max-width: 980px) { .arch-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 600px) { .arch-row { grid-template-columns: 1fr; } }
   .arch-box {
-    padding: 18px; border: 1.5px solid var(--line-strong); border-radius: var(--r-md);
-    background: var(--surface); display: flex; flex-direction: column; gap: 8px;
+    padding: 22px; border-radius: var(--r-lg);
+    background: var(--surface); box-shadow: var(--shadow-sm);
+    display: flex; flex-direction: column; gap: 10px;
+    transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
   }
-  .arch-box code { font-size: 14px; font-weight: 700; color: var(--ink); }
-  .arch-box .lang { font-size: 12px; font-weight: 600; color: var(--ink-muted); }
+  .arch-box:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover); }
+  .arch-box code { font-size: 15px; font-weight: 700; color: var(--ink); }
+  .arch-box .lang { font-size: 12.5px; font-weight: 600; color: var(--ink-muted); }
   .arch-box p { font-size: 13.5px; color: var(--ink-muted); }
 
-  .sec-list { margin: 0; padding: 0; list-style: none; border-top: 1.5px solid var(--line-strong); }
+  .sec-list {
+    margin: 0; padding: 0; list-style: none;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;
+  }
+  @media (max-width: 760px) { .sec-list { grid-template-columns: 1fr; } }
   .sec-list li {
-    display: grid; grid-template-columns: 44px 220px minmax(0, 1fr); gap: 12px 20px;
-    padding-block: 18px; border-bottom: 1px solid var(--line); align-items: start;
+    display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 6px 20px;
+    padding: 24px; border-radius: var(--r-lg);
+    background: var(--surface); box-shadow: var(--shadow-sm);
+    align-items: start;
+    transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
   }
-  .sec-list h3 { font-size: 15.5px; padding-top: 6px; }
-  .sec-list p { font-size: 14.5px; color: var(--ink-muted); padding-top: 4px; }
-  @media (max-width: 760px) {
-    .sec-list li { grid-template-columns: 44px minmax(0, 1fr); }
-    .sec-list p { grid-column: 2; padding-top: 0; }
-  }
+  .sec-list li:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover); }
+  .sec-list .ico { grid-row: span 2; align-self: center; }
+  .sec-list h3 { font-size: 17px; margin-bottom: 0; }
+  .sec-list p { font-size: 14px; color: var(--ink-muted); }
 
-  /* ---------- Docs Grid + Minimal Closing Band ---------- */
+  /* ---------- Docs Cards + Elevated Closing Band ---------- */
   .docs-grid {
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px;
   }
   @media (max-width: 820px) { .docs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 520px) { .docs-grid { grid-template-columns: 1fr; } }
   .doc-link {
-    display: flex; align-items: center; gap: 14px;
-    padding: 16px; border: 1.5px solid var(--line); border-radius: var(--r-md);
+    display: flex; align-items: center; gap: 16px;
+    padding: 20px; border-radius: var(--r-lg);
     background: var(--surface); color: var(--ink);
-    transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+    box-shadow: var(--shadow-sm);
+    transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
   }
-  .doc-link:hover { border-color: var(--line-strong); background: var(--surface-muted); text-decoration: none; }
-  .doc-link strong { display: block; font-size: 14.5px; font-weight: 600; }
+  .doc-link:hover { transform: translateY(-2px); box-shadow: var(--shadow-hover); text-decoration: none; }
+  .doc-link strong { display: block; font-family: var(--font-display); font-size: 16px; font-weight: 700; margin-bottom: 2px; }
   .doc-link span { display: block; font-size: 13px; color: var(--ink-muted); }
 
   .closing {
     margin-top: 48px;
-    padding: 36px;
-    border: 1.5px solid var(--line-strong);
-    border-radius: var(--r-lg);
+    padding: 40px;
+    border-radius: var(--r-xl);
     background: var(--surface);
+    box-shadow: var(--shadow-md);
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px;
   }
-  .closing h3 { font-size: clamp(1.35rem, 2.4vw, 1.75rem); margin-bottom: 6px; }
+  .closing h3 { font-size: clamp(1.5rem, 2.6vw, 2rem); margin-bottom: 6px; }
   .closing p { color: var(--ink-muted); max-width: 52ch; }
   .closing-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 
   /* ---------- Footer ---------- */
   footer.site {
-    border-top: 1px solid var(--line);
-    padding-block: 28px 44px;
+    padding-block: 36px 48px;
     color: var(--ink-muted); font-size: 14px;
   }
-  .foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
-  .foot-row a { color: var(--ink-muted); }
+  .foot-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px;
+    padding: 20px 24px; border-radius: var(--r-lg);
+    background: var(--surface); box-shadow: var(--shadow-xs);
+  }
+  .foot-row a { color: var(--ink-muted); font-weight: 500; }
   .foot-row a:hover { color: var(--ink); }
   .foot-right { margin-inline-start: auto; display: flex; align-items: center; gap: 12px; }
 </style>
