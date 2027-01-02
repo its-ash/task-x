@@ -75,7 +75,7 @@ pub struct Params {
     /// Use cortex's Rust MCP server tools (workspace index, graph, memory, safe edits).
     #[serde(default = "default_true")]
     pub use_task_tools: bool,
-    /// Task-x tool names disabled in the Tools chip for this window.
+    /// Cortex tool names disabled in the Tools chip for this window.
     #[serde(default)]
     pub disabled_tools: Vec<String>,
     /// MCP server names turned off in `cortex.mcp.disabled` (synced to Antigravity's `mcp_config.json`).

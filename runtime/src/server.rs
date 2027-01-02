@@ -471,8 +471,12 @@ fn provider_error(e: ProviderError) -> RpcError {
 }
 
 fn log(msg: std::fmt::Arguments<'_>) {
-    // TASKX_LOG turns on diagnostics (ANVIL_LOG, the old name, still works).
-    if std::env::var_os("TASKX_LOG").or_else(|| std::env::var_os("ANVIL_LOG")).is_some() {
+    // CORTEX_LOG turns on diagnostics (legacy TASKX_LOG and ANVIL_LOG still work).
+    if std::env::var_os("CORTEX_LOG")
+        .or_else(|| std::env::var_os("TASKX_LOG"))
+        .or_else(|| std::env::var_os("ANVIL_LOG"))
+        .is_some()
+    {
         eprintln!("[cortex-runtime] {msg}");
     }
 }

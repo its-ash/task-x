@@ -330,7 +330,7 @@ export class RemoteBridge implements vscode.Disposable {
     if (this.connected && (t === 'approvalDone' || t === 'questionsDone') && typeof msg.callId === 'string') {
       this.send({ type: 'notifyDismiss', callId: msg.callId });
     }
-    if (['activityCount', 'laneUpdate', 'models', 'usage', 'item', 'status', 'tabs', 'approval', 'approvalDone', 'questions', 'questionsDone'].includes(t)) {
+    if (['delta', 'itemUpdate', 'activityCount', 'laneUpdate', 'models', 'usage', 'item', 'status', 'tabs', 'approval', 'approvalDone', 'questions', 'questionsDone'].includes(t)) {
       this.scheduleSummary();
     }
   }

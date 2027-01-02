@@ -47,6 +47,83 @@ class ChatTabSummary {
       );
 }
 
+class ProviderLimitBar {
+  const ProviderLimitBar({
+    required this.providerLabel,
+    required this.windowLabel,
+    required this.remainingPct,
+    required this.reset,
+    required this.isPrimaryWindow,
+  });
+
+  final String providerLabel;
+  final String windowLabel;
+  final int remainingPct;
+  final String reset;
+  final bool isPrimaryWindow;
+
+  double get remainingFraction => (remainingPct.clamp(0, 100)) / 100.0;
+
+  String get fullLabel => '$providerLabel · $windowLabel';
+
+  String get shortLabel {
+    final shortProv = providerLabel
+        .replaceAll(' CLI', '')
+        .replaceAll(' Code', '')
+        .replaceAll('Antigravity', 'Gemini')
+        .trim();
+    final shortWin = windowLabel
+        .replaceAll('5-hour', '5h')
+        .replaceAll('5 hour', '5h')
+        .replaceAll('7-day', '7d')
+        .replaceAll('Weekly', '7d')
+        .replaceAll('weekly', '7d')
+        .trim();
+    return shortWin.isEmpty ? shortProv : '$shortProv · $shortWin';
+  }
+
+  String get metaLabel =>
+      reset.isNotEmpty ? '$remainingPct% left · $reset' : '$remainingPct% left';
+}
+
+/// Extracts deduplicated remaining quota bars across all connected desktop sessions,
+/// ordered with primary 5-hour windows first for quick scanning and home-widget display.
+List<ProviderLimitBar> extractRemainingLimits(List<WindowSession> sessions) {
+  final bars = <ProviderLimitBar>[];
+  final seen = <String>{};
+  for (final group in sessions.expand((w) => w.limits)) {
+    final limit = group['limit'];
+    if (limit is! Map) continue;
+    final provider = (group['label'] ?? 'Provider').toString().trim();
+    for (final key in ['fiveHour', 'weekly']) {
+      final bar = limit[key];
+      if (bar is Map && bar['remainingPct'] is num) {
+        final window = (bar['label'] ?? (key == 'fiveHour' ? '5h' : 'Weekly')).toString().trim();
+        final dedupKey = '$provider::$window';
+        if (!seen.add(dedupKey)) continue;
+        final rem = (bar['remainingPct'] as num).round().clamp(0, 100);
+        final reset = (bar['reset']?.toString() ?? '').trim();
+        bars.add(
+          ProviderLimitBar(
+            providerLabel: provider,
+            windowLabel: window,
+            remainingPct: rem,
+            reset: reset,
+            isPrimaryWindow: key == 'fiveHour',
+          ),
+        );
+      }
+    }
+  }
+  bars.sort((a, b) {
+    if (a.isPrimaryWindow != b.isPrimaryWindow) {
+      return a.isPrimaryWindow ? -1 : 1;
+    }
+    return a.providerLabel.compareTo(b.providerLabel);
+  });
+  return bars;
+}
+
 class WindowSession {
   const WindowSession({
     required this.windowId,
@@ -59,10 +136,17 @@ class WindowSession {
     required this.tabs,
     required this.updatedAt,
     required this.readOnly,
-    this.daily, this.subagents, this.processes = 0, this.tokens = 0, this.limits = const [],
+    this.daily,
+    this.subagents,
+    this.processes = 0,
+    this.tokens = 0,
+    this.limits = const [],
     this.workspacePath,
     this.engine,
     this.model,
+    this.lastPrompt,
+    this.lastResponse,
+    this.activeTool,
   });
 
   final String windowId;
@@ -78,10 +162,16 @@ class WindowSession {
   final List<ChatTabSummary> tabs;
   final int updatedAt;
   final bool readOnly;
-  final Map<String,dynamic>? daily;
+  final Map<String, dynamic>? daily;
   final int? subagents;
-  final int processes, tokens;
+  final int processes;
+  final int tokens;
   final List<Map<String, dynamic>> limits;
+  final String? lastPrompt;
+  final String? lastResponse;
+  final String? activeTool;
+
+  bool get needsAttention => pendingApprovals > 0 || pendingQuestions > 0;
 
   factory WindowSession.fromJson(Map<String, dynamic> j) => WindowSession(
         windowId: (j['windowId'] ?? '').toString(),
@@ -100,11 +190,14 @@ class WindowSession {
             .toList(),
         updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
         readOnly: j['readOnly'] == true,
-        daily: j['daily'] is Map<String,dynamic> ? j['daily'] as Map<String,dynamic> : null,
+        daily: j['daily'] is Map<String, dynamic> ? j['daily'] as Map<String, dynamic> : null,
         subagents: (j['runningSubagents'] as num?)?.toInt(),
         processes: (j['runningProcs'] as num?)?.toInt() ?? 0,
         tokens: (j['tokens'] as num?)?.toInt() ?? 0,
         limits: (j['usageLimits'] as List? ?? []).whereType<Map<String, dynamic>>().toList(),
+        lastPrompt: j['lastPrompt']?.toString(),
+        lastResponse: j['lastResponse']?.toString(),
+        activeTool: j['activeTool']?.toString(),
       );
 }
 
@@ -122,6 +215,9 @@ class ChatItem {
     this.role,
     this.agent,
     this.steps = const [],
+    this.stats = const [],
+    this.added = 0,
+    this.removed = 0,
   });
 
   final String kind;
@@ -136,6 +232,11 @@ class ChatItem {
   final String? role;
   final String? agent;
   final List<String> steps;
+  final List<String> stats;
+  final int added;
+  final int removed;
+
+  bool get isRunningTool => kind == 'tool' && ok == null && status != 'done';
 
   ChatItem copyWith({String? text, String? status, bool? ok}) => ChatItem(
         kind: kind,
@@ -150,6 +251,9 @@ class ChatItem {
         role: role,
         agent: agent,
         steps: steps,
+        stats: stats,
+        added: added,
+        removed: removed,
       );
 
   Map<String, dynamic> toJson() => {
@@ -165,6 +269,9 @@ class ChatItem {
         if (role != null) 'role': role,
         if (agent != null) 'agent': agent,
         if (steps.isNotEmpty) 'steps': steps,
+        if (stats.isNotEmpty) 'stats': stats,
+        if (added != 0) 'added': added,
+        if (removed != 0) 'removed': removed,
       };
 
   factory ChatItem.fromJson(Map<String, dynamic> j) => ChatItem(
@@ -183,6 +290,9 @@ class ChatItem {
             .map((s) => s is Map ? '${s['tool'] ?? ''} ${s['detail'] ?? ''}'.trim() : s.toString())
             .where((s) => s.isNotEmpty)
             .toList(),
+        stats: ((j['stats'] as List?) ?? const []).map((s) => s.toString()).where((s) => s.isNotEmpty).toList(),
+        added: (j['added'] as num?)?.toInt() ?? 0,
+        removed: (j['removed'] as num?)?.toInt() ?? 0,
       );
 }
 

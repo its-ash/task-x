@@ -33,6 +33,12 @@ pub struct WindowSummary {
     pub running_procs: u32,
     pub running_subagents: Option<u32>,
     pub tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_response: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_tool: Option<String>,
     pub usage_limits: Value,
     pub daily: Value,
     pub tabs: Vec<Value>,
@@ -155,6 +161,9 @@ impl RelayHub {
             running_procs: init["runningProcs"].as_u64().unwrap_or(0) as u32,
             running_subagents: init["runningSubagents"].as_u64().and_then(|n| n.try_into().ok()),
             tokens: init["tokens"].as_u64().unwrap_or(0),
+            last_prompt: init["lastPrompt"].as_str().map(|s| s.chars().take(240).collect()),
+            last_response: init["lastResponse"].as_str().map(|s| s.chars().take(320).collect()),
+            active_tool: init["activeTool"].as_str().map(|s| s.chars().take(160).collect()),
             daily: init["daily"].clone(),
             usage_limits: init["usageLimits"].clone(),
             tabs: init["tabs"].as_array().cloned().unwrap_or_default(),
@@ -254,6 +263,9 @@ impl RelayHub {
                     if let Some(v) = patch["readOnly"].as_bool() { win.summary.read_only = v; }
                     if let Some(v) = patch["runningSubagents"].as_u64() { win.summary.running_subagents = v.try_into().ok(); }
                     if let Some(v) = patch["tokens"].as_u64() { win.summary.tokens = v; }
+                    win.summary.last_prompt = patch["lastPrompt"].as_str().map(|s| s.chars().take(240).collect());
+                    win.summary.last_response = patch["lastResponse"].as_str().map(|s| s.chars().take(320).collect());
+                    win.summary.active_tool = patch["activeTool"].as_str().map(|s| s.chars().take(160).collect());
                     if patch["daily"].is_object() { win.summary.daily = patch["daily"].clone(); }
                     if patch["usageLimits"].is_array() { win.summary.usage_limits = patch["usageLimits"].clone(); }
                     if let Some(v) = patch["tabs"].as_array() { win.summary.tabs = v.clone(); }

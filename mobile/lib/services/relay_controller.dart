@@ -12,6 +12,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../models/relay_models.dart';
 import 'notification_service.dart';
+import 'widget_service.dart';
 
 const String kDefaultRelayUrl = 'https://agent.itsash.in';
 const _kAuthStorageKey = 'cortex_relay_auth_v1';
@@ -36,7 +37,9 @@ class RelayController extends ChangeNotifier {
 
   String? activeWindowId;
   String? activeTabId;
+  String? pendingWidgetWindowId;
   bool activeBusy = false;
+  DateTime? busySince;
   bool viewingCached = false;
   String activeEngine = '';
   String activeModel = '';
@@ -70,10 +73,43 @@ class RelayController extends ChangeNotifier {
   int _reconnectAttempt = 0;
   bool _disposed = false;
 
+  void _syncWidget() {
+    WidgetService.instance.scheduleSync(
+      connected: connected,
+      sessions: sessions,
+      activeWindowId: activeWindowId,
+      activeProcs: procs,
+    );
+  }
+
+  void setPendingWidgetWindow(String? windowId) {
+    if (windowId == null || windowId.isEmpty) return;
+    pendingWidgetWindowId = windowId;
+    notifyListeners();
+  }
+
+  String? consumePendingWidgetWindow() {
+    final id = pendingWidgetWindowId;
+    pendingWidgetWindowId = null;
+    return id;
+  }
+
+  void _setBusy(bool busy) {
+    if (busy && !activeBusy) {
+      busySince = DateTime.now();
+    } else if (!busy) {
+      busySince = null;
+    }
+    activeBusy = busy;
+  }
+
   Future<void> init() async {
     loadingAuth = true;
     notifyListeners();
     try {
+      WidgetService.instance.init(onOpenWindow: setPendingWidgetWindow);
+      final launchWin = await WidgetService.instance.consumeLaunchWindowId();
+      if (launchWin != null) pendingWidgetWindowId = launchWin;
       final prefs = await SharedPreferences.getInstance();
       biometricLock = prefs.getBool(_kBioLockKey) ?? false;
       final idxRaw = prefs.getString(_kCachedIndexKey);
@@ -167,6 +203,8 @@ class RelayController extends ChangeNotifier {
     items = const [];
     pendingApprovals = const [];
     pendingQuestions = const [];
+    _setBusy(false);
+    _syncWidget();
     notifyListeners();
   }
 
@@ -206,6 +244,7 @@ class RelayController extends ChangeNotifier {
 
   void _handleDisconnect(int? closeCode) {
     connected = false;
+    _syncWidget();
     notifyListeners();
     if (closeCode == 4003) {
       errorMessage = 'This device was revoked from VS Code. Pair again to reconnect.';
@@ -260,8 +299,11 @@ class RelayController extends ChangeNotifier {
     changedFiles = const [];
     procs = const [];
     ports = const [];
+    _setBusy(false);
     notifyListeners();
     _send({'type': 'subscribe', 'windowId': windowId, 'tabId': ?tabId});
+    _cmd('listChanges');
+    _cmd('listProcs');
   }
 
   Future<bool> openCachedWorkspace(String workspaceName) async {
@@ -444,6 +486,7 @@ class RelayController extends ChangeNotifier {
         if (activeWindowId != null && !viewingCached) {
           _send({'type': 'subscribe', 'windowId': activeWindowId, if (activeTabId != null) 'tabId': activeTabId});
         }
+        _syncWidget();
         notifyListeners();
         break;
 
@@ -456,13 +499,14 @@ class RelayController extends ChangeNotifier {
             .whereType<Map<String, dynamic>>()
             .map(WindowSession.fromJson)
             .toList();
+        _syncWidget();
         notifyListeners();
         break;
 
       case 'snapshot':
         if (msg['windowId']?.toString() != activeWindowId) return;
         activeTabId = msg['tabId']?.toString();
-        activeBusy = msg['busy'] == true;
+        _setBusy(msg['busy'] == true);
         activeEngine = (msg['engine'] ?? '').toString();
         activeModel = (msg['model'] ?? '').toString();
         activeAgent = msg['agent']?.toString();
@@ -491,6 +535,7 @@ class RelayController extends ChangeNotifier {
             .toList();
         final wsName = sessions.where((s) => s.windowId == activeWindowId).firstOrNull?.workspaceName;
         if (wsName != null) unawaited(_saveCache(wsName));
+        _syncWidget();
         notifyListeners();
         break;
 
@@ -534,7 +579,7 @@ class RelayController extends ChangeNotifier {
   void _applyChatEvent(Map<String, dynamic> ev) {
     switch (ev['type']) {
       case 'status':
-        activeBusy = ev['busy'] == true;
+        _setBusy(ev['busy'] == true);
         if (ev['model'] != null) activeModel = ev['model'].toString();
         if (ev.containsKey('agent')) activeAgent = ev['agent']?.toString();
         if (ev.containsKey('effort')) activeEffort = ev['effort']?.toString();
@@ -543,6 +588,7 @@ class RelayController extends ChangeNotifier {
           activeChrome = (ev['chrome'] as Map)['on'] == true;
         }
         if (ev['night'] is bool) activeNight = ev['night'] == true;
+        _syncWidget();
         notifyListeners();
         break;
       case 'tabs':
@@ -605,6 +651,7 @@ class RelayController extends ChangeNotifier {
                 .whereType<Map<String, dynamic>>()
                 .map(ProcEntry.fromJson)
                 .toList();
+            _syncWidget();
             notifyListeners();
             break;
           case 'procOutput':
@@ -633,10 +680,18 @@ class RelayController extends ChangeNotifier {
       case 'item':
         final raw = ev['item'];
         if (raw is Map<String, dynamic>) {
-          items = [...items, ChatItem.fromJson(raw)];
+          final parsed = ChatItem.fromJson(raw);
+          items = [...items, parsed];
           if (items.length > 200) items = items.sublist(items.length - 200);
+          if (parsed.kind == 'tool' && (parsed.tool == 'run_command' || parsed.tool == 'Bash')) {
+            requestProcs();
+          }
+          if (parsed.kind == 'file') {
+            requestChanges();
+          }
           final wsName = sessions.where((s) => s.windowId == activeWindowId).firstOrNull?.workspaceName;
           if (wsName != null) unawaited(_saveCache(wsName));
+          _syncWidget();
           notifyListeners();
         }
         break;

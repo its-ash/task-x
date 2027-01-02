@@ -27,19 +27,28 @@ class CortexMobileApp extends StatefulWidget {
   State<CortexMobileApp> createState() => _CortexMobileAppState();
 }
 
-class _CortexMobileAppState extends State<CortexMobileApp> {
+class _CortexMobileAppState extends State<CortexMobileApp> with WidgetsBindingObserver {
   final _controller = RelayController();
   final _theme = UiThemeController(mode: ThemeMode.dark);
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _controller.addListener(_refresh);
     _controller.init();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _controller.auth != null) {
+      _controller.refreshSessions();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _controller.removeListener(_refresh);
     _controller.dispose();
     _theme.dispose();

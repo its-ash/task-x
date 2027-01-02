@@ -1,14 +1,65 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:theme/theme.dart';
 import '../models/relay_models.dart';
 import '../services/relay_controller.dart';
+import '../services/widget_service.dart';
 import 'workspace_screen.dart';
 
-class SessionsScreen extends StatelessWidget {
+class SessionsScreen extends StatefulWidget {
   const SessionsScreen({super.key, required this.controller});
   final RelayController controller;
 
+  @override
+  State<SessionsScreen> createState() => _SessionsScreenState();
+}
+
+class _SessionsScreenState extends State<SessionsScreen> {
+  bool _canPinWidget = false;
+  bool _widgetBannerDismissed = false;
+
+  RelayController get controller => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    controller.addListener(_onControllerChanged);
+    _checkWidgetSupport();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeWidgetLaunch());
+  }
+
+  @override
+  void dispose() {
+    controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  Future<void> _checkWidgetSupport() async {
+    final supported = await WidgetService.instance.canPinWidget();
+    if (mounted && supported != _canPinWidget) {
+      setState(() => _canPinWidget = supported);
+    }
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _consumeWidgetLaunch();
+  }
+
+  void _consumeWidgetLaunch() {
+    final targetId = controller.pendingWidgetWindowId;
+    if (targetId == null || !controller.connected) return;
+    final match = controller.sessions.where((s) => s.windowId == targetId).firstOrNull;
+    if (match == null) return;
+    controller.consumePendingWidgetWindow();
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      _openSession(context, match);
+    }
+  }
+
   void _openSession(BuildContext context, WindowSession session, {String? tabId}) {
+    HapticFeedback.selectionClick();
     controller.subscribeWindow(session.windowId, tabId: tabId);
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -35,6 +86,22 @@ class SessionsScreen extends StatelessWidget {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => WorkspaceScreen(controller: controller, initialSession: stub),
+      ),
+    );
+  }
+
+  Future<void> _pinHomeWidget() async {
+    HapticFeedback.lightImpact();
+    final ok = await WidgetService.instance.pinWidget();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Confirm on your home screen to place the Cortex Live Monitor widget.'
+              : 'Add "Cortex Live Monitor" from your launcher\'s Widgets menu.',
+        ),
+        behavior: SnackBarBehavior.floating,
       ),
     );
   }
@@ -115,6 +182,7 @@ class SessionsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final sessions = controller.connected ? controller.sessions : <WindowSession>[];
     final runningAny = sessions.any((s) => s.busy && !s.readOnly);
+    final attentionList = sessions.where((s) => s.needsAttention).toList();
     final onlineNames = sessions.map((s) => s.workspaceName).toSet();
     final offlineCached = controller.cachedWorkspaces.keys.where((k) => !onlineNames.contains(k)).toList();
 
@@ -133,7 +201,7 @@ class SessionsScreen extends StatelessWidget {
             Text('Cortex', style: context.text.titleLarge),
             const UiGap(UiSpace.sm),
             UiStatusPill(
-              controller.connected ? 'Online' : 'Syncing',
+              controller.connected ? 'Live' : 'Syncing',
               status: controller.connected ? UiStatus.success : UiStatus.warning,
               pulse: controller.connected,
             ),
@@ -153,7 +221,10 @@ class SessionsScreen extends StatelessWidget {
                   confirmLabel: 'Stop All',
                   destructive: true,
                 );
-                if (ok) controller.cancelAllWindows();
+                if (ok) {
+                  HapticFeedback.mediumImpact();
+                  controller.cancelAllWindows();
+                }
               },
             ),
           UiIconButton(
@@ -165,6 +236,8 @@ class SessionsScreen extends StatelessWidget {
           UiMenuButton<String>(
             items: [
               const UiMenuItem('refresh', 'Reconnect / Refresh', icon: Icons.sync_rounded),
+              if (_canPinWidget)
+                const UiMenuItem('widget', 'Add Home Screen Widget', icon: Icons.widgets_outlined),
               const UiMenuItem('appearance', 'Appearance', icon: Icons.palette_outlined),
               UiMenuItem(
                 'bio',
@@ -175,10 +248,18 @@ class SessionsScreen extends StatelessWidget {
               const UiMenuItem('unpair', 'Unpair device', icon: Icons.link_off_rounded, destructive: true),
             ],
             onSelected: (v) async {
-              if (v == 'refresh') controller.refreshSessions();
-              if (v == 'appearance') _showAppearanceSheet(context);
-              if (v == 'bio') await controller.setBiometricLock(!controller.biometricLock);
-              if (v == 'unpair') await controller.unpair();
+              switch (v) {
+                case 'refresh':
+                  controller.refreshSessions();
+                case 'widget':
+                  await _pinHomeWidget();
+                case 'appearance':
+                  _showAppearanceSheet(context);
+                case 'bio':
+                  await controller.setBiometricLock(!controller.biometricLock);
+                case 'unpair':
+                  await controller.unpair();
+              }
             },
           ),
         ],
@@ -186,12 +267,29 @@ class SessionsScreen extends StatelessWidget {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (attentionList.isNotEmpty) ...[
+            for (final att in attentionList) ...[
+              _AttentionCallout(
+                session: att,
+                onTap: () => _openSession(context, att),
+              ),
+              const UiGap(UiSpace.sm),
+            ],
+            const UiGap(UiSpace.xs),
+          ],
+          if (_canPinWidget && !_widgetBannerDismissed) ...[
+            _WidgetPinBanner(
+              onPin: _pinHomeWidget,
+              onDismiss: () => setState(() => _widgetBannerDismissed = true),
+            ),
+            const UiGap(UiSpace.md),
+          ],
           if (sessions.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: UiSpace.xxl),
               child: UiEmptyState(
                 title: controller.connected ? 'Waiting for VS Code sessions' : 'Connecting to relay…',
-                message: 'Open any VS Code window with Cortex installed and it appears here live.',
+                message: 'Open any VS Code window with Cortex installed — live prompts, streaming replies, processes, and limits appear here.',
                 icon: Icons.terminal_rounded,
               ),
             )
@@ -227,6 +325,92 @@ class SessionsScreen extends StatelessWidget {
   }
 }
 
+class _AttentionCallout extends StatelessWidget {
+  const _AttentionCallout({required this.session, required this.onTap});
+  final WindowSession session;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final label = session.pendingApprovals > 0
+        ? '${session.pendingApprovals} tool approval${session.pendingApprovals == 1 ? '' : 's'} waiting'
+        : '${session.pendingQuestions} question${session.pendingQuestions == 1 ? '' : 's'} waiting';
+    return UiCard(
+      onTap: onTap,
+      selected: true,
+      padding: const EdgeInsets.symmetric(horizontal: UiSpace.md, vertical: UiSpace.sm),
+      child: Row(
+        children: [
+          Icon(
+            session.pendingApprovals > 0 ? Icons.shield_outlined : Icons.help_outline_rounded,
+            size: 18,
+            color: colors.warning,
+          ),
+          const UiGap(UiSpace.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '~/${session.workspaceName} · $label',
+                  style: context.text.titleSmall?.copyWith(color: colors.text),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (session.activeTool != null && session.activeTool!.isNotEmpty)
+                  Text(
+                    session.activeTool!,
+                    style: UiTypography.mono(fontSize: 11.5, color: colors.textMuted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
+            ),
+          ),
+          const UiGap(UiSpace.xs),
+          Icon(Icons.chevron_right_rounded, size: 18, color: colors.textMuted),
+        ],
+      ),
+    );
+  }
+}
+
+class _WidgetPinBanner extends StatelessWidget {
+  const _WidgetPinBanner({required this.onPin, required this.onDismiss});
+  final VoidCallback onPin;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return UiCard(
+      variant: UiCardVariant.filled,
+      padding: const EdgeInsets.symmetric(horizontal: UiSpace.md, vertical: UiSpace.sm),
+      child: Row(
+        children: [
+          Icon(Icons.widgets_outlined, size: 18, color: colors.accent),
+          const UiGap(UiSpace.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Home Screen Widget', style: context.text.labelLarge?.copyWith(color: colors.text)),
+                Text(
+                  'Track remaining CLI limits & running desktop tasks at a glance.',
+                  style: context.text.bodySmall?.copyWith(color: colors.textMuted),
+                ),
+              ],
+            ),
+          ),
+          const UiGap(UiSpace.xs),
+          UiButton('Add', size: UiSize.sm, onPressed: onPin),
+          UiIconButton(Icons.close_rounded, tooltip: 'Dismiss', size: UiSize.sm, onPressed: onDismiss),
+        ],
+      ),
+    );
+  }
+}
+
 class _SessionCard extends StatelessWidget {
   const _SessionCard({required this.session, required this.onTap});
   final WindowSession session;
@@ -236,19 +420,23 @@ class _SessionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final s = session;
-    final needsAttention = s.pendingApprovals > 0 || s.pendingQuestions > 0;
-    final status = needsAttention
+    final status = s.needsAttention
         ? UiStatus.warning
         : s.busy
             ? UiStatus.info
             : UiStatus.success;
-    final statusText = needsAttention
+    final statusText = s.needsAttention
         ? (s.pendingApprovals > 0 ? 'Approval' : 'Question')
         : s.busy
             ? 'Running'
             : 'Idle';
+    final hasMirror = (s.lastPrompt?.isNotEmpty ?? false) ||
+        (s.activeTool?.isNotEmpty ?? false) ||
+        (s.lastResponse?.isNotEmpty ?? false);
+
     return UiCard(
       onTap: onTap,
+      selected: s.busy || s.needsAttention,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -266,12 +454,92 @@ class _SessionCard extends StatelessWidget {
               UiStatusPill(statusText, status: status, pulse: s.busy),
             ],
           ),
-          const UiGap(UiSpace.sm),
+          const UiGap(UiSpace.xs),
           Text(
             '${s.machineName}  ·  ${s.tabs.length} tab${s.tabs.length == 1 ? '' : 's'}${s.model != null && s.model!.isNotEmpty ? '  ·  ${s.model}' : ''}${s.readOnly ? '  ·  RO' : ''}',
             style: UiTypography.mono(fontSize: 12, color: colors.textMuted),
             overflow: TextOverflow.ellipsis,
           ),
+          if (s.processes > 0 || (s.subagents ?? 0) > 0) ...[
+            const UiGap(UiSpace.sm),
+            Wrap(
+              spacing: UiSpace.xs,
+              runSpacing: UiSpace.xs,
+              children: [
+                if (s.processes > 0)
+                  UiTag(
+                    '${s.processes} command${s.processes == 1 ? '' : 's'} running',
+                    icon: Icons.terminal_rounded,
+                    status: UiStatus.info,
+                  ),
+                if ((s.subagents ?? 0) > 0)
+                  UiTag(
+                    '${s.subagents} subagent${s.subagents == 1 ? '' : 's'}',
+                    icon: Icons.hub_outlined,
+                    status: UiStatus.accent,
+                  ),
+              ],
+            ),
+          ],
+          if (hasMirror) ...[
+            const UiGap(UiSpace.sm),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(UiSpace.sm),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: UiRadius.all(UiRadius.sm),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (s.lastPrompt != null && s.lastPrompt!.isNotEmpty)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(r'$ ', style: UiTypography.mono(fontSize: 11.5, fontWeight: FontWeight.w700, color: colors.accent)),
+                        Expanded(
+                          child: Text(
+                            s.lastPrompt!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: UiTypography.mono(fontSize: 11.5, color: colors.text),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (s.activeTool != null && s.activeTool!.isNotEmpty) ...[
+                    if (s.lastPrompt != null && s.lastPrompt!.isNotEmpty) const UiGap(UiSpace.xs),
+                    Row(
+                      children: [
+                        const UiSpinner(size: 11),
+                        const UiGap(UiSpace.xs),
+                        Expanded(
+                          child: Text(
+                            s.activeTool!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: UiTypography.mono(fontSize: 11, color: colors.info),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (s.lastResponse != null && s.lastResponse!.isNotEmpty) ...[
+                    if ((s.lastPrompt?.isNotEmpty ?? false) || (s.activeTool?.isNotEmpty ?? false))
+                      const UiGap(UiSpace.xs),
+                    Text(
+                      s.lastResponse!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.bodySmall?.copyWith(color: colors.textMuted, height: 1.4),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
           if (s.daily case final daily? when daily['runs'] is num && (daily['runs'] as num) > 0) ...[
             const UiGap(UiSpace.xs),
             Text(
@@ -294,37 +562,19 @@ class _MachineOverview extends StatelessWidget {
     final colors = context.colors;
     final tabs = windows.expand((w) => w.tabs);
     int sum(int Function(WindowSession) metric) => windows.fold(0, (a, w) => a + metric(w));
-    final metrics = {
-      'VS Code': windows.where((w) => !w.windowId.startsWith('review_')).length,
-      'Queued': tabs.where((t) => t.status == 'queued').length,
-      'Running': tabs.where((t) => t.status == 'running').length,
-      'Subagents': windows.any((w) => w.subagents == null) ? '—' : sum((w) => w.subagents!),
-      'Sleeping': tabs.where((t) => t.status == 'sleeping').length,
-      'Approvals': sum((w) => w.pendingApprovals),
-      'Questions': sum((w) => w.pendingQuestions),
-      'Commands': sum((w) => w.processes),
-      'Tokens': sum((w) => w.tokens),
-    };
-    final limitBars = <({String label, double used, String meta})>[];
-    final seen = <String>{};
-    for (final group in windows.expand((w) => w.limits)) {
-      final limit = group['limit'];
-      if (limit is! Map) continue;
-      for (final key in ['fiveHour', 'weekly']) {
-        final bar = limit[key];
-        if (bar is Map && bar['remainingPct'] is num) {
-          final title = "${group['label']} · ${bar['label']}";
-          if (!seen.add(title)) continue;
-          final rem = (bar['remainingPct'] as num).clamp(0, 100);
-          final reset = (bar['reset']?.toString() ?? '').trim();
-          limitBars.add((
-            label: title,
-            used: (100 - rem) / 100.0,
-            meta: '$rem% left${reset.isNotEmpty ? ' · resets in $reset' : ''}',
-          ));
-        }
-      }
-    }
+    final runningCount = tabs.where((t) => t.status == 'running').length;
+    final runningProcs = sum((w) => w.processes);
+    final pendingApprovals = sum((w) => w.pendingApprovals);
+    final metrics = <({String label, String value, UiStatus status})>[
+      (label: 'Windows', value: '${windows.where((w) => !w.windowId.startsWith('review_')).length}', status: UiStatus.neutral),
+      (label: 'Running', value: '$runningCount', status: runningCount > 0 ? UiStatus.info : UiStatus.neutral),
+      (label: 'Commands', value: '$runningProcs', status: runningProcs > 0 ? UiStatus.info : UiStatus.neutral),
+      (label: 'Subagents', value: windows.any((w) => w.subagents == null) ? '—' : '${sum((w) => w.subagents!)}', status: UiStatus.neutral),
+      if (pendingApprovals > 0) (label: 'Approvals', value: '$pendingApprovals', status: UiStatus.warning),
+      (label: 'Tokens', value: _compactTokens(sum((w) => w.tokens)), status: UiStatus.neutral),
+    ];
+    final limitBars = extractRemainingLimits(windows);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: UiSpace.md),
       child: Column(
@@ -333,11 +583,10 @@ class _MachineOverview extends StatelessWidget {
           UiSectionHeader(windows.first.machineName),
           const UiGap(UiSpace.sm),
           Wrap(
-            spacing: UiSpace.sm,
-            runSpacing: UiSpace.sm,
+            spacing: UiSpace.xs,
+            runSpacing: UiSpace.xs,
             children: [
-              for (final metric in metrics.entries)
-                UiTag('${metric.key}  ${metric.value}', status: UiStatus.neutral),
+              for (final m in metrics) UiTag('${m.label}  ${m.value}', status: m.status),
             ],
           ),
           if (limitBars.isNotEmpty) ...[
@@ -348,26 +597,53 @@ class _MachineOverview extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Provider limits', style: context.text.labelLarge?.copyWith(color: colors.text)),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Remaining limits', style: context.text.labelLarge?.copyWith(color: colors.text)),
+                      Text(
+                        '${limitBars.length} tracked',
+                        style: UiTypography.mono(fontSize: 11, color: colors.textMuted),
+                      ),
+                    ],
+                  ),
                   const UiGap(UiSpace.sm),
                   for (var i = 0; i < limitBars.length; i++) ...[
                     if (i > 0) const UiGap(UiSpace.sm),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Flexible(child: Text(limitBars[i].label, style: context.text.bodySmall?.copyWith(color: colors.text))),
-                        Text(limitBars[i].meta, style: UiTypography.mono(fontSize: 11, color: colors.textMuted)),
+                        Flexible(
+                          child: Text(
+                            limitBars[i].fullLabel,
+                            style: context.text.bodySmall?.copyWith(color: colors.text),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const UiGap(UiSpace.sm),
+                        Text(
+                          limitBars[i].metaLabel,
+                          style: UiTypography.mono(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: limitBars[i].remainingPct <= 20
+                                ? colors.danger
+                                : limitBars[i].remainingPct <= 50
+                                    ? colors.warning
+                                    : colors.success,
+                          ),
+                        ),
                       ],
                     ),
                     const UiGap(UiSpace.xs),
                     UiProgressBar(
-                      limitBars[i].used,
+                      limitBars[i].remainingFraction,
                       height: 6,
-                      status: limitBars[i].used >= 0.9
+                      status: limitBars[i].remainingPct <= 20
                           ? UiStatus.danger
-                          : limitBars[i].used >= 0.75
+                          : limitBars[i].remainingPct <= 50
                               ? UiStatus.warning
-                              : UiStatus.accent,
+                              : UiStatus.success,
                     ),
                   ],
                 ],
@@ -377,5 +653,11 @@ class _MachineOverview extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static String _compactTokens(int n) {
+    if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
+    if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}k';
+    return '$n';
   }
 }

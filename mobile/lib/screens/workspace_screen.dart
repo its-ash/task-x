@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:theme/theme.dart';
@@ -23,15 +25,23 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   final _scrollCtrl = ScrollController();
   final _picker = ImagePicker();
   final List<AttachedImage> _attached = [];
+  bool _atBottom = true;
+  Timer? _elapsedTicker;
 
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_onScroll);
     widget.controller.addListener(_onUpdate);
+    _elapsedTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && widget.controller.activeBusy) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _elapsedTicker?.cancel();
+    _scrollCtrl.removeListener(_onScroll);
     widget.controller.removeListener(_onUpdate);
     widget.controller.unsubscribeWindow();
     _inputCtrl.dispose();
@@ -39,22 +49,52 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     super.dispose();
   }
 
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final dist = _scrollCtrl.position.maxScrollExtent - _scrollCtrl.offset;
+    final near = dist < 110;
+    if (near != _atBottom && mounted) {
+      setState(() => _atBottom = near);
+    }
+  }
+
+  void _jumpToBottom({bool animated = true}) {
+    if (!_scrollCtrl.hasClients) return;
+    final target = _scrollCtrl.position.maxScrollExtent;
+    if (animated) {
+      _scrollCtrl.animateTo(
+        target,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _scrollCtrl.jumpTo(target);
+    }
+    if (!_atBottom && mounted) setState(() => _atBottom = true);
+  }
+
   void _onUpdate() {
     if (!mounted) return;
     setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollCtrl.hasClients && _scrollCtrl.position.maxScrollExtent > 0) {
-        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
-      }
-    });
+    if (_atBottom) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _atBottom && _scrollCtrl.hasClients && _scrollCtrl.position.maxScrollExtent > 0) {
+          _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+        }
+      });
+    }
   }
 
   void _send() {
     final text = _inputCtrl.text.trim();
     if (text.isEmpty && _attached.isEmpty) return;
+    HapticFeedback.lightImpact();
     widget.controller.sendPrompt(text, images: List.of(_attached));
     _inputCtrl.clear();
-    setState(() => _attached.clear());
+    setState(() {
+      _attached.clear();
+      _atBottom = true;
+    });
   }
 
   Future<void> _pickImage() async {
@@ -74,6 +114,18 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     setState(() {
       _attached.add(AttachedImage(mediaType: mediaType, data: base64Encode(bytes), name: picked.name));
     });
+  }
+
+  void _copyText(String text, String label) {
+    Clipboard.setData(ClipboardData(text: text));
+    HapticFeedback.selectionClick();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$label copied'),
+        duration: const Duration(milliseconds: 1300),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   void _openModelPicker(bool readOnly) {
@@ -138,12 +190,24 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
     );
   }
 
+  String _formatElapsed(DateTime? since) {
+    if (since == null) return '';
+    final secs = DateTime.now().difference(since).inSeconds.clamp(0, 86400);
+    final m = (secs ~/ 60).toString().padLeft(2, '0');
+    final s = (secs % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     final c = widget.controller;
     final session = c.sessions.where((s) => s.windowId == widget.initialSession.windowId).firstOrNull ?? widget.initialSession;
     final readOnly = session.readOnly || c.viewingCached;
+    final runningProcs = c.procs.where((p) => p.status == 'running').toList();
+    final showLiveBar = !c.viewingCached && (c.activeBusy || runningProcs.isNotEmpty || session.processes > 0);
+    final runningTool = c.items.reversed.where((i) => i.isRunningTool).firstOrNull;
+    final lastAssistantIndex = c.items.lastIndexWhere((i) => i.kind == 'assistant');
 
     return UiScaffold(
       padding: EdgeInsets.zero,
@@ -162,7 +226,7 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                     child: Text(
                       c.viewingCached
                           ? 'cached (read-only)'
-                          : '${c.activeBusy ? 'running' : 'idle'}${c.activeModel.isNotEmpty ? ' · ${c.activeModel}' : ''}${c.activeAgent != null ? ' · @${c.activeAgent}' : ''}',
+                          : '${c.activeBusy ? 'live · running' : 'live · idle'}${c.activeModel.isNotEmpty ? ' · ${c.activeModel}' : ''}${c.activeAgent != null ? ' · @${c.activeAgent}' : ''}',
                       style: UiTypography.mono(
                         fontSize: 11.5,
                         color: c.activeBusy ? colors.info : colors.accent,
@@ -188,6 +252,9 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
             UiIconButton(
               Icons.terminal_rounded,
               tooltip: 'Terminals & Ports',
+              badge: runningProcs.isNotEmpty
+                  ? runningProcs.length
+                  : (session.processes > 0 ? session.processes : null),
               onPressed: _openTerminals,
             ),
             if (!readOnly)
@@ -201,7 +268,10 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 Icons.stop_circle_rounded,
                 tooltip: 'Stop task',
                 status: UiStatus.danger,
-                onPressed: c.cancelActive,
+                onPressed: () {
+                  HapticFeedback.mediumImpact();
+                  c.cancelActive();
+                },
               ),
             if (!readOnly)
               UiIconButton(
@@ -234,36 +304,95 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
                 onChanged: (id) => c.switchTab(id),
               ),
             ),
+          if (showLiveBar)
+            _LiveActivityStrip(
+              busy: c.activeBusy,
+              elapsed: _formatElapsed(c.busySince),
+              activeTool: runningTool != null
+                  ? '${runningTool.tool ?? 'tool'}${runningTool.detail?.isNotEmpty == true ? ' · ${runningTool.detail}' : ''}'
+                  : session.activeTool,
+              runningProcCount: runningProcs.isNotEmpty ? runningProcs.length : session.processes,
+              runningProcPreview: runningProcs.firstOrNull?.command,
+              onTapProcs: _openTerminals,
+            ),
           Expanded(
-            child: c.items.isEmpty
-                ? const UiEmptyState(
-                    title: 'Ready for your prompt',
-                    message: 'Send a task or question to start working in this workspace.',
-                    icon: Icons.chat_bubble_outline_rounded,
-                  )
-                : ListView.builder(
-                    controller: _scrollCtrl,
-                    padding: const EdgeInsets.all(UiSpace.md),
-                    itemCount: c.items.length,
-                    itemBuilder: (_, i) => _ChatItemBubble(
-                      item: c.items[i],
-                      onDocument: (path) => openMarkdown(context, c, path),
-                      onTapTool: () => _openToolOutput(c.items[i]),
-                      onStopSubagent: (tid) => c.stopSubagent(tid),
+            child: Stack(
+              children: [
+                c.items.isEmpty
+                    ? const UiEmptyState(
+                        title: 'Live desktop mirror ready',
+                        message: 'Prompts typed on desktop or from here, streaming responses, and tool runs appear live.',
+                        icon: Icons.chat_bubble_outline_rounded,
+                      )
+                    : ListView.builder(
+                        controller: _scrollCtrl,
+                        padding: const EdgeInsets.fromLTRB(UiSpace.md, UiSpace.md, UiSpace.md, UiSpace.xl),
+                        itemCount: c.items.length,
+                        itemBuilder: (_, i) => _ChatItemBubble(
+                          item: c.items[i],
+                          isStreaming: c.activeBusy && i == lastAssistantIndex,
+                          onDocument: (path) => openMarkdown(context, c, path),
+                          onTapTool: () => _openToolOutput(c.items[i]),
+                          onTapFile: _openChanges,
+                          onCopy: (txt, lbl) => _copyText(txt, lbl),
+                          onStopSubagent: (tid) => c.stopSubagent(tid),
+                        ),
+                      ),
+                if (!_atBottom && c.items.isNotEmpty)
+                  Positioned(
+                    right: UiSpace.md,
+                    bottom: UiSpace.md,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        onTap: () => _jumpToBottom(),
+                        borderRadius: UiRadius.all(999),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: colors.surface,
+                            borderRadius: UiRadius.all(999),
+                            border: Border.all(color: c.activeBusy ? colors.info : colors.border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (c.activeBusy) ...[
+                                const UiSpinner(size: 11),
+                                const UiGap(UiSpace.xs),
+                              ],
+                              Text(
+                                c.activeBusy ? 'Jump to live' : 'Bottom',
+                                style: UiTypography.mono(fontSize: 11.5, fontWeight: FontWeight.w600, color: colors.text),
+                              ),
+                              const UiGap(UiSpace.xxs),
+                              Icon(Icons.arrow_downward_rounded, size: 14, color: colors.accent),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
+              ],
+            ),
           ),
           for (final a in c.pendingApprovals)
             _ApprovalBanner(
               card: a,
               readOnly: readOnly,
-              onDecision: (d) => c.approve(a.callId, d),
+              onDecision: (d) {
+                HapticFeedback.mediumImpact();
+                c.approve(a.callId, d);
+              },
             ),
           for (final q in c.pendingQuestions)
             _QuestionBanner(
               card: q,
               readOnly: readOnly,
-              onAnswer: (ans, other) => c.answerQuestion(q.callId, ans, other: other),
+              onAnswer: (ans, other) {
+                HapticFeedback.lightImpact();
+                c.answerQuestion(q.callId, ans, other: other);
+              },
             ),
           if (!readOnly)
             Container(
@@ -330,6 +459,71 @@ class _WorkspaceScreenState extends State<WorkspaceScreen> {
   }
 }
 
+class _LiveActivityStrip extends StatelessWidget {
+  const _LiveActivityStrip({
+    required this.busy,
+    required this.elapsed,
+    required this.activeTool,
+    required this.runningProcCount,
+    required this.runningProcPreview,
+    required this.onTapProcs,
+  });
+
+  final bool busy;
+  final String elapsed;
+  final String? activeTool;
+  final int runningProcCount;
+  final String? runningProcPreview;
+  final VoidCallback onTapProcs;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final detail = activeTool?.isNotEmpty == true
+        ? activeTool!
+        : (runningProcPreview?.isNotEmpty == true
+            ? runningProcPreview!
+            : (busy ? 'Generating response on desktop…' : 'Background process active'));
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: UiSpace.md, vertical: UiSpace.xs + 2),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(bottom: BorderSide(color: colors.border)),
+      ),
+      child: Row(
+        children: [
+          const UiSpinner(size: 13),
+          const UiGap(UiSpace.sm),
+          Expanded(
+            child: Text(
+              detail,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: UiTypography.mono(fontSize: 11.5, color: colors.info),
+            ),
+          ),
+          if (elapsed.isNotEmpty) ...[
+            const UiGap(UiSpace.sm),
+            Text(elapsed, style: UiTypography.mono(fontSize: 11, color: colors.textMuted)),
+          ],
+          if (runningProcCount > 0) ...[
+            const UiGap(UiSpace.sm),
+            GestureDetector(
+              onTap: onTapProcs,
+              child: UiTag(
+                '$runningProcCount cmd${runningProcCount == 1 ? '' : 's'}',
+                icon: Icons.terminal_rounded,
+                status: UiStatus.info,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _ToolOutputSheet extends StatefulWidget {
   const _ToolOutputSheet({required this.controller, required this.id});
   final RelayController controller;
@@ -375,13 +569,19 @@ class _ToolOutputSheetState extends State<_ToolOutputSheet> {
 class _ChatItemBubble extends StatelessWidget {
   const _ChatItemBubble({
     required this.item,
+    required this.isStreaming,
     required this.onTapTool,
+    required this.onTapFile,
     required this.onDocument,
+    required this.onCopy,
     required this.onStopSubagent,
   });
   final ChatItem item;
+  final bool isStreaming;
   final VoidCallback onTapTool;
+  final VoidCallback onTapFile;
   final ValueChanged<String> onDocument;
+  final void Function(String text, String label) onCopy;
   final void Function(String taskId) onStopSubagent;
 
   @override
@@ -389,39 +589,123 @@ class _ChatItemBubble extends StatelessWidget {
     final colors = context.colors;
     if (item.kind == 'user') {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: UiSpace.xs),
+        padding: const EdgeInsets.symmetric(vertical: UiSpace.xs + 2),
         child: UiCard(
           variant: UiCardVariant.filled,
-          padding: const EdgeInsets.symmetric(horizontal: UiSpace.md, vertical: UiSpace.sm),
-          child: Row(
+          padding: const EdgeInsets.fromLTRB(UiSpace.md, UiSpace.sm, UiSpace.sm, UiSpace.sm),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(r'$ ', style: UiTypography.mono(fontWeight: FontWeight.w700, color: colors.accent)),
-              Expanded(
-                child: Text(item.text, style: context.text.bodyMedium?.copyWith(color: colors.text)),
+              Row(
+                children: [
+                  Text('PROMPT', style: UiTypography.mono(fontSize: 10.5, fontWeight: FontWeight.w700, color: colors.accent)),
+                  const Spacer(),
+                  if (item.text.isNotEmpty)
+                    InkWell(
+                      onTap: () => onCopy(item.text, 'Prompt'),
+                      borderRadius: UiRadius.all(6),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(Icons.copy_rounded, size: 14, color: colors.textMuted),
+                      ),
+                    ),
+                ],
+              ),
+              const UiGap(UiSpace.xxs),
+              SelectableText(
+                item.text,
+                style: context.text.bodyMedium?.copyWith(color: colors.text, height: 1.45),
               ),
             ],
           ),
         ),
       );
     }
-    if (item.kind == 'file' && isMarkdown(item.detail ?? '')) {
+    if (item.kind == 'steer') {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: UiSpace.xxs),
-        child: UiListTile(
-          item.detail!,
-          icon: Icons.article_outlined,
-          chevron: true,
-          onTap: () => onDocument(item.detail!),
+        padding: const EdgeInsets.symmetric(vertical: UiSpace.xs),
+        child: UiCard(
+          padding: const EdgeInsets.symmetric(horizontal: UiSpace.md, vertical: UiSpace.xs + 2),
+          child: Row(
+            children: [
+              Icon(Icons.turn_right_rounded, size: 15, color: colors.info),
+              const UiGap(UiSpace.xs),
+              Expanded(
+                child: Text(
+                  'Steer: ${item.text}',
+                  style: context.text.bodySmall?.copyWith(color: colors.text),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (item.kind == 'file') {
+      final path = item.detail ?? '';
+      if (path.isEmpty) return const SizedBox.shrink();
+      final diffMeta = (item.added > 0 || item.removed > 0) ? '+${item.added}  -${item.removed}' : null;
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: UiCard(
+          onTap: isMarkdown(path) ? () => onDocument(path) : onTapFile,
+          padding: const EdgeInsets.symmetric(horizontal: UiSpace.md, vertical: UiSpace.sm),
+          radius: UiRadius.sm,
+          child: Row(
+            children: [
+              Icon(
+                isMarkdown(path) ? Icons.article_outlined : Icons.edit_document,
+                size: 15,
+                color: colors.accent,
+              ),
+              const UiGap(UiSpace.sm),
+              Expanded(
+                child: Text(
+                  path,
+                  style: UiTypography.mono(fontSize: 12, color: colors.text),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (diffMeta != null) ...[
+                const UiGap(UiSpace.sm),
+                Text(diffMeta, style: UiTypography.mono(fontSize: 11, color: colors.success)),
+              ],
+              const UiGap(UiSpace.xs),
+              Icon(Icons.chevron_right_rounded, size: 15, color: colors.textSubtle),
+            ],
+          ),
         ),
       );
     }
     if (item.kind == 'assistant') {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: UiSpace.xs, horizontal: UiSpace.xxs),
+        padding: const EdgeInsets.symmetric(vertical: UiSpace.xs + 2, horizontal: UiSpace.xxs),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Row(
+              children: [
+                Text(
+                  'CORTEX',
+                  style: UiTypography.mono(fontSize: 10.5, fontWeight: FontWeight.w700, color: colors.textMuted),
+                ),
+                if (isStreaming) ...[
+                  const UiGap(UiSpace.sm),
+                  const UiStatusPill('Streaming', status: UiStatus.info, pulse: true),
+                ],
+                const Spacer(),
+                if (item.text.trim().isNotEmpty)
+                  InkWell(
+                    onTap: () => onCopy(item.text, 'Response'),
+                    borderRadius: UiRadius.all(6),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(Icons.copy_rounded, size: 14, color: colors.textMuted),
+                    ),
+                  ),
+              ],
+            ),
+            const UiGap(UiSpace.xs),
             MarkdownBody(
               onTapLink: (_, href, _) {
                 if (href != null && isMarkdown(href)) onDocument(href);
@@ -455,31 +739,76 @@ class _ChatItemBubble extends StatelessWidget {
       );
     }
     if (item.kind == 'tool') {
+      final running = item.isRunningTool;
+      final failed = item.ok == false;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: UiCard(
           onTap: item.id != null ? onTapTool : null,
+          selected: running,
           padding: const EdgeInsets.symmetric(horizontal: UiSpace.md, vertical: UiSpace.sm),
           radius: UiRadius.sm,
           child: Row(
             children: [
-              Text(
-                item.ok == false ? '✕' : '›',
-                style: UiTypography.mono(
-                  fontWeight: FontWeight.w700,
-                  color: item.ok == false ? colors.danger : colors.accent,
+              if (running)
+                const UiSpinner(size: 13)
+              else
+                Icon(
+                  failed ? Icons.close_rounded : Icons.check_rounded,
+                  size: 15,
+                  color: failed ? colors.danger : colors.success,
                 ),
-              ),
               const UiGap(UiSpace.sm),
               Expanded(
                 child: Text(
                   '${item.tool ?? 'tool'}${item.detail != null && item.detail!.isNotEmpty ? '  ${item.detail}' : ''}',
-                  style: UiTypography.mono(fontSize: 12.5, color: colors.textMuted),
+                  style: UiTypography.mono(
+                    fontSize: 12,
+                    color: running ? colors.text : colors.textMuted,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (item.id != null)
                 Icon(Icons.open_in_full_rounded, size: 13, color: colors.textSubtle),
+            ],
+          ),
+        ),
+      );
+    }
+    if (item.kind == 'summary') {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: UiSpace.xs),
+        child: UiCard(
+          variant: UiCardVariant.filled,
+          padding: const EdgeInsets.all(UiSpace.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    item.ok == false ? Icons.error_outline_rounded : Icons.task_alt_rounded,
+                    size: 15,
+                    color: item.ok == false ? colors.danger : colors.success,
+                  ),
+                  const UiGap(UiSpace.xs),
+                  Expanded(
+                    child: Text(
+                      item.title ?? (item.ok == false ? 'Task ended with error' : 'Task completed'),
+                      style: context.text.labelLarge?.copyWith(color: colors.text),
+                    ),
+                  ),
+                ],
+              ),
+              if (item.stats.isNotEmpty) ...[
+                const UiGap(UiSpace.xs),
+                Wrap(
+                  spacing: UiSpace.xs,
+                  runSpacing: UiSpace.xs,
+                  children: [for (final s in item.stats) UiTag(s, status: UiStatus.neutral)],
+                ),
+              ],
             ],
           ),
         ),

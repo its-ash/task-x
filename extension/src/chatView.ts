@@ -1651,6 +1651,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const status = this.waitingJobs.has(t.id) ? 'queued' : run ? (run.approvals.size || run.questions.size ? 'attention' : run.sleepingUntil ? 'sleeping' : 'running') : 'idle';
         return { id: t.id, title: tabTitle(t), status, active: t.id === this.activeTab };
       });
+    const activeOrRunning = this.tabs.find((t) => t.kind === 'chat' && this.runs.has(t.id)) ?? this.chat;
+    const trimPreview = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0, max);
+    let lastPrompt: string | undefined;
+    let lastResponse: string | undefined;
+    let activeTool: string | undefined;
+    for (let i = activeOrRunning.items.length - 1; i >= 0; i--) {
+      const it = activeOrRunning.items[i];
+      if (!lastPrompt && it.kind === 'user' && it.text.trim()) lastPrompt = trimPreview(it.text, 200);
+      if (!lastResponse && it.kind === 'assistant' && it.text.trim()) lastResponse = trimPreview(it.text, 280);
+      if (!activeTool && it.kind === 'tool' && it.ok === undefined) {
+        activeTool = trimPreview(`${it.tool}${it.detail ? ` · ${it.detail}` : ''}`, 120);
+      }
+      if (lastPrompt && lastResponse && activeTool) break;
+    }
     return {
       workspaceName,
       workspacePath,
@@ -1664,6 +1678,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       runningSubagents: this.agentChats().filter(c => c.running).flatMap(c => c.lanes).filter(l => l.status === 'running').length,
       usageLimits: this.cliEngines.available().map(cli => ({ label: cli.label, limit: cli.limitSummary() })).filter(c => c.limit),
       tokens: this.tabs.filter(t => t.kind === 'chat').reduce((sum,t) => sum + (t.tokens?.input ?? 0) + (t.tokens?.output ?? 0), 0),
+      ...(lastPrompt ? { lastPrompt } : {}),
+      ...(lastResponse ? { lastResponse } : {}),
+      ...(activeTool ? { activeTool } : {}),
       tabs,
     };
   }

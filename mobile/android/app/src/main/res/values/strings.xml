@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_name">Cortex Live Monitor</string>
+    <string name="widget_description">Track live desktop agent processes, prompts, and remaining CLI quota limits on your home screen.</string>
+</resources>

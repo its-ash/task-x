@@ -420,7 +420,7 @@ export interface AgyRunParams {
   sandbox?: boolean;
   /** Prefer cortex's Rust MCP tools (index, graph, memory, browser, safe edits). */
   useTaskTools?: boolean;
-  /** Task-x tool names disabled in the Tools chip for this window. */
+  /** Cortex tool names disabled in the Tools chip for this window. */
   disabledTools?: string[];
   /** MCP server names turned off in `cortex.mcp.disabled` (synced to Antigravity's `mcp_config.json`). */
   disabledMcp?: string[];
@@ -996,6 +996,9 @@ export interface WindowSummary extends Record<string, unknown> {
   runningProcs: number;
   runningSubagents: number;
   tokens: number;
+  lastPrompt?: string;
+  lastResponse?: string;
+  activeTool?: string;
   daily?: UsageCounts;
   usageLimits: { label: string; limit?: import('./agyUsageFormat.js').LimitSummary }[];
   tabs: { id: string; title: string; status: string; active: boolean }[];
