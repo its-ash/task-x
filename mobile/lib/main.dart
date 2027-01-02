@@ -5,6 +5,7 @@ import 'screens/pair_screen.dart';
 import 'screens/sessions_screen.dart';
 import 'services/notification_service.dart';
 import 'services/relay_controller.dart';
+import 'services/update_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,6 +18,7 @@ Future<void> main() async {
     ),
   );
   await NotificationService.instance.init();
+  await UpdateService.instance.init();
   runApp(const CortexMobileApp());
 }
 
@@ -41,8 +43,15 @@ class _CortexMobileAppState extends State<CortexMobileApp> with WidgetsBindingOb
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _controller.auth != null) {
-      _controller.refreshSessions();
+    if (state == AppLifecycleState.resumed) {
+      if (_controller.auth != null) {
+        _controller.refreshSessions();
+      }
+      if (UpdateService.instance.awaitingPermission) {
+        UpdateService.instance.resumePendingInstall();
+      } else {
+        UpdateService.instance.checkForUpdate(serverUrl: _controller.auth?.serverUrl);
+      }
     }
   }
 

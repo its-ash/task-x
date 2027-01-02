@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:theme/theme.dart';
 import '../models/relay_models.dart';
 import '../services/relay_controller.dart';
+import '../services/update_service.dart';
 import '../services/widget_service.dart';
+import '../widgets/update_sheet.dart';
 import 'workspace_screen.dart';
 
 class SessionsScreen extends StatefulWidget {
@@ -17,21 +19,80 @@ class SessionsScreen extends StatefulWidget {
 class _SessionsScreenState extends State<SessionsScreen> {
   bool _canPinWidget = false;
   bool _widgetBannerDismissed = false;
+  bool _updateSheetOpen = false;
 
   RelayController get controller => widget.controller;
+  UpdateService get updater => UpdateService.instance;
 
   @override
   void initState() {
     super.initState();
     controller.addListener(_onControllerChanged);
+    updater.addListener(_onUpdaterChanged);
     _checkWidgetSupport();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeWidgetLaunch());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _consumeWidgetLaunch();
+      _autoCheckForUpdates();
+    });
   }
 
   @override
   void dispose() {
     controller.removeListener(_onControllerChanged);
+    updater.removeListener(_onUpdaterChanged);
     super.dispose();
+  }
+
+  Future<void> _autoCheckForUpdates() async {
+    await updater.checkForUpdate(serverUrl: controller.auth?.serverUrl);
+    _maybePromptUpdate();
+  }
+
+  void _onUpdaterChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _maybePromptUpdate();
+  }
+
+  void _maybePromptUpdate() {
+    if (!mounted || _updateSheetOpen || !updater.shouldAutoPrompt) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    _updateSheetOpen = true;
+    showUpdateSheet(context, updater).whenComplete(() {
+      _updateSheetOpen = false;
+    });
+  }
+
+  Future<void> _toggleAutoUpdate() async {
+    await updater.setAutoCheck(!updater.autoCheck);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          updater.autoCheck ? 'Automatic update checks enabled.' : 'Automatic update checks paused.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _manualCheckForUpdates() async {
+    HapticFeedback.lightImpact();
+    final found = await updater.checkForUpdate(serverUrl: controller.auth?.serverUrl, manual: true);
+    if (!mounted) return;
+    if (found != null) {
+      _updateSheetOpen = true;
+      await showUpdateSheet(context, updater);
+      _updateSheetOpen = false;
+      return;
+    }
+    final err = updater.errorMessage;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(err ?? 'Cortex ${updater.currentVersion.display} is up to date.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   Future<void> _checkWidgetSupport() async {
@@ -238,6 +299,18 @@ class _SessionsScreenState extends State<SessionsScreen> {
               const UiMenuItem('refresh', 'Reconnect / Refresh', icon: Icons.sync_rounded),
               if (_canPinWidget)
                 const UiMenuItem('widget', 'Add Home Screen Widget', icon: Icons.widgets_outlined),
+              UiMenuItem(
+                'checkUpdate',
+                updater.availableUpdate != null
+                    ? 'Update to ${updater.availableUpdate!.display}'
+                    : 'Check for Updates (${updater.currentVersion.display})',
+                icon: Icons.system_update_rounded,
+              ),
+              UiMenuItem(
+                'autoUpdate',
+                'Auto-check Updates: ${updater.autoCheck ? 'ON' : 'OFF'}',
+                icon: Icons.autorenew_rounded,
+              ),
               const UiMenuItem('appearance', 'Appearance', icon: Icons.palette_outlined),
               UiMenuItem(
                 'bio',
@@ -253,6 +326,10 @@ class _SessionsScreenState extends State<SessionsScreen> {
                   controller.refreshSessions();
                 case 'widget':
                   await _pinHomeWidget();
+                case 'checkUpdate':
+                  await _manualCheckForUpdates();
+                case 'autoUpdate':
+                  await _toggleAutoUpdate();
                 case 'appearance':
                   _showAppearanceSheet(context);
                 case 'bio':
@@ -267,6 +344,21 @@ class _SessionsScreenState extends State<SessionsScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (updater.availableUpdate != null) ...[
+            _UpdateAvailableBanner(
+              current: updater.currentVersion,
+              release: updater.availableUpdate!,
+              downloading: updater.downloading,
+              progress: updater.downloadProgress,
+              onUpdate: () {
+                _updateSheetOpen = true;
+                showUpdateSheet(context, updater).whenComplete(() {
+                  _updateSheetOpen = false;
+                });
+              },
+            ),
+            const UiGap(UiSpace.sm),
+          ],
           if (attentionList.isNotEmpty) ...[
             for (final att in attentionList) ...[
               _AttentionCallout(
@@ -319,6 +411,64 @@ class _SessionsScreenState extends State<SessionsScreen> {
               ],
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _UpdateAvailableBanner extends StatelessWidget {
+  const _UpdateAvailableBanner({
+    required this.current,
+    required this.release,
+    required this.downloading,
+    required this.progress,
+    required this.onUpdate,
+  });
+
+  final AppVersion current;
+  final UpdateRelease release;
+  final bool downloading;
+  final double? progress;
+  final VoidCallback onUpdate;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return UiCard(
+      onTap: onUpdate,
+      selected: true,
+      padding: const EdgeInsets.symmetric(horizontal: UiSpace.md, vertical: UiSpace.sm),
+      child: Row(
+        children: [
+          Icon(Icons.system_update_rounded, size: 20, color: colors.accent),
+          const UiGap(UiSpace.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  downloading
+                      ? 'Downloading ${release.display}${progress != null ? ' (${(progress! * 100).round()}%)' : '…'}'
+                      : 'Cortex ${release.display} is ready',
+                  style: context.text.titleSmall?.copyWith(color: colors.text),
+                ),
+                Text(
+                  '${current.display} → ${release.display} · Tap to update',
+                  style: context.text.bodySmall?.copyWith(color: colors.textMuted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const UiGap(UiSpace.sm),
+          UiButton(
+            downloading ? 'Progress' : 'Update',
+            size: UiSize.sm,
+            variant: UiButtonVariant.primary,
+            onPressed: onUpdate,
+          ),
         ],
       ),
     );

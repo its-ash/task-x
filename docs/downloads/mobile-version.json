@@ -1,0 +1,8 @@
+{
+  "version": "1.5.0",
+  "buildNumber": 6,
+  "apkUrl": "https://cortex.itsash.in/downloads/cortex-mobile.apk",
+  "releaseUrl": "https://github.com/its-ash/cortex/releases/latest",
+  "notes": "Added automatic in-app update checking with one-tap APK download and native Android installer, alongside live desktop chat mirroring and the Android Home Screen Widget.",
+  "publishedAt": "2027-01-02T11:45:00Z"
+}

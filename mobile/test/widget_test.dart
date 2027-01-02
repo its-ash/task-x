@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cortex_mobile/models/relay_models.dart';
 import 'package:cortex_mobile/screens/markdown_screen.dart';
+import 'package:cortex_mobile/services/update_service.dart';
 import 'package:cortex_mobile/services/widget_service.dart';
 import 'package:theme/theme.dart';
 
@@ -114,5 +115,38 @@ void main() {
     expect(payload['subline'], '› run_command · cargo test');
     expect(payload['updatedLabel'], '13:05');
     expect((payload['limits'] as List).length, 3);
+  });
+
+  test('UpdateService version comparison and manifest validation work accurately', () {
+    expect(compareSemver('1.5.0', '1.4.0'), greaterThan(0));
+    expect(compareSemver('v1.5.0', '1.5.0'), 0);
+    expect(compareSemver('1.4.9', '1.10.0'), lessThan(0));
+
+    const current = AppVersion(version: '1.4.0', buildNumber: 5);
+    final newer = UpdateRelease.fromJson({
+      'version': '1.5.0',
+      'buildNumber': 6,
+      'apkUrl': 'https://cortex.itsash.in/downloads/cortex-mobile.apk',
+      'notes': 'Auto update support',
+    });
+    expect(newer, isNotNull);
+    expect(isUpdateAvailable(current, newer!), isTrue);
+
+    final same = UpdateRelease.fromJson({
+      'version': '1.4.0',
+      'buildNumber': 5,
+      'apkUrl': 'https://cortex.itsash.in/downloads/cortex-mobile.apk',
+    });
+    expect(isUpdateAvailable(current, same!), isFalse);
+
+    final insecure = UpdateRelease.fromJson({
+      'version': '2.0.0',
+      'buildNumber': 99,
+      'apkUrl': 'http://evil.example.com/app.apk',
+    });
+    expect(insecure, isNull);
+    expect(isSafeUpdateUrl('https://cortex.itsash.in/downloads/cortex-mobile.apk'), isTrue);
+    expect(isSafeUpdateUrl('http://127.0.0.1:9790/downloads/cortex-mobile.apk'), isTrue);
+    expect(isSafeUpdateUrl('http://cortex.itsash.in/downloads/cortex-mobile.apk'), isFalse);
   });
 }
