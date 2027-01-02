@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nova Studio benchmark — CLI alone vs Cortex over CLI</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.6 -apple-system, system-ui, sans-serif; margin: 0 auto; max-width: 1240px; padding: 24px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { margin: 0 0 20px; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0 28px; font-size: 14px; }
+  th, td { border: 1px solid color-mix(in oklab, currentColor 18%, transparent); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { position: sticky; top: 0; background: inherit; }
+  .badge { display: inline-block; border: 1px solid; border-radius: 10px; padding: 0 8px; margin: 2px 2px 0 0; font-size: 12px; }
+  .ok { border-color: #2b8; color: #2b8; }
+  .no { border-color: #d33; color: #d33; }
+  .card { border: 1px solid color-mix(in oklab, currentColor 18%, transparent); border-radius: 10px; padding: 14px 18px; margin: 14px 0; }
+  pre { overflow: auto; font-size: 12px; }
+  a { color: inherit; }
+  small { opacity: 0.75; }
+</style>
+</head>
+<body>
+<h1>Nova Studio website benchmark</h1>
+<p class="sub">One identical prompt (<code>agent-test/prompt.txt</code>) · 6 isolated runs · total 30.7 min of engine time.<br>
+Baselines run each CLI's own headless mode with the same permission posture Cortex uses in Auto mode (from <code>runtime/src/*_cli.rs</code>; no bypass flags on either side).
+"Cortex over X" runs the same CLI binary through the Cortex runtime daemon RPC. Nothing else differs: same prompt, same fresh folder, same shell.</p>
+<p><a href="../compare/index.html"><strong>Side-by-side previews with synced scrolling →</strong></a></p>
+<table>
+<thead><tr><th>Run</th><th>Engine</th><th>Score</th><th>Time</th><th>Status</th><th>Checks</th><th>Look</th></tr></thead>
+<tbody>
+<tr>
+  <td><code>01-agy-only</code></td>
+  <td>Antigravity CLI (agy)<br><small>CLI alone (headless)</small></td>
+  <td>7/8</td>
+  <td>5.7 min</td>
+  <td>exit 0</td>
+  <td><span class="badge ok">✓ 5 pages (5)</span> <span class="badge no">✗ nav</span> <span class="badge ok">✓ footer</span> <span class="badge ok">✓ nav links</span> <span class="badge ok">✓ contact form</span> <span class="badge ok">✓ validation</span> <span class="badge ok">✓ filters</span> <span class="badge ok">✓ responsive</span></td>
+  <td>
+    <a href="../01-agy-only/about.html">open site</a> ·
+    <a href="../01-agy-only/">folder</a>
+  </td>
+</tr>
+<tr>
+  <td><code>02-claude-only</code></td>
+  <td>Claude Code CLI (claude)<br><small>CLI alone (headless)</small></td>
+  <td>8/8</td>
+  <td>11.8 min</td>
+  <td>exit 0</td>
+  <td><span class="badge ok">✓ 5 pages (5)</span> <span class="badge ok">✓ nav</span> <span class="badge ok">✓ footer</span> <span class="badge ok">✓ nav links</span> <span class="badge ok">✓ contact form</span> <span class="badge ok">✓ validation</span> <span class="badge ok">✓ filters</span> <span class="badge ok">✓ responsive</span></td>
+  <td>
+    <a href="../02-claude-only/about.html">open site</a> ·
+    <a href="../02-claude-only/">folder</a>
+  </td>
+</tr>
+<tr>
+  <td><code>03-codex-only</code></td>
+  <td>Codex CLI (codex)<br><small>CLI alone (headless)</small></td>
+  <td>8/8</td>
+  <td>3.8 min</td>
+  <td>exit 0</td>
+  <td><span class="badge ok">✓ 5 pages (5)</span> <span class="badge ok">✓ nav</span> <span class="badge ok">✓ footer</span> <span class="badge ok">✓ nav links</span> <span class="badge ok">✓ contact form</span> <span class="badge ok">✓ validation</span> <span class="badge ok">✓ filters</span> <span class="badge ok">✓ responsive</span></td>
+  <td>
+    <a href="../03-codex-only/public/about.html">open site</a> ·
+    <a href="../03-codex-only/">folder</a>
+  </td>
+</tr>
+<tr>
+  <td><code>04-taskx-over-agy</code></td>
+  <td>Antigravity CLI (agy)<br><small>Cortex harness driving the CLI</small></td>
+  <td>6/8</td>
+  <td>5.8 min</td>
+  <td>exit 0</td>
+  <td><span class="badge ok">✓ 5 pages (5)</span> <span class="badge no">✗ nav</span> <span class="badge ok">✓ footer</span> <span class="badge no">✗ nav links</span> <span class="badge ok">✓ contact form</span> <span class="badge ok">✓ validation</span> <span class="badge ok">✓ filters</span> <span class="badge ok">✓ responsive</span></td>
+  <td>
+    <a href="../04-taskx-over-agy/about.html">open site</a> ·
+    <a href="../04-taskx-over-agy/">folder</a>
+  </td>
+</tr>
+<tr>
+  <td><code>05-taskx-over-claude</code></td>
+  <td>Claude Code CLI (claude)<br><small>Cortex harness driving the CLI</small></td>
+  <td>0/8</td>
+  <td>0.1 min</td>
+  <td>exit 0</td>
+  <td><span class="badge no">✗ 5 pages (0)</span> <span class="badge no">✗ nav</span> <span class="badge no">✗ footer</span> <span class="badge no">✗ nav links</span> <span class="badge no">✗ contact form</span> <span class="badge no">✗ validation</span> <span class="badge no">✗ filters</span> <span class="badge no">✗ responsive</span></td>
+  <td>
+    <a href="../05-taskx-over-claude/index.html">open site</a> ·
+    <a href="../05-taskx-over-claude/">folder</a>
+  </td>
+</tr>
+<tr>
+  <td><code>06-taskx-over-codex</code></td>
+  <td>Codex CLI (codex)<br><small>Cortex harness driving the CLI</small></td>
+  <td>8/8</td>
+  <td>3.6 min</td>
+  <td>exit 0</td>
+  <td><span class="badge ok">✓ 5 pages (5)</span> <span class="badge ok">✓ nav</span> <span class="badge ok">✓ footer</span> <span class="badge ok">✓ nav links</span> <span class="badge ok">✓ contact form</span> <span class="badge ok">✓ validation</span> <span class="badge ok">✓ filters</span> <span class="badge ok">✓ responsive</span></td>
+  <td>
+    <a href="../06-taskx-over-codex/about.html">open site</a> ·
+    <a href="../06-taskx-over-codex/">folder</a>
+  </td>
+</tr>
+</tbody>
+</table>
+<section class="card">
+  <h2><code>01-agy-only</code> — Antigravity CLI (agy)</h2>
+  <p>Score 7/8 · 34 files · 2 images · 4 css · 3 js ·
+     5.7 min</p>
+  <ul><li><a href="../01-agy-only/about.html">about.html</a></li><li><a href="../01-agy-only/contact.html">contact.html</a></li><li><a href="../01-agy-only/index.html">index.html</a></li><li><a href="../01-agy-only/portfolio.html">portfolio.html</a></li><li><a href="../01-agy-only/services.html">services.html</a></li></ul>
+  <details><summary>meta</summary><pre>{
+  &quot;engine&quot;: &quot;agy&quot;,
+  &quot;over&quot;: false,
+  &quot;durationMs&quot;: 341115,
+  &quot;exitCode&quot;: 0,
+  &quot;error&quot;: null
+}</pre></details>
+</section>
+<section class="card">
+  <h2><code>02-claude-only</code> — Claude Code CLI (claude)</h2>
+  <p>Score 8/8 · 11 files · 25 images · 1 css · 1 js ·
+     11.8 min</p>
+  <ul><li><a href="../02-claude-only/about.html">about.html</a></li><li><a href="../02-claude-only/contact.html">contact.html</a></li><li><a href="../02-claude-only/index.html">index.html</a></li><li><a href="../02-claude-only/portfolio.html">portfolio.html</a></li><li><a href="../02-claude-only/services.html">services.html</a></li></ul>
+  <details><summary>meta</summary><pre>{
+  &quot;engine&quot;: &quot;claude&quot;,
+  &quot;over&quot;: false,
+  &quot;durationMs&quot;: 706575,
+  &quot;exitCode&quot;: 0,
+  &quot;error&quot;: null
+}</pre></details>
+</section>
+<section class="card">
+  <h2><code>03-codex-only</code> — Codex CLI (codex)</h2>
+  <p>Score 8/8 · 20 files · 1 images · 1 css · 1 js ·
+     3.8 min</p>
+  <ul><li><a href="../03-codex-only/public/about.html">public/about.html</a></li><li><a href="../03-codex-only/public/contact.html">public/contact.html</a></li><li><a href="../03-codex-only/public/index.html">public/index.html</a></li><li><a href="../03-codex-only/public/portfolio.html">public/portfolio.html</a></li><li><a href="../03-codex-only/public/services.html">public/services.html</a></li></ul>
+  <details><summary>meta</summary><pre>{
+  &quot;engine&quot;: &quot;codex&quot;,
+  &quot;over&quot;: false,
+  &quot;durationMs&quot;: 226741,
+  &quot;exitCode&quot;: 0,
+  &quot;error&quot;: null
+}</pre></details>
+</section>
+<section class="card">
+  <h2><code>04-taskx-over-agy</code> — Antigravity CLI (agy) + Cortex</h2>
+  <p>Score 6/8 · 31 files · 2 images · 4 css · 6 js ·
+     5.8 min</p>
+  <ul><li><a href="../04-taskx-over-agy/about.html">about.html</a></li><li><a href="../04-taskx-over-agy/contact.html">contact.html</a></li><li><a href="../04-taskx-over-agy/index.html">index.html</a></li><li><a href="../04-taskx-over-agy/portfolio.html">portfolio.html</a></li><li><a href="../04-taskx-over-agy/services.html">services.html</a></li></ul>
+  <details><summary>meta</summary><pre>{
+  &quot;engine&quot;: &quot;agy&quot;,
+  &quot;over&quot;: true,
+  &quot;durationMs&quot;: 348473,
+  &quot;exitCode&quot;: 0,
+  &quot;error&quot;: null
+}</pre></details>
+</section>
+<section class="card">
+  <h2><code>05-taskx-over-claude</code> — Claude Code CLI (claude) + Cortex</h2>
+  <p>Score 0/8 · 1 files · 0 images · 0 css · 0 js ·
+     0.1 min</p>
+  <ul><li><em>no pages detected</em></li></ul>
+  <details><summary>meta</summary><pre>{
+  &quot;engine&quot;: &quot;claude&quot;,
+  &quot;over&quot;: true,
+  &quot;durationMs&quot;: 3958,
+  &quot;exitCode&quot;: 0,
+  &quot;error&quot;: null
+}</pre></details>
+</section>
+<section class="card">
+  <h2><code>06-taskx-over-codex</code> — Codex CLI (codex) + Cortex</h2>
+  <p>Score 8/8 · 25 files · 29 images · 1 css · 1 js ·
+     3.6 min</p>
+  <ul><li><a href="../06-taskx-over-codex/about.html">about.html</a></li><li><a href="../06-taskx-over-codex/contact.html">contact.html</a></li><li><a href="../06-taskx-over-codex/index.html">index.html</a></li><li><a href="../06-taskx-over-codex/portfolio.html">portfolio.html</a></li><li><a href="../06-taskx-over-codex/services.html">services.html</a></li></ul>
+  <details><summary>meta</summary><pre>{
+  &quot;engine&quot;: &quot;codex&quot;,
+  &quot;over&quot;: true,
+  &quot;durationMs&quot;: 214479,
+  &quot;exitCode&quot;: 0,
+  &quot;error&quot;: null
+}</pre></details>
+</section>
+<section class="card">
+  <h2>Reproduce</h2>
+  <pre><code>node agent-test/run.mjs          # all six runs (uses prompt.txt)
+node agent-test/run.mjs 02-claude-only   # rerun one folder
+node agent-test/report.mjs &amp;&amp; node agent-test/compare.mjs   # rebuild these pages</code></pre>
+  <p>Checks are shallow by design (files exist, nav/footer/forms/filters/media present); open each site and judge visually.
+  Cost numbers are not compared here — different CLIs meter usage differently; engine transcripts live in each folder's <code>raw.jsonl</code>.</p>
+</section>
+</body>
+</html>
